@@ -1,0 +1,5 @@
+#!/bin/sh
+echo 'SOCKS5 with remote DNS   socks5h://127.0.0.1:9150'
+echo 'HTTPS CONNECT            http://127.0.0.1:8118'
+echo 'DNS A and AAAA           127.0.0.1 port 53'
+echo 'These listeners run locally in MeshTor. No direct fallback.'

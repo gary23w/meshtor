@@ -1,0 +1,36 @@
+[Unit]
+Description=MeshTor private terminal tools
+Requires=nftables.service
+After=nftables.service NetworkManager.service
+StartLimitIntervalSec=0
+[Service]
+Type=simple
+User=meshcli
+Group=meshdesk
+RuntimeDirectory=mesh-tools
+RuntimeDirectoryMode=0750
+Environment=HOME=/run/mesh-tools/private
+Environment=XDG_CACHE_HOME=/run/mesh-tools/private/cache
+Environment=XDG_DATA_HOME=/run/mesh-tools/private/data
+Environment=XDG_STATE_HOME=/run/mesh-tools/private/state
+ExecStartPre=/usr/bin/install -m 0700 -d /run/mesh-tools/private
+ExecStart=/usr/bin/python3 -I /usr/local/bin/meshtor --service
+Restart=always
+RestartSec=7
+UMask=0077
+StandardOutput=null
+StandardError=null
+LimitCORE=0
+CapabilityBoundingSet=
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LockPersonality=true
+[Install]
+WantedBy=multi-user.target

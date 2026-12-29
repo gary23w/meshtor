@@ -1,0 +1,11 @@
+#!/bin/sh
+export GTK_THEME=Adwaita:dark
+xset -dpms
+xset s off
+xsetroot -solid '#0a151e'
+openbox &
+tint2 &
+while :; do
+ /usr/local/bin/mesh-home
+ sleep 1
+done

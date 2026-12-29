@@ -1,0 +1,14 @@
+/out/
+/build/
+/target/
+*.iso
+*.qcow2
+*.img
+__pycache__/
+*.pyc
+*.log
+.env
+/.venv/
+/node_modules/
+/bench/node_modules/
+/bench/results/

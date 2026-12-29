@@ -1,0 +1,37 @@
+#!/bin/bash
+echo 'MESH TEST START'
+cat /proc/cmdline
+for i in $(seq 1 40);do [ -S /tmp/.X11-unix/X0 ] && break;sleep 1;done
+for service in nftables NetworkManager meshtor getty@tty1;do printf '%s ' "$service";systemctl is-active "$service";done
+echo "DISPLAY $(test -S /tmp/.X11-unix/X0 && echo yes || echo no)"
+ip -o -4 route show default | cut -d' ' -f 1
+cat /etc/resolv.conf
+for cmd in chat games web dns status;do command -v "$cmd";done
+nft list chain inet meshtor output
+if ! [ -S /tmp/.X11-unix/X0 ];then journalctl -b -u getty@tty1 --no-pager -n 12;tail -15 /home/guest/.local/share/xorg/Xorg.0.log;fi
+if ! systemctl is-active --quiet nftables; then journalctl -b -u nftables --no-pager -n 15;fi
+if ! systemctl is-active --quiet meshtor; then journalctl -b -u meshtor --no-pager -n 12;fi
+echo "MESH TEST END"
+if grep -qw meshtor.qa /proc/cmdline; then
+ for i in $(seq 1 125);do [ -S /run/meshtor/control ] && break;sleep 1;done
+ runuser -u guest -- /usr/local/bin/status
+ runuser -u guest -- timeout 18 /usr/local/bin/dns 0rcus.vercel.app >/dev/null && echo 'DNS_OK'
+ runuser -u guest -- curl -so /dev/null --fail --max-time 40 --proxy socks5h://127.0.0.1:9150 https://0rcus.vercel.app/git/r/meshtor && echo 'WEB_OK'
+ runuser -u guest -- curl -so /dev/null --fail --max-time 40 --proxy http://127.0.0.1:8118 https://0rcus.vercel.app/git/r/meshtor && echo 'CONNECT_OK'
+ echo 'Check browser now'
+ sleep 58
+ ps -o comm,pcpu,rss -C mesh-home,live,firefox-esr,python3
+ systemctl stop meshtor.service
+ echo 'MESH_STOPPED'
+ runuser -u guest -- python3 - <<'PY'
+import socket
+for host,port in [('127.0.0.1',9150),('127.0.0.1',8118),('127.0.0.1',53),('192.0.2.1',443),('192.0.2.1',53)]:
+ try:socket.create_connection((host,port),timeout=1);print('UNEXPECTED_CONNECT',port)
+ except OSError:print('BLOCKED',port)
+PY
+ runuser -u guest -- timeout 10 /usr/local/bin/dns 0rcus.vercel.app >/dev/null || echo 'NO_DNS_FALLBACK'
+ nft list chain inet meshtor output
+ sleep 18
+ systemctl start meshtor.service
+ echo 'MESH_RESTART'
+fi

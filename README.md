@@ -1,0 +1,220 @@
+# MeshTor OS
+
+MeshTor OS is a live Linux desktop for x86-64 PCs. Boot it, connect to Wi-Fi or Ethernet, and the built-in MeshTor service starts Tor, opens a local web gateway and looks for other MeshTor users. You can browse while you're the only person online. When peers appear, you can talk to them without an account, invite or permanent MeshTor server.
+
+**Preview 0.1.0 · Debian 13 live system · MeshTor engine 0.5.0**
+
+> **Public chat has an open audience.** The connection to each peer is encrypted. Anyone running a compatible client can become a recipient and save what you send. Keep names, passwords, private room details and sensitive conversations out of public chat.
+>
+> **This preview has no independent security audit.** The ISO is unsigned. The browser is Firefox ESR configured to use Tor. For high-risk browsing, read the [Tor Project's warning about other browsers](https://support.torproject.org/tor-browser/security/using-tor-with-other-browsers/) before relying on this system.
+
+![MeshTor live desktop showing a ready web gateway while it looks for peers, with Web, Chat and Games launchers](docs/desktop.png)
+
+[First boot](#first-boot) · [How it connects](#how-it-connects) · [Encryption](#what-is-encrypted) · [Who can see what](#who-can-see-what) · [Commands](#commands) · [Build](#build-the-iso) · [Evidence](#what-we-tested)
+
+## First boot
+
+1. [Build the image](#build-the-iso) or use a copy from a source you trust. Check its SHA-256 against a value obtained independently. If someone can replace the image and checksum together, a matching checksum cannot verify who published the image.
+2. Boot the ISO as a virtual DVD in a VM, preferably without a hard disk. Choose **Start MeshTor Linux**. The desktop signs you into a temporary guest session. Try **Safe graphics** if the display stays blank. This preview runs from the boot image and has no disk installer.
+3. Plug in Ethernet or choose **Wi-Fi** and select your network. You need IPv4 connectivity, a reasonably accurate hardware clock and a network that permits Tor. The image disables automatic time synchronization and direct captive portal checks.
+4. Wait for **Transport ready**. Open **Web** for an HTTPS site, **Chat** for connected peers, or **Games** to play locally. Run `status` in Terminal to check the connection. Shut down from the desktop when you finish.
+
+| What you see | What it means |
+| --- | --- |
+| Connecting to Tor or waiting for MeshTor | The local gateway is starting or the network link is down. Check the link and clock. The service retries automatically. |
+| Looking for peers | Tor and the local gateway have started. You can try an HTTPS site now. Public chat has nobody to deliver to yet. |
+| One or more direct peers | Those peers can receive new chat lines and exchange contact hints with you. The count only covers your immediate neighbors. |
+
+The status check reads a local control socket. The desktop also looks for a default IPv4 route. It cannot guarantee the next site is reachable. Turn off the network adapter if you want a completely disconnected session. Closing Chat leaves discovery running.
+
+## How it connects
+
+There are two separate paths. The same local MeshTor service starts both.
+
+```text
+Public chat     Chat → local MeshTor → Noise over a Tor onion connection → peer
+Public website  Firefox → local MeshTor SOCKS5 → Tor circuit → exit → HTTPS site
+Onion website   Firefox → local MeshTor SOCKS5 → Tor rendezvous → onion site
+DNS tool        System resolver → local MeshTor DNS → Tor resolve request
+```
+
+A **direct peer** is one MeshTor link away. Tor still carries the connection. The two computers do not open a direct Internet socket to each other's home address. Onion connections meet inside Tor without a public Internet exit. [Tor's onion service overview](https://community.torproject.org/onion-services/overview/)
+
+### Automatic peer discovery
+
+1. The service starts the embedded Arti Tor client. It creates an onion service for this session, generates a MeshTor key pair and opens the local gateway. No remote user has to be online for this step.
+2. Every standard boot uses the same public network label, `official-v1`. It derives two daily onion addresses for introductions. It tries both in a randomized order. A volunteer can answer at one of these addresses if the first lookup fails.
+3. An introduction returns **one onion address**. The caller opens a separate onion connection to that address and completes a Noise handshake. The introduction service handles no chat lines, browser requests or private room passwords.
+4. Connected peers exchange small contact lists about every 45 seconds. A suggested address has to match the identity learned in the new handshake when an expected mesh address is supplied. Each node keeps at most eight direct neighbors. Lost links time out. Discovery retries more often when alone.
+
+There is no permanent MeshTor hub or official operator approving members. There **are** shared starting points, and Tor itself has its own network infrastructure. The discovery keys are deliberately derivable by anyone. A stranger can answer first, supply their own address, crowd out honest peers, record contacts or divide the network into separate groups. Simultaneous volunteers can collide. Daily rotation changes the introduction addresses. It gives no proof of who answered.
+
+Your session onion address and mesh address can spread beyond your immediate neighbors. An observer who joins can associate those pseudonyms with a time and a set of contacts. Reconnecting can take minutes. Discovery cannot guarantee that everyone finds everyone else.
+
+### Does a larger mesh make the web faster?
+
+Ordinary web traffic uses your own MeshTor Tor client. Other people's machines never serve as your public web exits in this configuration. A new neighbor adds someone to talk to. It doesn't add their bandwidth to your Firefox download.
+
+The separate private mesh engine can send traffic to a service behind another peer, compare available paths and reuse eligible web resources locally. Every additional mesh hop can also add latency. See the [measured first page loads](#what-we-tested) before assuming a speedup.
+
+## What is encrypted
+
+### Peer to peer
+
+**A direct link** uses `Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s` inside a Tor onion connection. Each side contributes fresh handshake material. X25519 establishes shared secrets, ChaCha20-Poly1305 encrypts and authenticates frames, and BLAKE2s hashes the handshake transcript. The responder sends an encrypted confirmation that the initiator checks before application traffic starts. Invalid authentication tags cause the frame to fail. The public network value alone is insufficient to derive a pair's session keys from captured traffic. [Noise protocol specification](https://noiseprotocol.org/noise.html) · [Handshake code](vendor/meshtor/src/crypto.rs) · [Link setup](vendor/meshtor/src/tor_transport.rs)
+
+**What the key proves depends on the mode.** The automatic mesh derives its shared value from public inputs, including an empty password. It distinguishes the network but grants no exclusive membership. You learn that the peer controls a key for this connection. You still don't know the person's identity. The full mesh address derives from the public key and network using BLAKE3. The short label in Chat shows only five bytes of that address. Never use it to verify a person. [Identity code](vendor/meshtor/src/identity.rs) · [Live network code](src/live.rs)
+
+**Public Chat** sends a separate encrypted copy of each line to each current neighbor. Every recipient is an endpoint that can decrypt it. The live service accepts chat and directory frames and does not rebroadcast other people's messages. There is no global transcript, offline mailbox, delivery receipt or catch-up when someone joins. Local queues are bounded. Busy or disconnected peers can miss messages. Keep each line within 480 UTF-8 bytes.
+
+**Private rooms** are a separate choice. Host a room with `room` and share the connection details over an authenticated private channel. Use `chat - -` to join via hidden prompts. Password-protected networks derive a 32-byte key with Argon2id, a network-specific salt, 64 MiB of memory, three passes and four lanes. Use strong, unique credentials. The room host processes the messages and other room members can read what is shared. A password limits admission. A room member can still use someone else’s nickname.
+
+### When a private mesh route has an intermediate node
+
+The bundled engine distinguishes single-link `Data` frames from forwardable `Routed` frames. For a routed session the two endpoints perform an **additional** `Noise_XX_25519_ChaChaPoly_BLAKE2s` exchange and check that the remote key derives the expected mesh address. Application bytes wait until the session is established. The receiver checks authenticated packet numbers against a 1,024-entry replay window.
+
+A mesh relay removes its outer link protection to route the packet. The inner payload stays encrypted to the destination. The relay can see routing addresses, hop budget, sizes, direction and timing. It can delay or discard packets. The destination can read the delivered content. This protection depends on choosing the right destination address in the first place. Verify sensitive addresses independently. [Endpoint code](vendor/meshtor/src/endpoint.rs) · [Forwarding code](vendor/meshtor/src/forward.rs)
+
+This routed mode applies to private mesh traffic. The default desktop chat uses direct neighbors. Firefox uses the local Tor gateway.
+
+### Browser, proxies and DNS
+
+| Local listener | How to use it | What travels through it |
+| --- | --- | --- |
+| `127.0.0.1:9150` | SOCKS5 with remote names, e.g. `socks5h://127.0.0.1:9150` | Domain-name TCP connections to ports 80 and 443. Firefox uses this path. |
+| `127.0.0.1:8118` | HTTP proxy for HTTPS using `CONNECT` | A tunnel to a named host on port 80 or 443. The application performs TLS. |
+| `127.0.0.1:53` | System DNS over UDP or TCP | A single A or AAAA question. The gateway sends the name through Arti and constructs a local reply. |
+
+The listeners bind only to loopback and trust local clients. Applications on the same desktop can use them. Local proxy requests and local DNS questions can contain plain hostnames. The SOCKS, CONNECT and resolver paths use separate Arti isolation groups. Apps using the same listener can share circuits. There is no promise of a fresh circuit per site, tab or request.
+
+Use hostnames with the proxies. They reject literal IP destinations and unsupported ports. DNS refuses `.onion` names. Pass the full onion hostname to SOCKS instead. The resolver does not send your original DNS packet or its extensions to the LAN. For public names, a Tor exit and its resolver can learn the name and return an incorrect answer. A DNS result alone does not authenticate a website. [Gateway code](src/gateway.rs)
+
+**HTTPS still matters.** Tor protects the path through the network. With valid HTTPS, TLS continues from the browser to the website. An exit can usually learn the destination and observe traffic patterns. Plain HTTP exposes the request, response and any unprotected credentials to the exit and the onward network. Never bypass a certificate warning. [Tor's HTTPS guide](https://support.torproject.org/about-tor/security/https-encryption-and-tor/)
+
+## Who can see what
+
+| Observer | Information still available |
+| --- | --- |
+| Wi-Fi operator, router or ISP | The device on the local link, network address, Tor connections, traffic volume and timing. Connecting to Tor is observable. |
+| Tor entry guard | Your source IP and when you use the circuit. A middle relay sees adjacent Tor hops and traffic patterns. |
+| Discovery volunteer or peer | Session contact hints and timing. A connected peer also learns your mesh key, address, advertised neighbors and the chat lines delivered to it. |
+| Intermediate private mesh node | Routing metadata and ciphertext for forwarded traffic. A node that hosts the target service also sees what that service receives. |
+| Public web exit and DNS infrastructure | The public destination, often the name, and traffic patterns. The exit can read or change plaintext HTTP. |
+| Website or onion service | What you request, submit, log into or upload, including account identity, cookies and browser characteristics. A public site ordinarily sees the Tor exit IP. |
+| Someone controlling this computer or VM host | Potentially the screen, keystrokes, RAM, local requests, keys and plaintext before encryption or after decryption. |
+
+Even with correct encryption, someone observing both ends may correlate timing and volume. A site can associate different visits through a login, browser fingerprint or identifying file. This build makes no claim of perfect anonymity, resistance to a global observer, post-quantum protection or forensic erasure.
+
+### What keeps ordinary apps offline
+
+The [firewall](rootfs/etc/nftables.conf) defaults to dropping input, output and forwarded packets. [NetworkManager waits for the firewall](rootfs/etc/systemd/system/NetworkManager.service.d/guard.conf). Loopback traffic, incoming replies and IPv4 address setup via DHCP are allowed. The image disables host IPv6 and IP forwarding. MeshTor's internal IPv6-shaped addresses stay inside its protocol.
+
+Only two locked service accounts can initiate non-loopback IPv4 TCP connections under these rules. The rules block several local address ranges and TCP DNS ports 53 and 853. Ordinary guest apps get no general outbound socket access. NetworkManager ignores DHCP DNS and requests a randomized MAC where supported. Wi-Fi association, local link traffic and DHCP necessarily happen outside Tor.
+
+- [`meshtor.service`](rootfs/etc/systemd/system/meshtor.service) runs the public mesh and web gateway as `meshnet`. If it stops, its browser proxies and DNS listener disappear. An ordinary application can still open its own loopback socket, but it cannot use that to open an external connection directly. The firewall stays active.
+- [`mesh-tools.service`](rootfs/etc/systemd/system/mesh-tools.service) runs selected private mesh commands separately as `meshcli`. The [terminal wrapper](rootfs/usr/local/bin/meshtor) checks the caller, allowed arguments and terminal handles. These commands can still establish their own Tor sessions when the public gateway is down. Disconnect the adapter to stop all network activity.
+
+The firewall trusts the **account** opening a socket. It cannot tell whether the bytes are Tor. A compromised service, privileged process, kernel or modified image could defeat the policy. Local apps also share one guest account and X11 desktop. Don't run untrusted applications or leave the unlocked session unattended.
+
+### What remains after shutdown
+
+[Firefox policy](rootfs/etc/firefox/policies/policies.json) sets private browsing, HTTPS-only mode, remote SOCKS DNS and resistance to fingerprinting. It disables direct proxy fallback, DNS over HTTPS, WebRTC, HTTP/3, telemetry and several background requests. Some sites will fail. Firefox ESR differs from Tor Browser in its fingerprint and isolation protections. Private browsing still lets sites identify you during the session.
+
+The boot menu requests a temporary overlay, no persistence, no swap and no hibernation. Service data lives under `/run`, the system journal is volatile, and the two service units discard standard output and error. The public chat daemon has bounded in-memory queues and writes no transcript. Visible messages, terminal scrollback, Wi-Fi credentials, browser state and Tor keys may remain accessible during the session. Changing an introduction address does not erase that data.
+
+Powering off discards the normal live session. It cannot retract messages, erase remote logs or clear copies made by a VM snapshot, host swap, external disk, screenshot or a recipient. The live system provides no encrypted persistent storage. Files you deliberately export need their own protection.
+
+## Commands
+
+Open **Terminal** and type the command directly. `meshtor` alone lists the available tools.
+
+| Command | Purpose |
+| --- | --- |
+| `status` · `wifi` | Check the gateway and direct peer count or open the network picker. |
+| `web` · `web https://example.org` | Launch a private Firefox window. |
+| `proxies` · `dns example.org` | Show local proxy settings or request IPv4 records through the system resolver. |
+| `chat` | Talk to your current public neighbors. Press Ctrl+C to leave. |
+| `games` | Play The Sunless Reach locally, even offline. Move with the arrow keys and quit with Q. |
+| `room` · `chat - -` | Host a separate room or enter its network ID and password at the prompts. |
+| `host` · `play - -` | Host or join a separate multiplayer game. |
+| `serve` · `connect - -` | Start or join a separate private mesh. |
+| `directory` · `find` | Run or search an optional directory. Treat listings as untrusted. |
+| `keygen` · `bench` | Generate an example address or run the engine’s local benchmark. |
+
+Private sessions use their own credentials. Keep them out of the public channel, shell history and screenshots. The OS wrapper exposes a subset of the engine's options. A custom external proxy, a general-purpose TUN interface and public web exit hosting are outside this desktop configuration.
+
+## Build the ISO
+
+Use a clean, trusted x86-64 Linux build VM. The project includes the MeshTor engine source and Cargo lockfile in [vendor/meshtor](vendor/meshtor). No separate website checkout is needed. The desktop uses Openbox, tint2 and a small [Python launcher](rootfs/usr/local/bin/mesh-home). The image includes Debian packages and selected non-free Wi-Fi firmware.
+
+Use a recent stable Rust toolchain with Cargo (tested with 1.97.1), a C/C++ build toolchain and these Debian build packages. The build needs network access for Cargo dependencies and Debian packages. The runtime firewall applies inside the booted image.
+
+```bash
+sudo apt-get update
+sudo apt-get install build-essential pkg-config libssl-dev ca-certificates \
+  debootstrap debian-archive-keyring squashfs-tools util-linux
+bash build.sh
+sudo bash assemble.sh
+(cd out && sha256sum --check SHA256SUMS)
+```
+
+[build.sh](build.sh) stages the Rust sources, runs the release tests with Tor enabled and places three programs in `out/bin/`. [assemble.sh](assemble.sh) uses root for debootstrap, chroots, temporary mounts and image assembly. Review it and [configure.sh](configure.sh) first. Run `configure.sh` only through the assembler inside the image. Move any previous image, checksums and package list out of `out/` before rebuilding.
+
+- `out/meshtor-os-0.1.0-preview-amd64.iso` is the live boot image.
+- `out/SHA256SUMS` contains its checksum and `out/packages.txt` records the installed package versions.
+- Debian mirrors change over time. Rebuilds may produce a different hash. This source repository does not distribute a signed binary release.
+
+To try a build with QEMU and KVM, install `qemu-system-x86` on the build host and run the following as a normal user. This example creates a networked VM without a hard disk. It will contact Tor and participate in public discovery.
+
+```bash
+qemu-system-x86_64 -enable-kvm -cpu host -m 2304 -smp 2 \
+  -nic user,model=virtio-net-pci -boot d \
+  -cdrom out/meshtor-os-0.1.0-preview-amd64.iso
+```
+
+Use `-nic none` in place of the networking option for an offline trial. BIOS and UEFI were tested in virtual machines. Secure Boot, physical Wi-Fi hardware and disk installation have no verified support here.
+
+### Updating a live system
+
+The preview disables unattended package and browser updates. Security fixes require a refreshed image. Shut down, obtain reviewed source or a trusted replacement image, verify it and boot the new media. Keep the previous working image until the new one boots. Re-enter the Wi-Fi settings you need. An existing standalone MeshTor installation does not change when you boot this OS. There is no automatic migration or in-place OS upgrade.
+
+## What we tested
+
+### Desktop and network checks
+
+- The preview booted under QEMU/KVM with legacy BIOS and UEFI. We opened the Web, Chat, Games and Terminal launchers. Firefox rendered a public HTTPS page through the local gateway with zero connected chat peers.
+- In the guest, system DNS, SOCKS5 and HTTPS CONNECT succeeded. With `meshtor.service` deliberately stopped, TCP connections to local ports 9150, 8118 and 53 failed. Direct guest connections to a test address on ports 443 and 53 were blocked, firewall drop counts increased and name lookup failed. The service was restarted. These checks cover specific failure cases. They leave other network conditions and possible leaks untested.
+- On live Tor, two fresh daemon instances in an isolated test network found each other and exchanged random chat payloads in both directions by 92 seconds from launch. After one left, a third fresh instance joined by 129 seconds. This was a single trial on one host. It does not establish a typical join time or public network size.
+
+The **Boot diagnostics** menu entry writes local checks to the serial console. The optional `meshtor.qa` kernel argument with that entry enables a [network test](rootfs/usr/local/lib/meshtor/test-boot) against `0rcus.vercel.app` and temporarily stops and restarts the gateway. Normal startup runs neither diagnostic. For a separate live Tor peer test on the build host, use `python3 tests/live_peers.py --live-tor out/bin/live`. It needs Linux, available loopback ports, space in `/dev/shm` and Internet access. It uses a fresh discovery label, makes DNS and HTTPS requests to `example.com` and removes its test state on exit.
+
+### Measured first page loads
+
+[94 browser timings](bench/timings.csv) from 14 successful live Tor test networks compare the private mesh engine before and after the changes. Each version had two direct, three relayed and two mixed test networks. One additional setup failed on a local connection before navigation and was replaced. These are Chrome visits to a controlled site reached through a MeshTor forward. They measure the engine independently of the ISO's public Firefox gateway.
+
+| Page and path | Visits per version | 0.4.0 median | 0.5.0 median | Change in time |
+| --- | ---: | ---: | ---: | ---: |
+| First load, direct | 10 | 2,183.5 ms | 2,384.5 ms | +9.2% |
+| First load, relay | 15 | 4,468 ms | 4,742 ms | +6.1% |
+| Repeat, direct | 4 | 796.5 ms | 985.5 ms | +23.7% |
+| Repeat, relay | 6 | 1,841.5 ms | 2,023.5 ms | +9.9% |
+| Light page, relay | 6 | 4,202.5 ms | 4,020.5 ms | −4.3% |
+| Relay with simultaneous 128 KiB transfer | 6 | 4,491.5 ms | 4,415 ms | −1.7% |
+
+**The main first loads took longer in this sample.** The two mixed cases finished slightly faster. Positive changes in the table mean longer waits. Tor paths varied, several visits shared each network and the sample is small. These results cannot establish a general speed gain or attribute a difference to a particular code change.
+
+Timing begins at navigation after the Tor and mesh connections are ready. The page fetches CSS, JavaScript, six images and a fresh update. The ready check waits for decoded images and a paint opportunity. The main gallery has 236,538 bytes of static data available and the light page has 59,964. Every completed visit received its expected fresh update. See the [network harness](bench/live_pages.py) and [browser checks](bench/pages.cjs).
+
+To repeat one network of each kind, install Python 3.10+, Pillow, Node.js and Playwright with Chromium on the Linux build host. These opt-in tests open temporary onion services on live Tor. Give every run a new output name. Set `BENCH_CHROME` to select an installed Chrome executable.
+
+```bash
+binary=out/bin/meshtor
+digest=$(sha256sum "$binary" | cut -d' ' -f1)
+python3 bench/live_pages.py --live-tor "$binary" "$digest" bench/results/relay-1.json
+python3 bench/live_pages.py --live-tor --direct "$binary" "$digest" bench/results/direct-1.json
+python3 bench/live_pages.py --live-tor --scenario mixed --paths 2 "$binary" "$digest" bench/results/mixed-1.json
+```
+
+## License
+
+The project source uses the [MIT license](LICENSE). Debian packages, firmware and third-party libraries retain their own licenses. Installed package copyright files are under `/usr/share/doc/` in the live system.

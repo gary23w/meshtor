@@ -1,0 +1,122 @@
+#!/usr/bin/python3
+import tkinter as tk
+from tkinter import messagebox
+import os,socket,threading,queue,signal
+signal.signal(signal.SIGCHLD,signal.SIG_IGN)
+root=tk.Tk(className="MeshHome")
+root.title("MeshTor")
+root.configure(bg="#09131d")
+root.geometry("748x498")
+root.resizable(False,False)
+root.protocol("WM_DELETE_WINDOW",root.iconify)
+c=tk.Canvas(root,width=748,height=498,bg="#0a141e",highlightthickness=0)
+c.pack()
+white="#edf5fa";quiet="#a5b8c9";mint="#6de4c0";warm="#ffbf74";line="#263c4c"
+def text(x,y,value,size=10,col=white,bold=False,anchor="w"):
+    return c.create_text(x,y,text=value,font=("DejaVu Sans",size,"bold" if bold else "normal"),fill=col,anchor=anchor)
+def disk(x,y,r,color):
+    c.create_oval(x-r,y-r,x+r,y+r,fill=color,outline='')
+def launch(*cmd):
+    os.posix_spawnp(cmd[0],list(cmd),os.environ.copy(),setsid=True)
+def terminal(cmd=None,title="Terminal"):
+    launch("xterm","-title",title,"-fa","DejaVu Sans Mono","-fs","11","-geometry","84x30","-bg","#0e1b28","-fg",white,"-cr",mint,"-T",title,*(["-e",cmd] if cmd else []))
+def badge(x,y):
+    pts=[(x,y-12),(x-12,y+8),(x+12,y+8),(x,y+1)]
+    for i,j in [(0,1),(1,2),(2,0),(3,0),(3,1),(3,2)]:
+        c.create_line(*pts[i],*pts[j],fill=mint,width=1.5)
+    for a,b in pts:disk(a,b,3,mint)
+actions=[]
+def hover(bounds,action):
+    x,y,w,h=bounds
+    r=c.create_rectangle(x,y,x+w,y+h,outline="",width=2,fill="")
+    actions.append((x,y,w,h,r,action))
+active=None
+def pointer(e,click=False):
+    global active
+    item=next((a for a in actions if a[0]<=e.x<=a[0]+a[2] and a[1]<=e.y<=a[1]+a[3]),None)
+    if item!=active:
+        if active:c.itemconfigure(active[4],outline="")
+        active=item
+        if active:c.itemconfigure(active[4],outline=mint)
+        c.configure(cursor="hand2" if item else "")
+    if item and click:item[5]()
+c.bind("<Motion>",pointer)
+c.bind("<ButtonRelease-1>",lambda e:pointer(e,True))
+c.bind("<Leave>",pointer)
+def card(x,name,note,col,kind,cmd):
+    y=255
+    c.create_rectangle(x,y,x+220,y+131,fill="#122432",outline=line)
+    a,b=x+32,y+32
+    if kind==1:
+        c.create_oval(a-13,b-13,a+13,b+13,outline=col,width=2)
+        c.create_oval(a-6,b-13,a+6,b+13,outline=col,width=1)
+        for dy in [-5,5]:c.create_line(a-11,b+dy,a+11,b+dy,fill=col)
+    elif kind==2:
+        c.create_polygon(a-14,b-11,a+14,b-11,a+14,b+8,a-4,b+8,a-10,b+14,a-10,b+8,a-14,b+8,outline=col,fill="",width=2)
+        for d in (-6,0,6):disk(a+d,b-1,1.6,col)
+    else:
+        c.create_polygon(a-11,b-10,a+11,b-10,a+17,b+11,a+10,b+11,a+5,b+6,a-5,b+6,a-10,b+11,a-17,b+11,outline=col,fill="",width=2)
+        c.create_line(a-10,b-1,a-2,b-1,fill=col,width=2)
+        c.create_line(a-6,b-5,a-6,b+3,fill=col,width=2)
+        disk(a+6,b,2,col);disk(a+10,b-4,2,col)
+    text(x+18,y+76,name,15,white,True);text(x+18,y+106,note,10,quiet)
+    text(x+194,y+28,"↗",15,col,True)
+    hover((x,y,220,131),cmd)
+def helpbox():
+    messagebox.showinfo("Connection details",
+        "Web uses this device’s built-in Tor proxy. Other mesh members never act as web exits. Use HTTPS. Firefox ESR is not Tor Browser.\n\n"
+        "Chat reaches currently connected peers. Anyone can join. Keep personal information out of public messages. Temporary onion addresses are shared for discovery.\n\n"
+        "The live desktop stores session changes in memory. Shut down to discard them. No hard drive installation is required.")
+def power():
+    if messagebox.askyesno("Shut down","End this live session and discard its changes?"):
+        launch("systemctl","poweroff")
+badge(43,39);text(71,38,"MeshTor",18,white,True)
+text(208,40,"LINUX    /    LIVE",9,mint,True)
+text(719,39,"SESSION IN MEMORY",9,quiet,True,"e")
+c.create_line(28,72,720,72,fill=line)
+c.create_rectangle(28,94,720,232,outline="#284251",fill="#102530")
+lamp=c.create_oval(51,118,62,129,fill=warm,outline="")
+label=text(73,124,"STARTING",9,warm,True)
+state=text(50,161,"Connecting to Tor",18,white,True)
+desc=text(50,202,"Web and chat wait for a private connection.",10,quiet)
+pts=[(522,148),(576,122),(608,171),(665,134),(689,185),(551,202),(637,208)]
+for a,b in [(0,1),(0,2),(1,2),(1,3),(2,3),(2,4),(2,5),(3,4),(4,6),(5,6),(2,6),(0,5)]:
+    c.create_line(*pts[a],*pts[b],fill="#365768",width=1.6)
+dots=[]
+for a,b in pts:
+    disk(a,b,10,"#193947")
+    dots.append(c.create_oval(a-4,b-4,a+4,b+4,fill="#527486",outline=""))
+card(28,"Web","Firefox via Tor",mint,1,lambda:launch("web"))
+card(264,"Chat","Public peer chat","#89bcff",2,lambda:terminal("chat","Chat"))
+card(500,"Games","The Sunless Reach",warm,3,lambda:terminal("games","Games"))
+def button(x,w,title,action):
+    c.create_rectangle(x,411,x+w,452,outline=line,fill="#0e1d2b")
+    text(x+w/2,431,title,10,white,False,"center")
+    hover((x,411,w,41),action)
+button(28,123,"Wi-Fi",lambda:terminal("wifi","Network"))
+button(164,145,"Terminal",lambda:terminal())
+button(322,195,"How it works",helpbox)
+button(589,131,"Shut down",power)
+text(29,477,"Direct internet access is blocked. Use HTTPS for public sites.",9,quiet)
+q=queue.Queue()
+def check():
+    n=-1
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(1);s.connect('/run/meshtor/control');s.sendall(b'INFO\n')
+            n=int(s.recv(80).split()[0])
+        if not os.path.exists("/proc/net/route") or not any(l.split()[1]=="00000000" for l in open('/proc/net/route') if len(l.split())>1):n=-1
+    except (OSError,ValueError,IndexError):pass
+    q.put(n)
+def refresh():
+    if not q.empty():
+        n=q.get()
+        color=mint if n>=0 else warm
+        c.itemconfigure(lamp,fill=color)
+        c.itemconfigure(label,text="TRANSPORT READY" if n>=0 else "OFFLINE",fill=color)
+        c.itemconfigure(state,text=("Connecting to Tor" if n<0 else ("Looking for peers" if n==0 else f"{n} peer"+("s" if n>1 else "")+" connected")))
+        c.itemconfigure(desc,text="Check Wi-Fi or Ethernet. Direct access stays blocked." if n<0 else ("Web is available while peers join." if not n else "Web uses Tor. Chat connects directly to peers."))
+        for i,d in enumerate(dots):c.itemconfigure(d,fill=mint if n>=0 and (i==2 or i<min(n+1,7)) else "#527486")
+    threading.Thread(target=check,daemon=True).start()
+    root.after(2200,refresh)
+refresh();root.mainloop()

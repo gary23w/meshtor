@@ -1,0 +1,37 @@
+[Unit]
+Description=MeshTor private transport and public peer discovery
+Requires=nftables.service
+After=nftables.service NetworkManager.service
+StartLimitIntervalSec=0
+[Service]
+Type=simple
+User=meshnet
+Group=meshdesk
+RuntimeDirectory=meshtor
+RuntimeDirectoryMode=0750
+Environment=HOME=/run/meshtor/private
+Environment=XDG_CACHE_HOME=/run/meshtor/private/cache
+Environment=XDG_DATA_HOME=/run/meshtor/private/data
+Environment=XDG_STATE_HOME=/run/meshtor/private/state
+ExecStartPre=/usr/bin/install -m 0700 -d /run/meshtor/private
+ExecStart=/usr/local/lib/meshtor/live
+Restart=always
+RestartSec=7
+UMask=0077
+StandardOutput=null
+StandardError=null
+LimitCORE=0
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LockPersonality=true
+[Install]
+WantedBy=multi-user.target

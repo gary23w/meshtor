@@ -1,0 +1,126 @@
+[package]
+name = "meshtor"
+version = "0.5.0"
+edition = "2021"
+description = "Prototype: overlay mesh node with a TUN datalink and pluggable anonymising transport"
+
+[dependencies]
+# HTTP parsing and framing only for the explicit loopback web forward.
+hyper = { version = "1", features = ["http1", "client", "server"], optional = true }
+hyper-util = { version = "0.1", features = ["tokio"], optional = true }
+http-body-util = { version = "0.1", optional = true }
+httpdate = { version = "1", optional = true }
+
+# Crypto. Audited, widely deployed implementations -- rolling our own here would be
+# indefensible for a system whose entire value proposition is confidentiality.
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+chacha20poly1305 = "0.10"
+blake3 = "1"
+argon2 = { version = "0.5.3", default-features = false, features = ["zeroize"] }
+zeroize = "1"
+subtle = "2.6"
+rpassword = "8"
+# Reviewed Noise implementation. The handshake is security-critical and hand-rolling it
+# produced a real key-agreement bug earlier in this project.
+snow = { version = "0.10", default-features = false, features = [
+    "default-resolver", "std", "use-curve25519", "use-chacha20poly1305", "use-blake2",
+    "use-getrandom",
+] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+# Base32, for the rotating network id. Already compiled -- tor-hscrypto uses it to render
+# .onion addresses -- so this is a Cargo.toml line and no new code in the binary.
+data-encoding = "2"
+
+# Virtual NIC. Optional so the whole stack still builds and tests on a machine with no
+# TUN driver -- on Windows there is no kernel TUN at all and the driver must be shipped.
+tun = { version = "0.6", optional = true }
+
+# Tor, embedded as a library rather than as a separate daemon. This is what keeps the
+# single-binary property: cargo links it at build time, and at runtime nothing needs to be
+# installed. Both halves are required -- the client half to DIAL a .onion, the service half
+# to BE one, since a mesh peering needs both directions.
+arti-client = { version = "0.44", default-features = false, features = [
+    "tokio", "rustls", "onion-service-client", "onion-service-service",
+    # Both of these are in arti's DEFAULT feature set and turning defaults off silently
+    # dropped them. Without `compression` the directory documents cannot be decoded, so
+    # bootstrap stalls forever at "Looking for a consensus" with no error.
+    "compression", "flowctl-cc",
+    # Compile SQLite into the binary rather than linking a system libsqlite3. Arti keeps its
+    # directory cache in SQLite, so without this the binary has an external .so/.dll
+    # dependency -- which would defeat the whole point of embedding Tor in the first place.
+    "static-sqlite",
+    # Vanguards are NOT in arti's default set, and with default-features off arti compiles in a
+    # hard-coded DISABLED_VANGUARDS config. Every node here runs a long-lived onion service, which
+    # is exactly the shape guard-discovery attacks target, so turn them on.
+    "vanguards",
+    # `launch_onion_service_with_hsid`, the only way to hand arti a key we derived rather than
+    # one it generated. Purely additive: `experimental-api = ["__is_experimental"]` enables no
+    # other feature anywhere. NOT the `experimental` umbrella, which pulls in half of arti.
+    "experimental-api",
+    # In-memory keystore. Nothing selects it any more: arti files the per-time-period descriptor
+    # signing keys in the keystore too, so an ephemeral one publishes no descriptor at all while
+    # the service still reports an address. Kept compiled in so that going back to it is a
+    # one-line experiment rather than a dependency change.
+    "ephemeral-keystore",
+], optional = true }
+tor-hscrypto = { version = "0.44", optional = true }
+tor-llcrypto = { version = "0.44", optional = true }
+tor-keymgr = { version = "0.44", features = ["ephemeral-keystore"], optional = true }
+tor-config = { version = "0.44", optional = true }
+tor-hsservice = { version = "0.44", optional = true }
+tor-rtcompat = { version = "0.44", features = ["tokio", "rustls"], optional = true }
+tor-cell = { version = "0.44", optional = true }
+tokio = { version = "1", features = [
+    "rt-multi-thread", "macros", "net", "io-util", "time", "sync",
+], optional = true }
+futures = { version = "0.3", optional = true }
+tokio-util = { version = "0.7", features = ["compat"], optional = true }
+anyhow = { version = "1", optional = true }
+# Arti deliberately refuses to Display an HsId without an explicit un-redaction call, so that
+# onion addresses cannot end up in logs by accident. We need the trait in scope to print ours.
+safelog = { version = "0.9", optional = true }
+# rustls 0.23 refuses to pick a crypto backend implicitly; we install ring explicitly.
+rustls = { version = "0.23", default-features = false, features = ["ring"], optional = true }
+# Arti reports bootstrap progress and failures through `tracing`; without a subscriber a
+# stalled bootstrap is completely silent, which is exactly the failure we hit.
+tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
+
+# Unix only, and only for one ioctl: proving a TUN interface can actually be CREATED,
+# not merely that /dev/net/tun can be opened. Opening succeeds for any user; TUNSETIFF
+# needs CAP_NET_ADMIN. Probing the weaker condition would over-report capability.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[features]
+default = []
+tundev = ["dep:tun"]
+tor = [
+    "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:httpdate",
+    "dep:arti-client", "dep:tor-hsservice", "dep:tor-rtcompat", "dep:tor-cell",
+    "dep:tokio", "dep:futures", "dep:tokio-util", "dep:anyhow", "dep:safelog", "dep:tracing-subscriber", "dep:rustls",
+    "dep:tor-hscrypto", "dep:tor-llcrypto", "dep:tor-keymgr", "dep:tor-config",
+]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+# Keep the production KDF parameters in debug builds and tests.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.dev.package.zeroize]
+opt-level = 3
+
+[lib]
+name = "meshtor"
+path = "src/lib.rs"
+
+[[bin]]
+name = "meshtor"
+path = "src/main.rs"
