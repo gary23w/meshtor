@@ -49,7 +49,7 @@ A **direct peer** is one MeshTor link away. Tor still carries the connection. Th
 
 There is no permanent MeshTor hub or official operator approving members. There **are** shared starting points, and Tor itself has its own network infrastructure. The discovery keys are deliberately derivable by anyone. A stranger can answer first, supply their own address, crowd out honest peers, record contacts or divide the network into separate groups. Simultaneous volunteers can collide. Daily rotation changes the introduction addresses. It gives no proof of who answered.
 
-Your session onion address and mesh address can spread beyond your immediate neighbors. An observer who joins can associate those pseudonyms with a time and a set of contacts. Reconnecting can take minutes. Discovery cannot guarantee that everyone finds everyone else.
+Your session onion address and mesh address can spread beyond your immediate neighbors. An observer who joins can associate those pseudonyms with a time and a set of contacts. Reconnecting can take minutes or fail entirely. In one repeat test, a new node still had no connection after four minutes. If the peer count stays at zero, keep the session open for retries. You can continue to browse with a ready Tor gateway.
 
 ### Does a larger mesh make the web faster?
 
@@ -182,9 +182,18 @@ The preview disables unattended package and browser updates. Security fixes requ
 
 ### Desktop and network checks
 
-- The preview booted under QEMU/KVM with legacy BIOS and UEFI. We opened the Web, Chat, Games and Terminal launchers. Firefox rendered a public HTTPS page through the local gateway with zero connected chat peers.
+- The Linux release suite passed 360 tests with Tor support enabled. A second build from the committed assembly scripts passed its image checksum check. Its package versions matched the preview and its ISO hash differed.
+- The preview booted under QEMU/KVM with legacy BIOS and UEFI. We opened the Web, Chat, Games and Terminal launchers. Firefox rendered a public HTTPS page through the local gateway with zero connected chat peers. In a separate boot with no network adapter, the desktop reported offline, public DNS returned no address and the local game ran.
 - In the guest, system DNS, SOCKS5 and HTTPS CONNECT succeeded. With `meshtor.service` deliberately stopped, TCP connections to local ports 9150, 8118 and 53 failed. Direct guest connections to a test address on ports 443 and 53 were blocked, firewall drop counts increased and name lookup failed. The service was restarted. These checks cover specific failure cases. They leave other network conditions and possible leaks untested.
-- On live Tor, two fresh daemon instances in an isolated test network found each other and exchanged random chat payloads in both directions by 92 seconds from launch. After one left, a third fresh instance joined by 129 seconds. This was a single trial on one host. It does not establish a typical join time or public network size.
+
+We ran two isolated peer trials on one Linux host over live Tor. Each used a new test network label and separate state for each daemon. Times for the first pair are measured from the start of the trial. We started the second daemon about a minute into each run.
+
+| Trial | First two peers | After one peer left |
+| --- | --- | --- |
+| 1 | Exchanged random chat lines both ways by 92 seconds | A fresh third peer linked by 129 seconds from the start of the trial. |
+| 2 | Exchanged random chat lines both ways by 95 seconds | The replacement peer failed to link within 245 seconds of its readiness check. |
+
+**Automatic reconnection remains unreliable.** Both runs detected the departure. Only one found the replacement within the test window. The second run also passed DNS over UDP and TCP and HTTPS through both proxies. These trials cannot establish a typical join time or the size of the public mesh.
 
 The **Boot diagnostics** menu entry writes local checks to the serial console. The optional `meshtor.qa` kernel argument with that entry enables a [network test](rootfs/usr/local/lib/meshtor/test-boot) against `0rcus.vercel.app` and temporarily stops and restarts the gateway. Normal startup runs neither diagnostic. For a separate live Tor peer test on the build host, use `python3 tests/live_peers.py --live-tor out/bin/live`. It needs Linux, available loopback ports, space in `/dev/shm` and Internet access. It uses a fresh discovery label, makes DNS and HTTPS requests to `example.com` and removes its test state on exit.
 
