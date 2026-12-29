@@ -1,11 +1,14 @@
 #!/usr/bin/python3
-import socket
+import socket,sys
 s=socket.socket(socket.AF_UNIX)
 s.settimeout(2)
 try:
     s.connect('/run/meshtor/control')
     s.sendall(b'INFO\n')
     n,_=s.recv(64).split()
+    if "meshtor.private" in open("/proc/cmdline").read().split():
+        print("MeshTor is running. Global discovery is off. Use friends for a private network.")
+        sys.exit()
     print('MeshTor is running. Direct peers online',int(n))
     if n==b'0':print('Looking for other peers. The Tor web proxy is available.')
 except (OSError,ValueError):

@@ -1,28 +1,58 @@
-#!/usr/bin/python3
-import socket,sys,select
-if len(sys.argv)>1:
-    import os
-    os.execv("/usr/local/bin/meshtor",["meshtor","chat",*sys.argv[1:]])
-s=socket.socket(socket.AF_UNIX)
+#!/usr/bin/python3 -I
+"""The desktop client and terminal share the same bounded control channel."""
+import os
+import select
+import socket
+import sys
+
+private = "meshtor.private" in open("/proc/cmdline").read().split()
+if len(sys.argv) == 1 and os.environ.get("DISPLAY"):
+    os.execv("/usr/bin/python3", ["python3", "-I", "/usr/local/lib/meshtor/chat.py",
+                                  *(["friends"] if private else [])])
+if sys.argv[1:] == ["--terminal"]:
+    sys.argv.pop()
+if len(sys.argv) > 1:
+    os.execv("/usr/local/bin/meshtor", ["meshtor", "chat", *sys.argv[1:]])
+if private:
+    sys.exit("Global chat is off. Use friends for a private room.")
+s = socket.socket(socket.AF_UNIX)
 try:
-    s.connect('/run/meshtor/control')
-    s.sendall(b'CHAT\n')
+    s.connect("/run/meshtor/control")
+    s.sendall(b"DESK\n")
 except OSError:
-    sys.exit('MeshTor is starting or offline. Run status to check.')
-print('MeshTor  /  Chat\nPublic to direct peers. No history. Press Ctrl+C to leave.\n',flush=True)
+    sys.exit("MeshTor is starting or offline. Run status to check.")
+print("MeshTor  /  Public chat\nEveryone connected receives your lines. Use the desktop for direct messages.", flush=True)
+peers = 0
+buffer = b""
 try:
     while True:
-        ready,_,_=select.select([s,sys.stdin],[],[])
+        ready, _, _ = select.select([s, sys.stdin], [], [])
         if s in ready:
-            data=s.recv(8192)
-            if not data:break
-            sys.stdout.buffer.write(data)
-            sys.stdout.flush()
+            part = s.recv(8192)
+            if not part:
+                break
+            buffer += part
+            while b"\n" in buffer:
+                raw, buffer = buffer.split(b"\n", 1)
+                fields = raw.decode().split("\t")
+                if fields[0] == "PEERS":
+                    peers = len(fields[1].split())
+                    print(f"Connected peers   {peers}" if peers else "Looking for peers. Sending is paused.", flush=True)
+                elif fields[0] == "TX":
+                    print(f"Queued for {fields[2]} of {fields[3]} peers." if fields[2] != "0" else "Not sent.", flush=True)
+                elif fields[0] == "IN" and fields[2] == "0":
+                    print(fields[1][2:12], fields[3], flush=True)
+                elif fields[0] == "BUSY":
+                    print("Some messages were missed.", flush=True)
         if sys.stdin in ready:
-            line=sys.stdin.readline()
-            if not line:break
-            if len(line.encode())>481:
-                print('Keep messages under 480 bytes.')
-                continue
-            s.sendall(line.encode())
-except (KeyboardInterrupt,OSError):pass
+            line = sys.stdin.readline()
+            if not line:
+                break
+            if not peers:
+                print("Not sent. No connected peers.")
+            elif len(line.encode()) > 481 or not line.strip() or not line.rstrip("\n").isprintable():
+                print("Use one printable line up to 480 bytes.")
+            else:
+                s.sendall(b"1\t*\t" + line.encode())
+except (KeyboardInterrupt, OSError):
+    pass

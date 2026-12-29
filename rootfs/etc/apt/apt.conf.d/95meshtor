@@ -1,0 +1,11 @@
+// System package downloads go to the local Tor gateway, including name resolution.
+Acquire::http::Proxy "socks5h://127.0.0.1:9150/";
+Acquire::https::Proxy "socks5h://127.0.0.1:9150/";
+Acquire::https::Verify-Peer "true";
+Acquire::https::Verify-Host "true";
+Acquire::Languages "none";
+Acquire::Retries "2";
+Acquire::http::Timeout "90";
+Acquire::https::Timeout "90";
+APT::Install-Recommends "false";
+APT::Get::AllowUnauthenticated "false";

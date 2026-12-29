@@ -11,7 +11,7 @@ done
 cd "$(dirname "$0")"
 export src=$PWD bin="$PWD/out/bin"
 out="$PWD/out"
-iso=meshtor-os-0.1.0-preview-amd64.iso
+iso=meshtor-os-0.2.0-preview-amd64.iso
 for file in live games meshtor; do test -f "$bin/$file"; done
 for file in "$iso" SHA256SUMS packages.txt; do
     if [[ -e "$out/$file" || -L "$out/$file" ]]; then
@@ -60,7 +60,9 @@ chroot root apt-get -qy --no-install-recommends install \
     wireless-regdb firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211 \
     dbus-x11 kbd console-setup-linux polkitd rfkill \
     firefox-esr curl zstd xserver-xorg-video-all xfonts-base \
-    fonts-noto-core
+    fonts-noto-core librsvg2-bin sgt-puzzles pcmanfm mousepad \
+    python3-venv python3-pip nano unzip zip xz-utils git htop \
+    man-db file jq wget openssl xdg-utils xclip bash-completion
 test ! -e root/etc/meshtor-image-build
 test ! -e root/usr/local/lib/meshtor/live
 mkdir -p root/usr/local/lib/meshtor root/usr/local/share
@@ -69,7 +71,7 @@ cp -r --no-preserve=ownership,mode "$src/rootfs/." root/
 cp "$src/configure.sh" root/tmp/image-config
 install -m755 "$bin/meshtor" root/usr/local/lib/meshtor/meshtor
 install -m755 "$bin/live" root/usr/local/lib/meshtor/live
-install -m755 "$bin/games" root/usr/local/bin/games
+install -m755 "$bin/games" root/usr/local/bin/sunless
 chroot root /bin/bash /tmp/image-config > config.log 2>&1 || { tail -15 config.log;exit 1; }
 tail -5 config.log
 rm -f root/tmp/image-config

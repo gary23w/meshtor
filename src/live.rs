@@ -1,6 +1,6 @@
 //! MeshTor Live. All user traffic uses individual Noise links, with a
 //! separate, untrusted peer discovery channel. Public membership is open.
-//! No shared room secret, private site forwarding, TUN or internet exit.
+//! Private rooms use distinct identities, invitation keys and contact lists.
 use anyhow::{ensure, Result};
 use arti_client::TorClient;
 use futures::{AsyncReadExt as Fr, AsyncWriteExt as Fw, StreamExt};
@@ -23,19 +23,26 @@ use tokio::{
     time::{sleep, timeout},
 };
 mod gateway;
+mod social;
 type Client = Arc<TorClient<tor_rtcompat::PreferredRuntime>>;
 type Link = AsyncLink<arti_client::DataStream>;
 const MAX: usize = 8;
 const WAIT: Duration = Duration::from_secs(40);
 const GREETING: &[u8] = b"mt-live-1\n";
 const PORT: u16 = 9002;
-type Peers = HashMap<Addr, (String, mpsc::Sender<String>)>;
+struct Peer {
+    onion: String,
+    tx: mpsc::Sender<(bool, String)>,
+    modern: bool,
+}
+type Peers = HashMap<Addr, Peer>;
 struct Network {
     c: Client,
     id: Identity,
     onion: String,
     peers: Mutex<Peers>,
-    inbox: broadcast::Sender<String>,
+    inbox: broadcast::Sender<(Addr, bool, String)>,
+    private: bool,
     hints: mpsc::Sender<(Option<Addr>, String)>,
     permits: Arc<Semaphore>,
 }
@@ -67,7 +74,7 @@ impl Network {
                 .lock()
                 .unwrap()
                 .iter()
-                .map(|(a, (o, _))| (*a, o.clone())),
+                .map(|(a, peer)| (*a, peer.onion.clone())),
         );
         entries
     }
@@ -80,22 +87,41 @@ impl Network {
         ensure!(t == FrameType::PeerDirectory && payload.len() < 140);
         let intro = packet::decode_directory(&payload);
         ensure!(intro.len() == 1 && intro[0].0 == peer && onion(&intro[0].1));
-        let (tx, mut rx) = mpsc::channel::<String>(16);
+        let (tx, mut rx) = mpsc::channel::<(bool, String)>(24);
         {
             let mut peers = self.peers.lock().unwrap();
             ensure!(peers.len() < MAX && !peers.contains_key(&peer));
-            peers.insert(peer, (intro[0].1.clone(), tx));
+            peers.insert(
+                peer,
+                Peer {
+                    onion: intro[0].1.clone(),
+                    tx,
+                    modern: self.private,
+                },
+            );
         }
         let (mut read, mut write) = link.split();
         let me = self.clone();
         let writer = async move {
-            let mut tick = tokio::time::interval(Duration::from_secs(45));
+            if !me.private {
+                let hello = packet::build_ipv6(me.id.addr(), peer, &[packet::CHAT, 0, b'2']);
+                if !matches!(
+                    timeout(WAIT, write.send(FrameType::Data, &hello)).await,
+                    Ok(Ok(()))
+                ) {
+                    return;
+                }
+            }
+            let mut tick =
+                tokio::time::interval(Duration::from_secs(if me.private { 12 } else { 45 }));
             loop {
                 let (t, data) = tokio::select! {
                     _=tick.tick()=>(FrameType::PeerDirectory,packet::encode_directory(&me.list())),
                     line=rx.recv()=> {
-                        let Some(line)=line else{break};
-                        let mut b=vec![packet::CHAT];b.extend(line.as_bytes());
+                        let Some((direct,line))=line else{break};
+                        let mut b=vec![packet::CHAT];
+                        if direct{b.extend([0,b'D'])}
+                        b.extend(line.as_bytes());
                         (FrameType::Data,packet::build_ipv6(me.id.addr(),peer,&b))
                     }
                 };
@@ -105,14 +131,15 @@ impl Network {
             }
         };
         let reader = async {
-            let mut budget = 16;
+            let burst = if self.private { 128 } else { 16 };
+            let mut budget = burst;
             let mut since = std::time::Instant::now();
             loop {
                 let Ok(Ok((t, b))) = timeout(Duration::from_secs(115), read.recv()).await else {
                     break;
                 };
                 if since.elapsed() >= Duration::from_secs(5) {
-                    budget = 16;
+                    budget = burst;
                     since = std::time::Instant::now();
                 }
                 if budget == 0 {
@@ -133,7 +160,14 @@ impl Network {
                             }
                         }
                     }
-                    FrameType::Data if (42..=521).contains(&b.len()) => {
+                    FrameType::Data
+                        if (42..=if self.private {
+                            social::MAX_LINE + 43
+                        } else {
+                            523
+                        })
+                            .contains(&b.len()) =>
+                    {
                         let Ok(h) = packet::parse_ipv6(&b) else { break };
                         if h.src != peer
                             || h.dst != self.id.addr()
@@ -143,11 +177,19 @@ impl Network {
                         {
                             break;
                         }
-                        let Ok(line) = std::str::from_utf8(&b[41..]) else {
+                        if !self.private && &b[41..] == b"\x002" {
+                            if let Some(p) = self.peers.lock().unwrap().get_mut(&peer) {
+                                p.modern = true
+                            }
+                            continue;
+                        }
+                        let direct = b[41..].starts_with(b"\x00D");
+                        let Ok(line) = std::str::from_utf8(&b[if direct { 43 } else { 41 }..])
+                        else {
                             break;
                         };
-                        if clean(line) {
-                            let _ = self.inbox.send(format!("{}  {}\n", short(peer), line));
+                        if social::valid(line, self.private) {
+                            let _ = self.inbox.send((peer, direct, line.into()));
                         }
                     }
                     _ => break,
@@ -170,12 +212,8 @@ impl Network {
             AsyncLink::handshake(stream, &self.id, true, self.id.network()),
         )
         .await??;
-        let me = self.clone();
-        tokio::spawn(async move {
-            let _permit = permit;
-            let _ = me.attach(link, expected).await;
-        });
-        Ok(())
+        let _permit = permit;
+        self.attach(link, expected).await
     }
 }
 async fn control(n: Arc<Network>, socket: &str) -> Result<()> {
@@ -187,12 +225,14 @@ async fn control(n: Arc<Network>, socket: &str) -> Result<()> {
     let listener = UnixListener::bind(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o660))?;
     let bound = Arc::new(Semaphore::new(16));
+    let rooms = Arc::new(Semaphore::new(4));
     loop {
         let (mut sock, _) = listener.accept().await?;
         let Ok(permit) = bound.clone().try_acquire_owned() else {
             continue;
         };
         let n = n.clone();
+        let rooms = rooms.clone();
         tokio::spawn(async move {
             let _permit = permit;
             let mut msg = [0u8; 5];
@@ -208,6 +248,20 @@ async fn control(n: Arc<Network>, socket: &str) -> Result<()> {
                     .await;
                 return;
             }
+            if n.onion.is_empty() && &msg != b"ROOM\n" {
+                let _ = sock.write_all(b"PRIVATE\n").await;
+                return;
+            }
+            if &msg == b"DESK\n" {
+                let _ = social::desktop(n, sock, "").await;
+                return;
+            }
+            if &msg == b"ROOM\n" {
+                if let Ok(_limit) = rooms.try_acquire_owned() {
+                    let _ = social::room(n.c.clone(), sock).await;
+                }
+                return;
+            }
             if &msg != b"CHAT\n" {
                 return;
             }
@@ -219,8 +273,8 @@ async fn control(n: Arc<Network>, socket: &str) -> Result<()> {
                     if b == b'\n' {
                         if let Ok(s) = std::str::from_utf8(&line) {
                             if clean(s) {
-                                for (_, tx) in n.peers.lock().unwrap().values() {
-                                    let _ = tx.try_send(s.to_string());
+                                for peer in n.peers.lock().unwrap().values() {
+                                    let _ = peer.tx.try_send((false, s.to_string()));
                                 }
                             }
                         }
@@ -233,7 +287,11 @@ async fn control(n: Arc<Network>, socket: &str) -> Result<()> {
                 }
             };
             let down = async {
-                while let Ok(line) = inbox.recv().await {
+                while let Ok((addr, direct, body)) = inbox.recv().await {
+                    if direct {
+                        continue;
+                    }
+                    let line = format!("{}  {}\n", short(addr), body);
                     if output.write_all(line.as_bytes()).await.is_err() {
                         break;
                     }
@@ -302,35 +360,38 @@ async fn discover(n: Arc<Network>, label: &str) {
     let seeds: [[u8; 32]; 2] = std::array::from_fn(|i| {
         *blake3::hash(format!("MeshTor public discovery v1 {label} {i}").as_bytes()).as_bytes()
     });
-    let mut offered = None;
     let first = (OsRng.next_u32() % 2) as usize;
-    sleep(Duration::from_secs(4 + OsRng.next_u32() as u64 % 10)).await;
+    let mut volunteer_task: Option<tokio::task::JoinHandle<()>> = None;
+    sleep(Duration::from_secs(2 + OsRng.next_u32() as u64 % 6)).await;
     loop {
-        for i in [first, 1 - first] {
-            let seed = seeds[i];
-            let epoch = rotate::epoch_now(&seed);
-            let name = rotate::epoch_address(&seed, epoch);
-            let known = timeout(WAIT, hint(&n.c, &name)).await;
-            if let Ok(Ok(o)) = known {
+        // A missing introduction must not delay a successful one. Start
+        // both lookups and consume each answer as soon as it arrives.
+        let mut pending = futures::stream::FuturesUnordered::new();
+        for (i, seed) in seeds.iter().copied().enumerate() {
+            let client = n.c.clone();
+            pending.push(async move {
+                let epoch = rotate::epoch_now(&seed);
+                let name = rotate::epoch_address(&seed, epoch);
+                (i, epoch, timeout(WAIT, hint(&client, &name)).await)
+            });
+        }
+        while let Some((i, epoch, result)) = pending.next().await {
+            if let Ok(Ok(o)) = result {
                 if o != n.onion
                     && n.count() < MAX
-                    && !n.peers.lock().unwrap().values().any(|v| v.0 == o)
+                    && !n.peers.lock().unwrap().values().any(|p| p.onion == o)
                 {
                     let _ = n.hints.try_send((None, o));
                 }
-            } else if (offered.is_none()
-                || offered != Some((first, rotate::epoch_now(&seeds[first]))))
-                && i == first
-            {
-                offered = Some((i, epoch));
+            } else if i == first && volunteer_task.as_ref().is_none_or(|t| t.is_finished()) {
                 let node = n.clone();
-                tokio::spawn(async move {
-                    let _ = volunteer(&node.c, seed, epoch, node.onion.clone()).await;
-                });
+                volunteer_task = Some(tokio::spawn(async move {
+                    let _ = volunteer(&node.c, seeds[i], epoch, node.onion.clone()).await;
+                }));
             }
         }
-        let delay = if n.count() == 0 { 32 } else { 210 };
-        sleep(Duration::from_secs(delay + (OsRng.next_u32() % 20) as u64)).await;
+        let delay = if n.count() == 0 { 18 } else { 210 };
+        sleep(Duration::from_secs(delay + OsRng.next_u32() as u64 % 16)).await;
     }
 }
 async fn serve() -> Result<()> {
@@ -347,68 +408,52 @@ async fn serve() -> Result<()> {
     let cfg = tor_hsservice::config::OnionServiceConfigBuilder::default()
         .nickname("live".parse()?)
         .build()?;
-    let (service, requests) = c
-        .launch_onion_service(cfg)?
-        .ok_or_else(|| anyhow::anyhow!("no onion service"))?;
-    let onion = service
-        .onion_address()
-        .ok_or_else(|| anyhow::anyhow!("address unavailable"))?
-        .display_unredacted()
-        .to_string();
+    // Decide before creating an onion service or requesting a public hint.
+    let private_only = std::fs::read_to_string("/proc/cmdline")?
+        .split_ascii_whitespace()
+        .any(|arg| arg == "meshtor.private")
+        || std::env::var_os("MT_PRIVATE_ONLY").is_some();
+    let global = if private_only {
+        None
+    } else {
+        Some(
+            c.launch_onion_service(cfg)?
+                .ok_or_else(|| anyhow::anyhow!("no onion service"))?,
+        )
+    };
+    let onion = if let Some((service, _)) = &global {
+        service
+            .onion_address()
+            .ok_or_else(|| anyhow::anyhow!("address unavailable"))?
+            .display_unredacted()
+            .to_string()
+    } else {
+        String::new()
+    };
     let scope =
         *blake3::hash(format!("MeshTor Live public network v1 {label}").as_bytes()).as_bytes();
     let key = rotate::rotating_psk(&scope, "")?;
     let id = Identity::generate().in_network(&key);
-    let (tx, mut rx) = mpsc::channel(20);
+    let (tx, rx) = mpsc::channel(20);
     let n = Arc::new(Network {
         c: c.clone(),
         id,
         onion,
         peers: Mutex::new(HashMap::new()),
         hints: tx,
-        inbox: broadcast::channel(32).0,
+        inbox: broadcast::channel(64).0,
+        private: false,
         permits: Arc::new(Semaphore::new(MAX + 2)),
     });
     gateway::run(&c, dns, socks, http).await?;
-    let dial = n.clone();
-    tokio::spawn(async move {
-        while let Some((a, o)) = rx.recv().await {
-            let _ = dial.clone().dial(a, o).await;
-            sleep(Duration::from_secs(3)).await;
-        }
-    });
-    let accepting = n.clone();
-    let mut streams = Box::pin(tor_hsservice::handle_rend_requests(requests));
-    let accept = async move {
-        let _keep = service;
-        while let Some(req) = streams.next().await {
-            let Ok(permit) = accepting.permits.clone().try_acquire_owned() else {
-                continue;
-            };
-            let node = accepting.clone();
-            tokio::spawn(async move {
-                let _permit = permit;
-                let Ok(Ok(s)) = timeout(
-                    WAIT,
-                    req.accept(tor_cell::relaycell::msg::Connected::new_empty()),
-                )
-                .await
-                else {
-                    return;
-                };
-                let Ok(Ok(l)) = timeout(
-                    WAIT,
-                    AsyncLink::handshake(s, &node.id, false, node.id.network()),
-                )
-                .await
-                else {
-                    return;
-                };
-                let _ = node.attach(l, None).await;
-            });
-        }
+    let Some((_keep, requests)) = global else {
+        return control(n, &path).await;
     };
-    tokio::select! {_=accept=>(),_=discover(n.clone(),label)=>(),r=control(n.clone(),&path)=>r?}
+    tokio::select! {
+        r=social::connections(n.clone(),rx,requests)=>r?,
+        _=discover(n.clone(),label)=>(),
+        r=control(n.clone(),&path)=>r?
+    }
     anyhow::bail!("service ended")
 }
 #[tokio::main(worker_threads = 3)]

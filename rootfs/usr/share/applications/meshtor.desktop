@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=MeshTor
+Comment=Chat, private networks, sharing and games over Tor
+Exec=mesh-home
+Icon=meshtor
+Type=Application
+Terminal=false
+Categories=Network;Chat;
+StartupWMClass=MeshHome

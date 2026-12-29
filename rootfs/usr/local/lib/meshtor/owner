@@ -1,0 +1,16 @@
+#!/bin/bash
+# Boot-only physical console. Never take passwords from arguments, disk or the UI.
+set -eu
+test "$(id -u)" = 0
+test "$(tty)" = /dev/tty1
+grep -qw meshtor.owner /proc/cmdline
+printf '\n MeshTor OS    /    Owner session\n\n'
+printf 'Choose a temporary root password. It expires at shutdown.\n'
+printf 'Press Ctrl+C to leave root locked. The desktop still runs as user.\n\n'
+if passwd root; then
+    printf 'Owner access ready. Use su - in Terminal.\n'
+else
+    passwd -l root >/dev/null
+    printf 'Root remains locked.\n'
+fi
+sleep 2

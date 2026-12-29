@@ -2,7 +2,7 @@
 
 MeshTor OS is a live Linux desktop for x86-64 PCs. Boot it, connect to Wi-Fi or Ethernet, and the built-in MeshTor service starts Tor, opens a local web gateway and looks for other MeshTor users. You can browse while you're the only person online. When peers appear, you can talk to them without an account, invite or permanent MeshTor server.
 
-**Preview 0.1.0 · Debian 13 live system · MeshTor engine 0.5.0**
+**Preview 0.2.0 · Debian 13 live system · MeshTor engine 0.5.0**
 
 > **Public chat has an open audience.** The connection to each peer is encrypted. Anyone running a compatible client can become a recipient and save what you send. Keep names, passwords, private room details and sensitive conversations out of public chat.
 >
@@ -10,12 +10,12 @@ MeshTor OS is a live Linux desktop for x86-64 PCs. Boot it, connect to Wi-Fi or 
 
 ![MeshTor live desktop showing a ready web gateway while it looks for peers, with Web, Chat and Games launchers](docs/desktop.png)
 
-[First boot](#first-boot) · [How it connects](#how-it-connects) · [Encryption](#what-is-encrypted) · [Who can see what](#who-can-see-what) · [Commands](#commands) · [Build](#build-the-iso) · [Evidence](#what-we-tested)
+[First boot](#first-boot) · [Chat and files](#chat-and-private-networks) · [Installing apps](#owner-access-and-apps) · [How it connects](#how-it-connects) · [Encryption](#what-is-encrypted) · [Who can see what](#who-can-see-what) · [Commands](#commands) · [Build](#build-the-iso) · [Evidence](#what-we-tested)
 
 ## First boot
 
 1. [Build the image](#build-the-iso) or use a copy from a source you trust. Check its SHA-256 against a value obtained independently. If someone can replace the image and checksum together, a matching checksum cannot verify who published the image.
-2. Boot the ISO as a virtual DVD in a VM, preferably without a hard disk. Choose **Start MeshTor Linux**. The desktop signs you into a temporary guest session. Try **Safe graphics** if the display stays blank. This preview runs from the boot image and has no disk installer.
+2. Boot the ISO as a virtual DVD in a VM, preferably without a hard disk. Choose **Start MeshTor Linux**. The desktop signs you into a temporary `user` session. Try **Safe graphics** if the display stays blank. This preview runs from the boot image and has no disk installer.
 3. Plug in Ethernet or choose **Wi-Fi** and select your network. You need IPv4 connectivity, a reasonably accurate hardware clock and a network that permits Tor. The image disables automatic time synchronization and direct captive portal checks.
 4. Wait for **Transport ready**. Open **Web** for an HTTPS site, **Chat** for connected peers, or **Games** to play locally. Run `status` in Terminal to check the connection. Shut down from the desktop when you finish.
 
@@ -25,14 +25,52 @@ MeshTor OS is a live Linux desktop for x86-64 PCs. Boot it, connect to Wi-Fi or 
 | Looking for peers | Tor and the local gateway have started. You can try an HTTPS site now. Public chat has nobody to deliver to yet. |
 | One or more direct peers | Those peers can receive new chat lines and exchange contact hints with you. The count only covers your immediate neighbors. |
 
-The status check reads a local control socket. The desktop also looks for a default IPv4 route. It cannot guarantee the next site is reachable. Turn off the network adapter if you want a completely disconnected session. Closing Chat leaves discovery running.
+The status check reads a local control socket. The desktop also looks for a default IPv4 route. It cannot guarantee the next site is reachable. Turn off the network adapter if you want a completely disconnected session. Closing Chat leaves global discovery running on a standard boot.
+
+## Chat and private networks
+
+### Test two computers
+
+Boot the same preview on each computer and open **Chat** on both. Wait for a connected peer in the left column. If you see several neighbors, use **My identity** on each machine and compare the full addresses over a trusted channel. A count of one alone cannot prove that the other computer is yours.
+
+- **Public chat** sends a line to every current direct neighbor. The desktop blocks sending while nobody is connected. If the button is disabled, wait for a link and send a fresh line. Old previews can echo an unsent line on screen.
+- **Direct messages** go to one selected neighbor. Choose their label on the left and check the address before typing. The dot indicates unread messages. An unavailable peer never causes a direct message to turn into a broadcast. A grey `v1` entry means the peer needs the newer image to receive direct messages.
+- **Queued** counts local outgoing queues that accepted the message. The sender has no proof of delivery or reading. There is no offline inbox. Chats retain up to 150 recent entries per conversation in the window, bounded to 12 conversations. Closing a window discards its local view.
+
+### Create a private room for friends or family
+
+1. Choose **Private network → Create a private network**. This opens a separate network with its own contacts, chat and shared files. Keep the host window open while people join.
+2. Choose **Network code**. Give the code to the intended people over an authenticated private channel. The code is a secret. Never post it in public chat.
+3. On another computer, choose **Private network**, enter the code and choose **Join**. The code accepts either case and optional dashes. Allow time for the onion service to become reachable. Select **Private room** to address the group, or one member for a direct message.
+4. Close the room to leave. Connected members can keep talking over links they already formed. If the original host has left, one member can choose **Re-host** with the same code so newcomers have a starting point. Avoid simultaneous hosts with the same code.
+
+The default boot keeps the global mesh running alongside private rooms. For a session with **no automatic public participation**, choose **Private networks only** in the boot menu. This starts the web gateway and local room controls without opening a public mesh onion service or looking up public introductions. **Chat** opens the private network chooser. The ordinary global peer count excludes private rooms in every mode.
+
+![Private network controls in a private-only session](docs/private-network.png)
+
+People on the same home Wi-Fi follow the same steps. Their connections still use Tor. There is no LAN broadcast, automatic access to home devices, or offline Wi-Fi chat. Up to four private room windows can run at once. Each member can have up to eight direct connections in a room. In a larger or partially connected room, only the sender's direct neighbors receive a group line.
+
+### Share or host files
+
+In a private room select the audience first, then choose **Files → Host files**. Confirm the file selection and audience. A room-wide offer is also announced to later arrivals. Selecting a single member first restricts the offer and download to that peer's full session address.
+
+The sender hosts read-only copies in memory. Only selected regular files are eligible. The limit is 12 files and 16 MiB in total per room. There is no shared drive, incoming LAN socket or remote file path lookup. The recipient picks an offer and chooses **Save copy**. The client checks the length and SHA-256 before creating a new file and refuses to overwrite an existing one. The digest comes from the sender. It checks transfer integrity and cannot establish that a file is safe.
+
+**Stop sharing** removes a hosted copy. Closing the Files panel leaves the room running. Close the room to stop all of its offers. Other members may already have saved copies. [Sharing code](rootfs/usr/local/lib/meshtor/shelf.py)
+
+### What the group code protects
+
+Each new network starts with 128 random bits and a short typo checksum encoded as 29 Base32 characters. The checksum adds no secrecy. Separate BLAKE3 derivation contexts produce the rendezvous seed and the input to the network key derivation. Connections use the engine's Argon2id and Noise link protection. The group uses a separate Arti isolation group, fresh mesh identities and a private peer list. Members exchange contacts inside that network roughly every 12 seconds. The public discovery service never receives the room contact list or code.
+
+The code is a reusable membership secret. A holder can share it, re-create the host's onion identity or impersonate a host. A room member can also run a modified client and record traffic addressed to them. The code authenticates group membership. Names remain unverified. Check addresses independently. To exclude a former member, create a new network and distribute a new code. Re-hosting the same code preserves access for previous holders. A host sees room lines addressed to it. Direct messages between two other connected members travel on their own link. All of this depends on the endpoints being trustworthy. [Network code](src/social.rs) · [Chat client](rootfs/usr/local/lib/meshtor/chat.py)
 
 ## How it connects
 
-There are two separate paths. The same local MeshTor service starts both.
+The same MeshTor service starts separate paths for peer traffic, browsing and name resolution.
 
 ```text
 Public chat     Chat → local MeshTor → Noise over a Tor onion connection → peer
+Private room    Chat → isolated network → individual Noise links over Tor → members
 Public website  Firefox → local MeshTor SOCKS5 → Tor circuit → exit → HTTPS site
 Onion website   Firefox → local MeshTor SOCKS5 → Tor rendezvous → onion site
 DNS tool        System resolver → local MeshTor DNS → Tor resolve request
@@ -43,7 +81,7 @@ A **direct peer** is one MeshTor link away. Tor still carries the connection. Th
 ### Automatic peer discovery
 
 1. The service starts the embedded Arti Tor client. It creates an onion service for this session, generates a MeshTor key pair and opens the local gateway. No remote user has to be online for this step.
-2. Every standard boot uses the same public network label, `official-v1`. It derives two daily onion addresses for introductions. It tries both in a randomized order. A volunteer can answer at one of these addresses if the first lookup fails.
+2. Every standard boot uses the same public network label, `official-v1`. It derives two daily onion addresses for introductions. It looks up both addresses concurrently. A participant can volunteer for one randomly chosen address when its lookup fails.
 3. An introduction returns **one onion address**. The caller opens a separate onion connection to that address and completes a Noise handshake. The introduction service handles no chat lines, browser requests or private room passwords.
 4. Connected peers exchange small contact lists about every 45 seconds. A suggested address has to match the identity learned in the new handshake when an expected mesh address is supplied. Each node keeps at most eight direct neighbors. Lost links time out. Discovery retries more often when alone.
 
@@ -65,9 +103,9 @@ The separate private mesh engine can send traffic to a service behind another pe
 
 **What the key proves depends on the mode.** The automatic mesh derives its shared value from public inputs, including an empty password. It distinguishes the network but grants no exclusive membership. You learn that the peer controls a key for this connection. You still don't know the person's identity. The full mesh address derives from the public key and network using BLAKE3. The short label in Chat shows only five bytes of that address. Never use it to verify a person. [Identity code](vendor/meshtor/src/identity.rs) · [Live network code](src/live.rs)
 
-**Public Chat** sends a separate encrypted copy of each line to each current neighbor. Every recipient is an endpoint that can decrypt it. The live service accepts chat and directory frames and does not rebroadcast other people's messages. There is no global transcript, offline mailbox, delivery receipt or catch-up when someone joins. Local queues are bounded. Busy or disconnected peers can miss messages. Keep each line within 480 UTF-8 bytes.
+**Public Chat** sends a separate encrypted copy of each line to each current neighbor. Every recipient is an endpoint that can decrypt it. The live service accepts chat and directory frames and does not rebroadcast other people's messages. There is no global transcript, offline mailbox, delivery receipt or catch-up when someone joins. Local queues are bounded. Busy or disconnected peers can miss messages. Keep each line within 480 UTF-8 bytes. A direct message uses one of these links and goes only to the chosen peer.
 
-**Private rooms** are a separate choice. Host a room with `room` and share the connection details over an authenticated private channel. Use `chat - -` to join via hidden prompts. Password-protected networks derive a 32-byte key with Argon2id, a network-specific salt, 64 MiB of memory, three passes and four lanes. Use strong, unique credentials. The room host processes the messages and other room members can read what is shared. A password limits admission. A room member can still use someone else’s nickname.
+**Classic hosted chatrooms** use a separate ID and password. Host a room with `room` and share the connection details over an authenticated private channel. Use `chat - -` to join via hidden prompts. Password-protected networks derive a 32-byte key with Argon2id, a network-specific salt, 64 MiB of memory, three passes and four lanes. Use strong, unique credentials. The room host processes the messages and other room members can read what is shared. A password limits admission. A room member can still use someone else’s nickname.
 
 ### When a private mesh route has an intermediate node
 
@@ -109,12 +147,12 @@ Even with correct encryption, someone observing both ends may correlate timing a
 
 The [firewall](rootfs/etc/nftables.conf) defaults to dropping input, output and forwarded packets. [NetworkManager waits for the firewall](rootfs/etc/systemd/system/NetworkManager.service.d/guard.conf). Loopback traffic, incoming replies and IPv4 address setup via DHCP are allowed. The image disables host IPv6 and IP forwarding. MeshTor's internal IPv6-shaped addresses stay inside its protocol.
 
-Only two locked service accounts can initiate non-loopback IPv4 TCP connections under these rules. The rules block several local address ranges and TCP DNS ports 53 and 853. Ordinary guest apps get no general outbound socket access. NetworkManager ignores DHCP DNS and requests a randomized MAC where supported. Wi-Fi association, local link traffic and DHCP necessarily happen outside Tor.
+Only two locked service accounts can initiate non-loopback IPv4 TCP connections under these rules. The rules block several local address ranges and TCP DNS ports 53 and 853. Ordinary desktop apps get no general outbound socket access. NetworkManager ignores DHCP DNS and requests a randomized MAC where supported. Wi-Fi association, local link traffic and DHCP necessarily happen outside Tor.
 
 - [`meshtor.service`](rootfs/etc/systemd/system/meshtor.service) runs the public mesh and web gateway as `meshnet`. If it stops, its browser proxies and DNS listener disappear. An ordinary application can still open its own loopback socket, but it cannot use that to open an external connection directly. The firewall stays active.
 - [`mesh-tools.service`](rootfs/etc/systemd/system/mesh-tools.service) runs selected private mesh commands separately as `meshcli`. The [terminal wrapper](rootfs/usr/local/bin/meshtor) checks the caller, allowed arguments and terminal handles. These commands can still establish their own Tor sessions when the public gateway is down. Disconnect the adapter to stop all network activity.
 
-The firewall trusts the **account** opening a socket. It cannot tell whether the bytes are Tor. A compromised service, privileged process, kernel or modified image could defeat the policy. Local apps also share one guest account and X11 desktop. Don't run untrusted applications or leave the unlocked session unattended.
+The firewall trusts the **account** opening a socket. It cannot tell whether the bytes are Tor. A compromised service, privileged process, kernel or modified image could defeat the policy. Local apps also share one `user` account and X11 desktop. Don't run untrusted applications or leave the unlocked session unattended.
 
 ### What remains after shutdown
 
@@ -123,6 +161,28 @@ The firewall trusts the **account** opening a socket. It cannot tell whether the
 The boot menu requests a temporary overlay, no persistence, no swap and no hibernation. Service data lives under `/run`, the system journal is volatile, and the two service units discard standard output and error. The public chat daemon has bounded in-memory queues and writes no transcript. Visible messages, terminal scrollback, Wi-Fi credentials, browser state and Tor keys may remain accessible during the session. Changing an introduction address does not erase that data.
 
 Powering off discards the normal live session. It cannot retract messages, erase remote logs or clear copies made by a VM snapshot, host swap, external disk, screenshot or a recipient. The live system provides no encrypted persistent storage. Files you deliberately export need their own protection.
+
+## Owner access and apps
+
+The normal live desktop logs into `user`, with root locked. For software installation, choose **Owner session** in the boot menu. Set a temporary root password directly on the VM or computer's console. It stays off the command line. The desktop still runs as `user`. There is no built-in administrator password or automatic passwordless elevation. The person controlling the boot media and console controls this live system.
+
+Open **Tools → Software**, choose **Refresh catalog**, search by package name and choose **Install one package**. Authenticate at the terminal when requested. The same tasks work with Debian tools in Terminal.
+
+```bash
+su -
+apt update
+apt search hello
+apt install hello
+exit
+```
+
+[APT configuration](rootfs/etc/apt/apt.conf.d/95meshtor) sends Debian repository traffic through `socks5h://127.0.0.1:9150/`. The image uses HTTPS repositories with certificate checking and Debian archive signatures. APT resolves remote names through the proxy. [Debian proxy documentation](https://manpages.debian.org/trixie/apt/apt-transport-http.1.en.html) · [Debian archive authentication](https://manpages.debian.org/trixie/apt/apt-secure.8.en.html)
+
+Installing packages executes code with administrative privileges. Use trusted packages only. A root process can change the firewall. An installed app that needs direct sockets, UDP or a custom port may fail. The package catalog, installed apps, downloads and root password disappear with the live session. Check free memory before large installs. Browser downloads alone do not install applications.
+
+**Tools** includes a file manager, text editor, system monitor and Python 3. For Python projects use `python3 -m venv myenv` and `source myenv/bin/activate`. Git, pip, nano, jq, curl, wget, ZIP tools and manual pages are included. Package installers other than APT may need their own proxy configuration.
+
+**Games** opens The Sunless Reach, hosting and joining a multiplayer world, and 40 installed puzzles. Use **Next** for more puzzles. Multiplayer games and classic hosted rooms use their own ID and password. Keep those credentials separate from private network codes.
 
 ## Commands
 
@@ -133,8 +193,10 @@ Open **Terminal** and type the command directly. `meshtor` alone lists the avail
 | `status` · `wifi` | Check the gateway and direct peer count or open the network picker. |
 | `web` · `web https://example.org` | Launch a private Firefox window. |
 | `proxies` · `dns example.org` | Show local proxy settings or request IPv4 records through the system resolver. |
-| `chat` | Talk to your current public neighbors. Press Ctrl+C to leave. |
-| `games` | Play The Sunless Reach locally, even offline. Move with the arrow keys and quit with Q. |
+| `chat` · `chat --terminal` | Open Chat or the terminal public channel. The terminal view excludes direct messages. |
+| `friends` · `share` | Create, join or re-host a private group. Select Files inside the room. |
+| `tools` · `apps` | Open the utilities menu or the Debian software manager. |
+| `games` · `sunless` | Browse the game library or play The Sunless Reach directly. Move with the arrow keys and quit with Q. |
 | `room` · `chat - -` | Host a separate room or enter its network ID and password at the prompts. |
 | `host` · `play - -` | Host or join a separate multiplayer game. |
 | `serve` · `connect - -` | Start or join a separate private mesh. |
@@ -160,7 +222,7 @@ sudo bash assemble.sh
 
 [build.sh](build.sh) stages the Rust sources, runs the release tests with Tor enabled and places three programs in `out/bin/`. [assemble.sh](assemble.sh) uses root for debootstrap, chroots, temporary mounts and image assembly. Review it and [configure.sh](configure.sh) first. Run `configure.sh` only through the assembler inside the image. Move any previous image, checksums and package list out of `out/` before rebuilding.
 
-- `out/meshtor-os-0.1.0-preview-amd64.iso` is the live boot image.
+- `out/meshtor-os-0.2.0-preview-amd64.iso` is the live boot image.
 - `out/SHA256SUMS` contains its checksum and `out/packages.txt` records the installed package versions.
 - Debian mirrors change over time. Rebuilds may produce a different hash. This source repository does not distribute a signed binary release.
 
@@ -169,18 +231,26 @@ To try a build with QEMU and KVM, install `qemu-system-x86` on the build host an
 ```bash
 qemu-system-x86_64 -enable-kvm -cpu host -m 2304 -smp 2 \
   -nic user,model=virtio-net-pci -boot d \
-  -cdrom out/meshtor-os-0.1.0-preview-amd64.iso
+  -cdrom out/meshtor-os-0.2.0-preview-amd64.iso
 ```
 
 Use `-nic none` in place of the networking option for an offline trial. BIOS and UEFI were tested in virtual machines. Secure Boot, physical Wi-Fi hardware and disk installation have no verified support here.
 
 ### Updating a live system
 
-The preview disables unattended package and browser updates. Security fixes require a refreshed image. Shut down, obtain reviewed source or a trusted replacement image, verify it and boot the new media. Keep the previous working image until the new one boots. Re-enter the Wi-Fi settings you need. An existing standalone MeshTor installation does not change when you boot this OS. There is no automatic migration or in-place OS upgrade.
+Everyone who wants direct messages or private groups should boot the 0.2.0 preview. The earlier 0.1.0 image can still exchange public lines. The preview disables unattended package and browser updates. Security fixes require a refreshed image. Shut down, obtain reviewed source or a trusted replacement image, verify it and boot the new media. Keep the previous working image until the new one boots. Re-enter the Wi-Fi settings you need. An existing standalone MeshTor installation does not change when you boot this OS. There is no automatic migration or in-place OS upgrade.
 
 ## What we tested
 
-### Desktop and network checks
+### Preview 0.2.0 checks
+
+- The Linux release suite passed 362 tests. Run `python3 -B tests/test_shelf.py` for five additional offline tests covering transfers, audience checks, bad data, file limits and overwrite prevention.
+- On live Tor, three test daemons in an isolated discovery network formed a separate three-member private group by 62 seconds. We verified group sends, direct messages, rejection of a stale destination and isolation from a second private group. Public delivery checks finished by 126 seconds. Two members exchanged a 32,000-byte frame after the original host left. A second run of the same test with fresh identities linked the private group by 113 seconds and finished public delivery checks by 171 seconds. Both runs passed. These times include a deliberate wait before starting the other two daemons. They do not predict a specific join time. Run `python3 tests/live_social.py --live-tor out/bin/live` on Linux to repeat this test with new credentials. No public chat messages are sent by the test.
+- In two QEMU guests, we re-hosted and joined a private network, sent a room line and exchanged direct messages through the desktop. One machine hosted a package manifest. The other saved it through Files. An independent SHA-256 comparison matched the original.
+- We set a temporary owner password at boot, confirmed the desktop remained `user`, authenticated with `su -`, updated APT and installed and ran GNU Hello. After stopping the MeshTor gateway, an update failed at the loopback proxy. We also launched the game library, Net, the multiplayer host command and the Tools panel. These are selected checks on a preview build. Physical hardware and every included game have not been tested.
+- We booted the private-only entry, verified that terminal public chat was unavailable, resolved a public name through the gateway and created a private room through Chat.
+
+### Earlier 0.1.0 desktop and network checks
 
 - The Linux release suite passed 360 tests with Tor support enabled. A second build from the committed assembly scripts passed its image checksum check. Its package versions matched the preview and its ISO hash differed.
 - The preview booted under QEMU/KVM with legacy BIOS and UEFI. We opened the Web, Chat, Games and Terminal launchers. Firefox rendered a public HTTPS page through the local gateway with zero connected chat peers. In a separate boot with no network adapter, the desktop reported offline, public DNS returned no address and the local game ran.
@@ -193,7 +263,7 @@ We ran two isolated peer trials on one Linux host over live Tor. Each used a new
 | 1 | Exchanged random chat lines both ways by 92 seconds | A fresh third peer linked by 129 seconds from the start of the trial. |
 | 2 | Exchanged random chat lines both ways by 95 seconds | The replacement peer failed to link within 245 seconds of its readiness check. |
 
-**Automatic reconnection remains unreliable.** Both runs detected the departure. Only one found the replacement within the test window. The second run also passed DNS over UDP and TCP and HTTPS through both proxies. These trials cannot establish a typical join time or the size of the public mesh.
+**Reconnection is not guaranteed.** These measurements predate the concurrent introduction lookups in 0.2.0. Both runs detected the departure. Only one found the replacement within the test window. The second run also passed DNS over UDP and TCP and HTTPS through both proxies. These trials cannot establish a typical join time or the size of the public mesh.
 
 The **Boot diagnostics** menu entry writes local checks to the serial console. The optional `meshtor.qa` kernel argument with that entry enables a [network test](rootfs/usr/local/lib/meshtor/test-boot) against `0rcus.vercel.app` and temporarily stops and restarts the gateway. Normal startup runs neither diagnostic. For a separate live Tor peer test on the build host, use `python3 tests/live_peers.py --live-tor out/bin/live`. It needs Linux, available loopback ports, space in `/dev/shm` and Internet access. It uses a fresh discovery label, makes DNS and HTTPS requests to `example.com` and removes its test state on exit.
 

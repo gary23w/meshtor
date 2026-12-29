@@ -1,0 +1,18 @@
+[Unit]
+Description=Set a temporary root password at the physical console
+ConditionKernelCommandLine=meshtor.owner
+Before=getty@tty1.service
+After=systemd-vconsole-setup.service systemd-user-sessions.service
+[Service]
+Type=oneshot
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+ExecStart=/usr/local/lib/meshtor/owner
+RemainAfterExit=yes
+TimeoutStartSec=infinity
+[Install]
+WantedBy=getty.target
