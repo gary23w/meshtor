@@ -15,6 +15,7 @@ install -m 644 /etc/firefox/policies/policies.json /usr/share/firefox-esr/distri
 mkdir -p /etc/polkit-1/rules.d
 printf '%s\n' 'polkit.addRule(function(a,s){ if(s.user==="user" && s.active && s.local && ["org.freedesktop.NetworkManager.network-control","org.freedesktop.NetworkManager.enable-disable-wifi","org.freedesktop.NetworkManager.settings.modify.own","org.freedesktop.NetworkManager.settings.modify.system","org.freedesktop.login1.power-off"].indexOf(a.id)!==-1) return polkit.Result.YES; });' > /etc/polkit-1/rules.d/45-live-network.rules
 chmod 755 /usr/local/bin/* /usr/local/lib/meshtor/*
+chmod 644 /usr/local/lib/meshtor/browser/*
 chmod 700 /usr/local/lib/meshtor/owner
 install -d /usr/share/pixmaps
 for size in 16 32 48 64 128 256; do
@@ -24,7 +25,7 @@ for size in 16 32 48 64 128 256; do
 done
 ln -s /usr/share/icons/hicolor/128x128/apps/meshtor.png /usr/share/pixmaps/meshtor.png
 install -d -m 700 -o user -g user /home/user/Downloads /home/user/Documents
-systemctl enable nftables NetworkManager meshtor mesh-tools meshtor-test meshtor-owner getty@tty1
+systemctl enable nftables NetworkManager meshtor mesh-tools mesh-pages meshtor-test meshtor-owner getty@tty1
 systemctl set-default graphical.target
 systemctl mask systemd-timesyncd.service systemd-resolved.service apt-daily.timer apt-daily-upgrade.timer systemd-networkd.service systemd-networkd.socket systemd-random-seed.service
 printf 'nameserver 127.0.0.1\noptions timeout:10 attempts:1\n' >/etc/resolv.conf

@@ -1,0 +1,132 @@
+"""Local Firefox start page. No external assets, cookies or request logs."""
+import json
+import secrets
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pages
+from hub import BAD_DATA, Hub
+
+STATIC = Path(__file__).resolve().parent / "browser"
+FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+         "/theme.css": ("theme.css", "text/css"), "/mark.svg": ("mark.svg", "image/svg+xml")}
+
+
+def addresses():
+    try:
+        data = subprocess.check_output(["/usr/sbin/ip", "-j", "-4", "address", "show", "up"],
+                                       timeout=2, stderr=subprocess.DEVNULL)
+        return [a["local"] for device in json.loads(data) for a in device.get("addr_info", [])
+                if a.get("scope") in ("global", "link")][:6]
+    except (OSError, subprocess.SubprocessError, *BAD_DATA):
+        return []
+
+
+class LocalServer(ThreadingHTTPServer):
+    request_queue_size = 16
+    slots = threading.BoundedSemaphore(20)
+
+    def __init__(self, hub, port=9173):
+        self.hub = hub
+        self.token = secrets.token_urlsafe(32)
+        super().__init__(("127.0.0.1", port), Handler)
+        self.host = f"127.0.0.1:{self.server_port}"
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(False):
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+    def handle_error(self, *args):
+        pass
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 5
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, code, data=b"", mime="text/plain"):
+        self.send_response_only(code)
+        for k, v in {
+            "Cache-Control": "no-store, max-age=0", "Content-Type": mime + "; charset=utf-8",
+            "Content-Length": str(len(data)), "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "same-origin", "Cross-Origin-Resource-Policy": "same-origin",
+            "Cross-Origin-Opener-Policy": "same-origin", "X-Frame-Options": "DENY",
+            "Content-Security-Policy": "default-src 'none'; connect-src 'self'; "
+            "img-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; "
+            "base-uri 'none'; form-action 'none'; object-src 'none'"
+        }.items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def json(self, data, code=200):
+        self.reply(code, pages.wire(data).encode(), "application/json")
+
+    def valid(self):
+        return (self.headers.get_all("Host") == [self.server.host]
+                and "Transfer-Encoding" not in self.headers and self.client_address[0] == "127.0.0.1")
+
+    def do_GET(self):
+        if not self.valid() or self.path not in FILES:
+            return self.reply(404)
+        name, mime = FILES[self.path]
+        data = (STATIC / name).read_bytes()
+        if self.path == "/":
+            data = data.replace(b"__REQUEST_KEY__", self.server.token.encode())
+        self.reply(200, data, mime)
+
+    def do_POST(self):
+        if not (self.valid() and self.path == "/api"
+                and self.headers.get_all("Origin") == ["http://" + self.server.host]
+                and self.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
+                and self.headers.get_all("Content-Type") == ["application/json"]
+                and self.headers.get_all("X-MeshTor") == [self.server.token]
+                and len(self.headers.get_all("Content-Length", [])) == 1):
+            return self.reply(403)
+        try:
+            size = int(self.headers["Content-Length"])
+            if not 1 <= size <= 8192:
+                return self.reply(413)
+            data = json.loads(self.rfile.read(size))
+            if data["action"] == "state":
+                return self.json(self.server.hub.state())
+            if data["action"] == "addresses":
+                return self.json({"ips": addresses() if self.server.hub.offline else []})
+            self.json(self.server.hub.change(data))
+        except pages.Problem as err:
+            self.json({"error": str(err)}, 400)
+        except BAD_DATA:
+            self.json({"error": "Check the invitation and other fields."}, 400)
+
+
+def main():
+    args = Path("/proc/cmdline").read_text().split()
+    mode = "offline" if "meshtor.offline" in args else "private" if "meshtor.private" in args else "global"
+    hub = Hub(mode)
+    with LocalServer(hub) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            while True:
+                hub.tick()
+                time.sleep(.25)
+        finally:
+            hub.close()
+
+
+if __name__ == "__main__":
+    main()

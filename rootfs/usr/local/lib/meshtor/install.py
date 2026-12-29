@@ -165,7 +165,7 @@ def write(root, path, text, mode=0o644):
     dest.chmod(mode)
 
 
-def configure(root, disk, esp, boot, data, login, private):
+def configure(root, disk, esp, boot, data, login, mode):
     def inside(*args, **kwargs):
         return run("chroot", str(root), *args, **kwargs)
 
@@ -187,7 +187,7 @@ if [ "$1" = prereqs ]; then exit 0; fi
 printf '\033[2J\033[H\033[1;36mMeshTor OS - Encrypted disk\033[0m\n\n' >/dev/console
 printf 'Enter your disk passphrase to start. US keyboard.\n\n' >/dev/console
 """, 0o755)
-    cmdline = "noresume nohibernate systemd.gpt_auto=0" + (" meshtor.private" if private else "")
+    cmdline = "noresume nohibernate systemd.gpt_auto=0" + {"1": "", "2": " meshtor.private", "3": " meshtor.offline"}[mode]
     write(root, "etc/default/grub",
           'GRUB_DISTRIBUTOR="MeshTor OS"\nGRUB_TIMEOUT=3\nGRUB_DISABLE_RECOVERY=true\n'
           'GRUB_DISABLE_OS_PROBER=true\nGRUB_CMDLINE_LINUX_DEFAULT="quiet"\n'
@@ -232,7 +232,7 @@ printf 'Enter your disk passphrase to start. US keyboard.\n\n' >/dev/console
         raise InstallError("Boot file check failed.")
 
 
-def install(selected, key, login, private):
+def install(selected, key, login, mode):
     step("3 of 5    Preparing the encrypted disk")
     esp, boot, data = make_partitions(selected)
     run("mkfs.vfat", "-F", "32", esp)
@@ -262,7 +262,7 @@ def install(selected, key, login, private):
                 mount.mkdir(exist_ok=True, parents=True)
                 run("mount", "--rbind" if name == "dev" else "--bind", "/" + name, str(mount))
                 run("mount", "--make-rslave", str(mount))
-            configure(root, selected["path"], esp, boot, data, login, private)
+            configure(root, selected["path"], esp, boot, data, login, mode)
         finally:
             os.sync()
             run("umount", "--recursive", str(root))
@@ -288,8 +288,9 @@ def wizard():
         raise Cancelled
     print("\n1   Join the global mesh automatically and allow private rooms")
     print("2   Private networks only. No global discovery.")
-    choice = input("Network mode [1/2]  ").strip()
-    if choice not in ("1", "2"):
+    print("3   Offline LAN. Encrypted local peer links. Peers see local addresses.")
+    choice = input("Network mode [1/2/3]  ").strip()
+    if choice not in ("1", "2", "3"):
         raise Cancelled
     step("2 of 5    Protect your system")
     print("Use a long, unique disk passphrase. There is no recovery password.")
@@ -303,13 +304,13 @@ def wizard():
             raise InstallError("Disk and login passwords must be different.")
         print("\n\033[1;31mFINAL CHECK   All partitions and files will be lost.\033[0m")
         print(describe(selected))
-        print("Mode   " + ("Private networks only" if choice == "2" else "Global and private"))
+        print("Mode   " + {"1": "Global and private", "2": "Private networks only", "3": "Offline LAN"}[choice])
         confirmation = "erase " + selected["path"]
         if input(f"Type '{confirmation}' to continue or press Enter to cancel  ") != confirmation:
             raise Cancelled
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         print("Keep the computer powered on until setup finishes.", flush=True)
-        install(selected, key, login, choice == "2")
+        install(selected, key, login, choice)
     finally:
         erase(key)
         erase(login)

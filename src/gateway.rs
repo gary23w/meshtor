@@ -12,12 +12,76 @@ use tokio::{
 use tokio_util::compat::FuturesAsyncReadCompatExt;
 const LIMIT: Duration = Duration::from_secs(45);
 
+// One local portal owns the zone. Losing its socket revokes every route.
+// Every switch drops in-flight streams and replaces all Arti isolation groups.
+use std::sync::LazyLock;
+use tokio::sync::watch;
+#[derive(Default)]
+struct Zone {
+    names: Vec<String>,
+    web: Option<Client>,
+    tools: Option<Client>,
+    resolver: Option<Client>,
+}
+static ZONES: LazyLock<watch::Sender<Arc<Zone>>> =
+    LazyLock::new(|| watch::channel(Arc::default()).0);
+static WRITER: Semaphore = Semaphore::const_new(1);
+struct Lease;
+impl Drop for Lease {
+    fn drop(&mut self) {
+        ZONES.send_replace(Arc::default());
+    }
+}
+fn mesh(name: &str) -> bool {
+    let Some(label) = name.strip_suffix(".mesh") else {
+        return false;
+    };
+    (1..=32).contains(&label.len())
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label
+            .bytes()
+            .all(|v| v.is_ascii_lowercase() || v.is_ascii_digit() || v == b'-')
+}
+pub(super) async fn register(mut s: tokio::net::UnixStream, c: Option<Client>) -> Result<()> {
+    let _permit = WRITER.try_acquire()?;
+    let _lease = Lease;
+    loop {
+        let mut data = Vec::new();
+        loop {
+            let b = s.read_u8().await?;
+            if b == b'\n' {
+                break;
+            }
+            ensure!(data.len() < 1200);
+            data.push(b);
+        }
+        let mut entries = std::str::from_utf8(&data)?.split_ascii_whitespace();
+        let online = match entries.next() {
+            Some("closed") => false,
+            Some("web") if c.is_some() => true,
+            _ => anyhow::bail!("bad zone"),
+        };
+        let names = entries.map(str::to_owned).collect::<Vec<_>>();
+        ensure!(names.len() <= 25 && names.iter().all(|n| mesh(n)));
+        let group = || c.as_ref().filter(|_| online).map(|t| t.isolated_client());
+        ZONES.send_replace(Arc::new(Zone {
+            names,
+            web: group(),
+            tools: group(),
+            resolver: group(),
+        }));
+        s.write_all(b"OK\n").await?;
+    }
+}
+
 fn valid(name: &str) -> bool {
     let name = name.trim_end_matches('.').to_ascii_lowercase();
     name.len() <= 253
         && name.contains('.')
         && name.parse::<IpAddr>().is_err()
         && ![
+            "mesh",
             "localhost",
             "local",
             "lan",
@@ -144,12 +208,25 @@ fn question(q: &[u8]) -> Option<(String, u16, usize)> {
     }
     Some((parts.join(".").to_ascii_lowercase(), kind, i + 4))
 }
-async fn dns(c: Client, q: &[u8]) -> Option<Vec<u8>> {
+async fn dns(zone: &Zone, q: &[u8]) -> Option<Vec<u8>> {
     let (name, kind, end) = question(q)?;
     let mut r = q[..end].to_vec();
     r[2] = 0x80 | (q[2] & 1);
     r[3] = 0x80;
     r[6..12].fill(0);
+    if name.ends_with(".mesh") {
+        if !zone.names.contains(&name) {
+            r[3] |= 3;
+        } else if kind == 1 {
+            r[7] = 1;
+            r.extend_from_slice(&[0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 0, 0, 4, 127, 0, 0, 1]);
+        }
+        return Some(r);
+    }
+    let Some(c) = &zone.resolver else {
+        r[3] |= 5;
+        return Some(r);
+    };
     if !valid(&name) || name.ends_with(".onion") || !matches!(kind, 1 | 28) {
         r[3] |= 5;
         return Some(r);
@@ -186,7 +263,7 @@ async fn dns(c: Client, q: &[u8]) -> Option<Vec<u8>> {
     }
     Some(r)
 }
-async fn tcp_dns(c: Client, mut s: TcpStream) -> Result<()> {
+async fn tcp_dns(c: &Zone, mut s: TcpStream) -> Result<()> {
     let size = s.read_u16().await?;
     ensure!((17..=4096).contains(&size));
     let mut q = vec![0; size as usize];
@@ -197,15 +274,13 @@ async fn tcp_dns(c: Client, mut s: TcpStream) -> Result<()> {
     }
     Ok(())
 }
-pub async fn run(c: &Client, dnsport: u16, socksport: u16, httpport: u16) -> Result<()> {
+pub async fn run(online: bool, dnsport: u16, socksport: u16, httpport: u16) -> Result<()> {
     let local = "127.0.0.1";
     let udp = Arc::new(UdpSocket::bind((local, dnsport)).await?);
-    let resolver = c.isolated_client();
-    for (port, group) in [
-        (socksport, c.isolated_client()),
-        (httpport, c.isolated_client()),
-        (dnsport, resolver.clone()),
-    ] {
+    for port in [socksport, httpport, dnsport] {
+        if !online && port != dnsport {
+            continue;
+        }
         let listener = TcpListener::bind((local, port)).await?;
         tokio::spawn(async move {
             let slots = Arc::new(Semaphore::new(64));
@@ -216,13 +291,20 @@ pub async fn run(c: &Client, dnsport: u16, socksport: u16, httpport: u16) -> Res
                 let Ok(permit) = slots.clone().try_acquire_owned() else {
                     continue;
                 };
-                let group = group.clone();
+                let mut changes = ZONES.subscribe();
+                let zone = changes.borrow_and_update().clone();
                 tokio::spawn(async move {
                     let _permit = permit;
-                    if port == dnsport {
-                        let _ = timeout(LIMIT, tcp_dns(group, s)).await;
-                    } else {
-                        let _ = connect(group, s, port == httpport).await;
+                    tokio::select! {
+                        biased;
+                        _=changes.changed()=>(),
+                        _=async {
+                            if port==dnsport {
+                                let _=timeout(LIMIT,tcp_dns(&zone,s)).await;
+                            } else if let Some(g)=if port==httpport{&zone.tools}else{&zone.web} {
+                                let _=connect(g.clone(),s,port==httpport).await;
+                            }
+                        }=>()
                     }
                 });
             }
@@ -238,11 +320,15 @@ pub async fn run(c: &Client, dnsport: u16, socksport: u16, httpport: u16) -> Res
             let Ok(permit) = slots.clone().try_acquire_owned() else {
                 continue;
             };
-            let (q, s, g) = (buf[..n].to_vec(), udp.clone(), resolver.clone());
+            let (q, s) = (buf[..n].to_vec(), udp.clone());
+            let mut changes = ZONES.subscribe();
+            let zone = changes.borrow_and_update().clone();
             tokio::spawn(async move {
                 let _permit = permit;
-                if let Some(r) = dns(g, &q).await {
-                    let _ = s.send_to(&r, from).await;
+                tokio::select! {
+                    biased;
+                    _=changes.changed()=>(),
+                    r=dns(&zone,&q)=>if let Some(r)=r{let _=s.send_to(&r,from).await;}
                 }
             });
         }
@@ -252,12 +338,28 @@ pub async fn run(c: &Client, dnsport: u16, socksport: u16, httpport: u16) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn zone_is_scoped() {
+        let query =
+            b"\x00\x02\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x04lamp\x04mesh\x00\x00\x01\x00\x01";
+        let mut z = Zone::default();
+        assert_eq!(dns(&z, query).await.unwrap()[3] & 15, 3);
+        z.names.push("lamp.mesh".into());
+        let r = dns(&z, query).await.unwrap();
+        assert_eq!(&r[r.len() - 10..], &[0, 0, 0, 0, 0, 4, 127, 0, 0, 1]);
+        assert!(!mesh("bad.name.mesh"));
+        assert!(!mesh("-test.mesh"));
+        assert!(mesh("desk-1.mesh"));
+    }
     #[test]
     fn restrict_names_and_dns_grammar() {
         for s in [
             "127.0.0.1",
+            "fixture.MESH.",
+            "home.mesh",
             "a.local",
             "x.lan",
+            "mesh",
             "localhost",
             "x.\ncom",
             "a..com",

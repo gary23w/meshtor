@@ -1,4 +1,5 @@
 [Unit]
+ConditionKernelCommandLine=!meshtor.offline
 Description=MeshTor private terminal tools
 Requires=nftables.service
 After=nftables.service NetworkManager.service

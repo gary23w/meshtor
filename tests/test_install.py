@@ -72,7 +72,7 @@ class DiskTests(unittest.TestCase):
                 start.assert_called_once()
                 target, key, login, private = start.call_args.args
                 self.assertEqual(selected, target)
-                self.assertIs(private, result)
+                self.assertEqual(private, result)
                 self.assertFalse(any(key) or any(login))
             run.assert_not_called()
             for p in passwords:
@@ -88,8 +88,8 @@ class DiskTests(unittest.TestCase):
         self.simulate(["/dev/vda", "2"], secrets[:2] * 2, install.InstallError)
         self.simulate(["/dev/vda", "2"], ["abc", "not the same text", "mismatch", ""],
                       install.Cancelled)
-        for option in ("1", "2"):
-            self.simulate(["/dev/vda", option, "erase /dev/vda"], secrets, option == "2")
+        for option in ("1", "2", "3"):
+            self.simulate(["/dev/vda", option, "erase /dev/vda"], secrets, option)
 
     def test_no_password_in_arguments_or_failure_text(self):
         data = bytearray(b"dummy test input")

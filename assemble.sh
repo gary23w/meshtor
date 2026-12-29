@@ -11,7 +11,7 @@ done
 cd "$(dirname "$0")"
 export src=$PWD bin="$PWD/out/bin"
 out="$PWD/out"
-iso=meshtor-os-0.3.0-preview-amd64.iso
+iso=meshtor-os-0.4.0-amd64.iso
 for file in live games meshtor; do test -f "$bin/$file"; done
 for file in "$iso" SHA256SUMS packages.txt; do
     if [[ -e "$out/$file" || -L "$out/$file" ]]; then
@@ -56,7 +56,7 @@ chroot root apt-get -qy --no-install-recommends install \
     wpasupplicant nftables xserver-xorg-core xserver-xorg-input-libinput xserver-xorg-video-fbdev \
     xserver-xorg-video-vesa xserver-xorg-video-vmware xinit xauth x11-xserver-utils \
     xterm openbox tint2 fonts-dejavu-core fonts-liberation \
-    python3 python3-tk iproute2 procps less \
+    python3 python3-cryptography python3-tk iproute2 procps less \
     wireless-regdb firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211 \
     dbus-x11 kbd console-setup-linux polkitd rfkill \
     firefox-esr curl zstd xserver-xorg-video-all xfonts-base \

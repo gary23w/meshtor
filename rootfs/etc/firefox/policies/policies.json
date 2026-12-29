@@ -9,8 +9,8 @@
     "OverrideFirstRunPage": "",
     "OverridePostUpdatePage": "",
     "Homepage": {
-      "URL": "about:blank",
-      "StartPage": "none",
+      "URL": "http://127.0.0.1:9173/",
+      "StartPage": "homepage",
       "Locked": true
     },
     "DNSOverHTTPS": {
@@ -23,7 +23,7 @@
       "SOCKSProxy": "127.0.0.1:9150",
       "SOCKSVersion": 5,
       "UseProxyForDNS": true,
-      "Passthrough": ""
+      "Passthrough": "127.0.0.1"
     },
     "Preferences": {
       "browser.privatebrowsing.autostart": {
@@ -43,6 +43,18 @@
         "Status": "locked"
       },
       "network.http.http3.enable": {
+        "Value": false,
+        "Status": "locked"
+      },
+      "browser.search.suggest.enabled": {
+        "Value": false,
+        "Status": "locked"
+      },
+      "browser.urlbar.suggest.searches": {
+        "Value": false,
+        "Status": "locked"
+      },
+      "browser.fixup.alternate.enabled": {
         "Value": false,
         "Status": "locked"
       },
@@ -75,7 +87,7 @@
         "Status": "locked"
       },
       "browser.startup.page": {
-        "Value": 0,
+        "Value": 1,
         "Status": "locked"
       },
       "browser.shell.checkDefaultBrowser": {
@@ -83,7 +95,7 @@
         "Status": "locked"
       },
       "browser.startup.homepage": {
-        "Value": "about:blank",
+        "Value": "http://127.0.0.1:9173/",
         "Status": "locked"
       },
       "datareporting.policy.dataSubmissionEnabled": {

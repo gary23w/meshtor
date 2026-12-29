@@ -42,6 +42,9 @@ with tempfile.TemporaryDirectory(prefix="mttrial-",dir="/dev/shm") as w:
    time.sleep(1)
   return False
  def front(p):
+  p.zone=socket.socket(socket.AF_UNIX)
+  p.zone.settimeout(5);p.zone.connect(p.addr);p.zone.sendall(b'ZONE\nweb home.mesh\n')
+  assert p.zone.recv(3)==b'OK\n'
   name='example.com'
   for proto in ['udp','tcp']:
    query=b'\x08\x07\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07example\x03com\x00\x00\x01\x00\x01'

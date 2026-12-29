@@ -1,0 +1,341 @@
+"""One selected Internet per desktop. The transport owns all network I/O."""
+import json
+import re
+import secrets
+import select
+import socket
+import threading
+import time
+from contextlib import suppress
+
+import networks
+import pages
+from pages import Problem, require, wire
+
+CONTROL = "/run/meshtor/control"
+BAD_DATA = (ValueError, TypeError, KeyError, IndexError, RecursionError, OverflowError)
+
+
+class Stream:
+    def __init__(self, control, request):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.buffer = b""
+        self.peers = set()
+        self.ready = False
+        try:
+            self.sock.settimeout(1)
+            self.sock.connect(str(control))
+            self.sock.sendall((request + "\n").encode())
+        except OSError:
+            self.sock.close()
+            raise
+
+    def close(self):
+        self.sock.close()
+
+    def lines(self):
+        if select.select([self.sock], [], [], 0)[0]:
+            packet = self.sock.recv(65536)
+            if not packet:
+                raise ConnectionError
+            self.buffer += packet
+        while b"\n" in self.buffer:
+            line, self.buffer = self.buffer.split(b"\n", 1)
+            fields = line.decode().split("\t", 3)
+            if fields[0] == "READY":
+                self.ready = True
+            elif fields[0] == "PEERS":
+                self.peers = {item.split(":")[0] for item in fields[1].split()}
+            elif fields[0] == "IN":
+                yield fields[1:]
+            elif fields[0] in ("PRIVATE", "INVALID"):
+                raise ConnectionError
+        if len(self.buffer) > 50000:
+            raise ConnectionError
+
+    def post(self, target, payload):
+        self.sock.sendall(f"1\t{target}\t{payload}\n".encode())
+
+
+class Hub:
+    def __init__(self, mode, control=CONTROL):
+        self.mode, self.control = mode, control
+        self.offline = mode == "offline"
+        self.base = {"global": pages.GLOBAL, "private": pages.PRIVATE, "offline": pages.LOCAL}[mode]
+        self.lock = threading.RLock()
+        self.records = {}
+        self.warning = ""
+        self.storage = networks.available() and control == CONTROL
+        if self.storage:
+            try:
+                self.records = pages.load(self.offline)
+            except (OSError, *BAD_DATA):
+                self.warning = "Saved profiles could not be read. Saving is disabled."
+                self.storage = False
+        self.saved = set(self.records)
+        self.records.setdefault("global", {})
+        self.active = "global"
+        self.ads = {}
+        self.zone = self.public = self.room = self.current_zone = self.view = None
+        self.last_ad = self.last_ask = self.retry = self.received = 0
+        self.generation = secrets.token_hex(12)
+        self.challenges = {}
+        self.requests = {}
+
+    @property
+    def record(self):
+        return self.records[self.active]
+
+    @property
+    def owner(self):
+        return "owner" in self.record
+
+    def effective_doc(self):
+        if self.active == "global":
+            return dict(self.base, title=self.record.get("alias") or self.base["title"],
+                        intro=self.record.get("intro") or self.base["intro"],
+                        color=self.record.get("color", self.base["color"]))
+        return self.record.get("doc") if self.owner else self.view
+
+    def web(self):
+        return not self.offline and self.record.get("web", self.active == "global")
+
+    def routes(self):
+        doc = self.effective_doc()
+        scope = (self.generation, self.web(), tuple(sorted(doc["pages"])) if doc else ())
+        if self.zone and self.current_zone == scope:
+            return
+        try:
+            if not self.zone:
+                self.zone = Stream(self.control, "ZONE")
+            route = "web" if self.web() else "closed"
+            names = [pages.HOME, *scope[2]] if doc else []
+            self.zone.sock.sendall((" ".join([route, *names]) + "\n").encode())
+            if self.zone.sock.recv(3, socket.MSG_WAITALL) != b"OK\n":
+                raise ConnectionError
+            self.current_zone = scope
+        except OSError:
+            self.drop("zone")
+            self.current_zone = None
+
+    def drop(self, name):
+        stream = getattr(self, name)
+        if stream:
+            stream.close()
+            setattr(self, name, None)
+        if name == "room":
+            self.view = None
+            self.last_ask = 0
+            self.requests.clear()
+            self.challenges.clear()
+
+    def close(self):
+        with self.lock:
+            for channel in ("room", "public", "zone"):
+                self.drop(channel)
+
+    def switch(self, key):
+        require(key in self.records, "That Internet has left the directory.")
+        self.drop("room")
+        self.active = key
+        self.generation = secrets.token_hex(12)
+        self.retry = self.last_ad = 0
+        self.routes()
+
+    def directory_tick(self, now):
+        # Listings are direct to peers and expire without a directory server.
+        wall = time.time()
+        self.ads = {k: v for k, v in self.ads.items() if wall < v["expires"] <= wall + 90}
+        if self.mode != "global":
+            return
+        if not self.public:
+            self.public = Stream(self.control, "FIND")
+        old = self.public.peers
+        for _, direct, payload in self.public.lines():
+            if direct == "0":
+                with suppress(*BAD_DATA):
+                    key, ad = pages.read_listing(payload, wall)
+                    if (key in self.ads or len(self.ads) < 96) and key not in self.records:
+                        self.ads[key] = ad
+        if self.owner and self.record["listed"] and self.room and self.room.ready and self.public.peers:
+            if self.public.peers - old or now - self.last_ad >= 22:
+                self.public.post("*", pages.listing(self.record, wall))
+                self.last_ad = now
+
+    def connect(self):
+        secret = self.record["secret"]
+        if self.offline:
+            command = "LOCAL " + secret if self.owner else "PEER " + secret + " " + self.record["host"]
+        else:
+            command = ("PUBLISH " if self.owner else "VISIT ") + secret
+        self.room = Stream(self.control, "ROOM\n" + command)
+
+    def receive(self, peer, payload, now):
+        if self.owner:
+            require(len(payload) <= 80 and now - self.requests.get(peer, 0) >= 1)
+            kind, nonce = json.loads(payload)
+            require(kind == "get" and isinstance(nonce, str) and re.fullmatch("[0-9a-f]{32}", nonce))
+            self.requests[peer] = now
+            response = pages.signed(self.record, "front-v1", [nonce, self.record["doc"]])
+            self.room.post(peer, response)
+        else:
+            body, signature = json.loads(payload)
+            nonce, doc = body
+            require(peer in self.challenges and nonce == self.challenges[peer])
+            pub = pages.details(self.record["token"])["pub"]
+            pages.verify(pub, "front-v1", body, signature)
+            pages.document(doc)
+            require(not self.view or doc["version"] >= self.view["version"])
+            del self.challenges[peer]
+            self.view = doc
+            self.record["name"] = doc["title"]
+            self.received = now
+
+    def room_tick(self, now):
+        if self.active == "global" or now < self.retry:
+            return
+        if not self.room:
+            self.connect()
+        old = self.room.peers
+        for peer, direct, payload in self.room.lines():
+            if direct == "1":
+                with suppress(*BAD_DATA):
+                    self.receive(peer, payload, now)
+        peers = self.room.peers
+        self.requests = {p: t for p, t in self.requests.items() if p in peers}
+        if self.owner:
+            return
+        if not peers or now - self.received > 45:
+            self.view = None
+        if peers and (now - self.last_ask >= 10 or peers - old):
+            self.challenges = {p: secrets.token_hex(16) for p in peers}
+            for peer, nonce in self.challenges.items():
+                self.room.post(peer, wire(["get", nonce]))
+            self.last_ask = now
+
+    def tick(self):
+        with self.lock:
+            now = time.monotonic()
+            if self.zone and select.select([self.zone.sock], [], [], 0)[0]:
+                self.drop("zone")
+            try:
+                self.room_tick(now)
+            except OSError:
+                self.drop("room")
+                self.retry = now + 2
+            try:
+                self.directory_tick(now)
+            except OSError:
+                self.drop("public")
+            self.routes()
+
+    def state(self):
+        with self.lock:
+            doc = self.effective_doc()
+            start = self.record.get("start", pages.HOME)
+            owned = []
+            for k, r in self.records.items():
+                if k == "global":
+                    continue
+                data = pages.details(r["token"])
+                owned.append(dict(id=k, name=r.get("alias") or r["name"], owner="owner" in r,
+                                  locked=data["locked"], saved=k in self.saved))
+            listings = [dict(id=k, name=a["name"], locked=a["locked"]) for k, a in self.ads.items()
+                        if k not in self.records and a["expires"] > time.time()]
+            return dict(mode=self.mode, base=self.base["title"], active=self.active, owner=self.owner,
+                        title=self.record.get("alias") or self.record.get("name") or self.base["title"],
+                        alias=self.record.get("alias", ""), saved=self.active in self.saved,
+                        start=start if doc and start in doc["pages"] else pages.HOME,
+                        generation=self.generation, listed=self.record.get("listed", False),
+                        locked=self.active != "global" and pages.details(self.record["token"])["locked"],
+                        web=self.web(), doc=doc, storage=self.storage, warning=self.warning,
+                        connected=bool(self.zone), ready=bool(self.room and self.room.ready),
+                        peers=len(self.room.peers) if self.room else 0,
+                        globalPeers=len(self.public.peers) if self.public else 0,
+                        records=owned, directory=listings)
+
+    def persist(self, key, record):
+        require(self.storage, "Saving requires an encrypted installation.")
+        try:
+            pages.store(key, record, self.offline)
+        except OSError:
+            raise Problem("Encrypted storage unavailable. No changes saved.") from None
+
+    def change(self, data):
+        with self.lock:
+            action = data["action"]
+            require(data.get("generation") == self.generation, "Another window switched Internets. Refresh first.")
+            key = self.active
+            record = self.record.copy()
+            if action in ("create", "join"):
+                require(len(self.records) < 32, "Forget an Internet to make space.")
+                if action == "create":
+                    require(not data.get("listed") or self.mode == "global", "Listing requires Global.")
+                    new = pages.create(data["title"], data["color"], data.get("listed") is True,
+                                       self.offline, data.get("password", ""))
+                else:
+                    if data.get("id"):
+                        ad = self.ads.get(data["id"])
+                        require(ad and ad["expires"] > time.time(), "Listing expired.")
+                        token = ad["token"]
+                    else:
+                        token = data["token"].strip()
+                    new = pages.join(token, data.get("password", ""), data.get("address", ""),
+                                     self.offline, self.control != CONTROL)
+                target = pages.details(new["token"])["id"]
+                require(target not in self.records, "Already in My Internets. Select it there.")
+                if data.get("save") is True:
+                    self.persist(target, new)
+                    self.saved.add(target)
+                self.records[target] = new
+                self.ads.pop(target, None)
+                self.switch(target)
+            elif action == "switch":
+                self.switch(data["id"])
+            elif action == "invite":
+                require(self.owner)
+                return {"token": record["token"]}
+            elif action == "forget":
+                require(key != "global" and data["id"] == key)
+                if key in self.saved:
+                    self.persist(key, None)
+                    self.saved.remove(key)
+                self.switch("global")
+                del self.records[key]
+            else:
+                if action in ("edit", "put", "remove"):
+                    require(self.owner, "Only the owner can publish.")
+                    doc = record["doc"].copy()
+                    doc["version"] += 1
+                    doc["pages"] = doc["pages"].copy()
+                    if action == "edit":
+                        doc.update(title=data["title"], intro=data["intro"], color=data["color"])
+                        record.update(name=doc["title"], listed=self.mode == "global" and data.get("listed") is True)
+                        self.last_ad = 0
+                    elif action == "remove":
+                        del doc["pages"][data["name"]]
+                    else:
+                        pages.valid_page(data["name"])
+                        doc["pages"][data["name"]] = {"label": data["label"], "body": data["body"]}
+                    record["doc"] = pages.document(doc)
+                elif action == "preferences":
+                    start = data.get("start", pages.HOME)
+                    require(start == pages.HOME or start in (self.effective_doc() or {}).get("pages", {}))
+                    record.update(start=start, alias=pages.text(data.get("alias", ""), 48, True),
+                                  web=not self.offline and data.get("web") is True)
+                    if key == "global":
+                        require(data["color"] in pages.COLORS)
+                        record.update(color=data["color"], intro=pages.text(data.get("intro", ""), 320, True))
+                elif action == "save":
+                    self.persist(key, record if data["save"] is True else None)
+                    if data["save"] is True:
+                        self.saved.add(key)
+                    else:
+                        self.saved.discard(key)
+                else:
+                    raise Problem("Unknown action.")
+                if action != "save" and key in self.saved:
+                    self.persist(key, record)
+                self.records[key] = record
+                self.routes()
+            return {}

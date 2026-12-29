@@ -2,11 +2,11 @@
 echo 'MESH TEST START'
 cat /proc/cmdline
 for i in $(seq 1 40);do [ -S /tmp/.X11-unix/X0 ] && break;sleep 1;done
-for service in nftables NetworkManager meshtor getty@tty1;do printf '%s ' "$service";systemctl is-active "$service";done
+for service in nftables NetworkManager meshtor mesh-pages getty@tty1;do printf '%s ' "$service";systemctl is-active "$service";done
 echo "DISPLAY $(test -S /tmp/.X11-unix/X0 && echo yes || echo no)"
 ip -o -4 route show default | cut -d' ' -f 1
 cat /etc/resolv.conf
-for cmd in chat friends share games apps tools python3 web dns status;do command -v "$cmd";done
+for cmd in chat friends share games apps tools python3 web mesh-page dns status;do command -v "$cmd";done
 nft list chain inet meshtor output
 if ! [ -S /tmp/.X11-unix/X0 ];then journalctl -b -u getty@tty1 --no-pager -n 12;tail -15 /home/user/.local/share/xorg/Xorg.0.log;fi
 if ! systemctl is-active --quiet nftables; then journalctl -b -u nftables --no-pager -n 15;fi

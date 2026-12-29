@@ -1,23 +1,31 @@
 # MeshTor OS
 
-MeshTor OS is a Linux desktop for x86-64 PCs. Boot a temporary live session or install it to an encrypted disk to keep your files, apps, private networks and settings. Boot it, connect to Wi-Fi or Ethernet, and the built-in MeshTor service starts Tor, opens a local web gateway and looks for other MeshTor users. You can browse while you're the only person online. When peers appear, you can talk to them without an account, invite or permanent MeshTor server.
+MeshTor OS is a Linux desktop for x86-64 PCs. Open **Internets** to explore the Global mesh or create an Internet for your household, friends or devices. Each Internet has its own signed front page and private names. You can publish a directory listing, share a private invitation or connect two computers without an Internet connection. No MeshTor account or subscription is required.
 
-**Preview 0.3.0 · Debian 13 live and installed systems · MeshTor engine 0.5.0**
+**[Download MeshTor OS 0.4.0 for x86-64](https://github.com/gary23w/meshtor/releases/download/v0.4.0/meshtor-os-0.4.0-amd64.iso)** · [SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.4.0/SHA256SUMS) · [Release notes and source files](https://github.com/gary23w/meshtor/releases/tag/v0.4.0)
+
+First public release · Debian 13 · MeshTor engine 0.5.0 · Live session or encrypted installation
+
+```text
+919c0ecf45b5a5592c087eefca1c53cce9277b4370fa965985f99f6abadfaefc  meshtor-os-0.4.0-amd64.iso
+```
+
+> **Privacy depends on the mode you choose.** The default boot joins Global. Switching Internets leaves Global discovery running. For private participation only, select **Private networks only** at boot. For local cable or LAN use, select **Offline peers on a local network**. LAN peers see your local address. No mode guarantees anonymity.
 
 > **Public chat has an open audience.** The connection to each peer is encrypted. Anyone running a compatible client can become a recipient and save what you send. Keep names, passwords, private room details and sensitive conversations out of public chat.
 >
-> **This preview has no independent security audit.** The ISO is unsigned. The browser is Firefox ESR configured to use Tor. For high-risk browsing, read the [Tor Project's warning about other browsers](https://support.torproject.org/tor-browser/security/using-tor-with-other-browsers/) before relying on this system.
+> **This release has no independent security audit.** The ISO is unsigned. The browser is Firefox ESR configured to use Tor. For high-risk browsing, read the [Tor Project's warning about other browsers](https://support.torproject.org/tor-browser/security/using-tor-with-other-browsers/) before relying on this system.
 
-![MeshTor live desktop showing a ready web gateway while it looks for peers, with Web, Chat and Games launchers](docs/desktop.png)
+![MeshTor’s default Global front page with Internet creation and discovery](docs/internets.png)
 
-[First boot](#first-boot) · [Encrypted installation](#encrypted-installation) · [Chat and files](#chat-and-private-networks) · [Installing apps](#owner-access-and-apps) · [How it connects](#how-it-connects) · [Encryption](#what-is-encrypted) · [Who can see what](#who-can-see-what) · [Commands](#commands) · [Build](#build-the-iso) · [Evidence](#what-we-tested)
+[First boot](#first-boot) · [Internets and devices](#internets-and-devices) · [Encrypted installation](#encrypted-installation) · [Chat and files](#chat-and-private-networks) · [Installing apps](#owner-access-and-apps) · [How it connects](#how-it-connects) · [Encryption](#what-is-encrypted) · [Who can see what](#who-can-see-what) · [Commands](#commands) · [Build](#build-the-iso) · [Evidence](#what-we-tested)
 
 ## First boot
 
-1. [Build the image](#build-the-iso) or use a copy from a source you trust. Check its SHA-256 against a value obtained independently. If someone can replace the image and checksum together, a matching checksum cannot verify who published the image.
+1. Download the ISO above or [build the image](#build-the-iso). Check its SHA-256 against a value obtained independently. If someone can replace the image and checksum together, a matching checksum cannot verify who published the image.
 2. Boot the ISO as a virtual DVD in a VM, preferably without a hard disk. Choose **Start MeshTor OS live**. The desktop signs you into a temporary `user` session. Try **Safe graphics** if the display stays blank. The live entry is the default. For persistent storage, follow the [installation steps](#encrypted-installation) instead.
-3. Plug in Ethernet or choose **Wi-Fi** and select your network. You need IPv4 connectivity, a reasonably accurate hardware clock and a network that permits Tor. The image disables automatic time synchronization and direct captive portal checks.
-4. Wait for **Transport ready**. Open **Web** for an HTTPS site, **Chat** for connected peers, or **Games** to play locally. Run `status` in Terminal to check the connection. Shut down from the desktop when you finish.
+3. Plug in Ethernet or choose **Wi-Fi** and select your network. For Tor you need IPv4 connectivity, a reasonably accurate hardware clock and a network that permits Tor. The image disables automatic time synchronization and direct captive portal checks.
+4. Wait for **Transport ready**. Open **Internets** to choose a network or enter an HTTPS site in Firefox, **Chat** for connected peers, or **Games** to play locally. Run `status` in Terminal to check the connection. Shut down from the desktop when you finish.
 
 | What you see | What it means |
 | --- | --- |
@@ -27,6 +35,68 @@ MeshTor OS is a Linux desktop for x86-64 PCs. Boot a temporary live session or i
 
 The status check reads a local control socket. The desktop also looks for a default IPv4 route. It cannot guarantee the next site is reachable. Turn off the network adapter if you want a completely disconnected session. Closing Chat leaves global discovery running on a standard boot.
 
+![Live desktop with Internets, Chat, Games, Private network, Files and Tools](docs/desktop.png)
+
+## Internets and devices
+
+An Internet is a set of pages hosted by its owner, with its own signing key, membership key and local `.mesh` names. The same name can lead to different content in two Internets. For example, a family can publish a notice at `home.mesh` and a temperature at `air.mesh`. A workshop can reuse `air.mesh` for a different sensor. You choose which Internet is active for the desktop.
+
+| Boot choice | How to join | What leaves the machine |
+| --- | --- | --- |
+| Global, the default | Select a listing in **Discover Internets** or choose **Join by invitation** | Global discovery and direct peer traffic over Tor. The local web gateway starts enabled on the Global page. |
+| Private networks only | Exchange invitations privately. No Global listings or discovery. | Private peer connections over Tor. The base page permits Tor web access. |
+| Offline peers on a local network | Enter the invitation and the host's private IPv4 address | Local network setup and encrypted peer connections on TCP 9467. No Tor, web proxy or public DNS. |
+
+### Start an Internet
+
+1. Open **Internets → Create Internet**. Choose a name and color. Leave **List on Global** unchecked for invitation-only access. A passphrase is optional in all modes. If you use one, choose a unique, randomly generated passphrase of at least 14 characters.
+2. On an encrypted installation, select **Save access keys** if you want to keep ownership after reboot. Losing the owner's signing key means losing the ability to publish updates to that Internet. A visitor invitation cannot restore it.
+3. Select **Edit front page** to change the welcome text and theme for everyone. Use **Add page** to give a sensor or notice a name such as `garden.mesh`. The owner can publish up to 16 pages with a label and a reading of up to 640 bytes each. The name `home.mesh` is reserved. Pages display text. They cannot run remote JavaScript, operate actuators or connect to other devices on your LAN.
+4. Choose **Invite** to reveal the invitation. Send it through a trusted channel. Send the passphrase separately. Compare the entire owner ID with your visitors over an independent channel. An invitation is a credential. Avoid posting it in public chat, screenshots, shell commands or public issue reports.
+5. Stay on that Internet while hosting. Closing Firefox leaves the service running. **Leave**, switching to another Internet, shutting down or losing the host connection stops delivery. There is no permanent hosting service. A lost connection or a fresh Tor rendezvous can take minutes to recover.
+
+### Find, visit and switch
+
+Global shows signed listings from your current direct neighbors. If a listing is open, anyone receiving it can join. A locked listing exposes the title, owner key and passphrase-protected invitation. Listings refresh while the owner hosts and expire after about 75 seconds without a refresh. The list can be empty when there are no peers or nobody is listing. It is a local view of the network. MeshTor has no central catalog or permanent directory server.
+
+Use **Join** or **Join by invitation**, then wait for **Owner signature verified**. That message verifies the key in the invitation. A stranger can use any display name, so compare the full owner ID. **My Internets** switches the entire desktop's selected Internet. Switching closes its old page connection, discards the visitor's received pages and replaces the local DNS names and Tor gateway isolation groups. Open Chat windows, independent terminal tools and Global discovery have their own sessions. Switching does not clear Firefox storage, tabs, downloads, clipboard contents or account logins. Close unrelated tabs before switching and restart Firefox between sensitive sessions.
+
+Use **Settings** to choose a personal name and which page to open first. Select **Personalize** on Global to change its welcome and theme locally. On a visitor's Internet the owner's pages stay signed. A visitor can change their own starting page without changing anyone else's view. Reopen **Internets** or press the Firefox Home button to return to your selected start page. A fresh OS boot starts on its configured base page. Choose a saved Internet to reconnect or resume hosting.
+
+**Save current profile & keys** records a profile on the encrypted installation. After saving, changes to that profile are saved automatically. **Remove saved copy** keeps the current session in memory. **Forget this Internet** leaves it and removes its local entry. Neither operation invalidates copies held by others. To exclude someone who has the membership secret, create a new Internet and share its invitation only with the intended group.
+
+### Personal DNS and IoT readings
+
+Use the **.mesh bar inside Internets** to open names. The main Firefox address bar is for websites. The [gateway](src/gateway.rs) answers registered `.mesh` names locally over UDP and TCP with a zero-lifetime IPv4 loopback address, returns no IPv6 address, and rejects unknown private names. It refuses `.mesh` destinations on both Tor proxies. The local page viewer selects the named data. This release provides no arbitrary HTTP hosting, LAN scanning, port forwarding or public DNS registration.
+
+User-created Internets begin with the Tor web proxies and public DNS blocked. In a Tor boot, **Settings → Allow web and public DNS through Tor** opts the local gateways back in for the current Internet. This changes access for all apps using the gateways, including APT. It cannot enable direct connections. Opening or closing a network's gateways or changing the DNS name set also ends in-flight proxy connections. The dedicated MeshTor terminal client and Chat are separate.
+
+In an owner session, run `mesh-page` to print the selected **public owner ID**. Record that ID once when setting up your sensor. An update is refused if the desktop switches to a different Internet. Pipe one printable line into the command. Use real sensor output in place of the sample temperature.
+
+```sh
+owner=$(mesh-page)
+printf '%s\n' '22.5 C' | mesh-page "$owner" air.mesh 'Air temperature'
+dns air.mesh
+```
+
+Visitors request a fresh signed snapshot roughly every 10 seconds. Readings are visible to all members, who can copy them. This is a small dashboard for sharing data. Avoid using it for safety-critical controls.
+
+![A second offline VM opens the signed Greenhouse temperature page in Firefox](docs/sensor.png)
+
+### Two computers without the Internet
+
+Boot both in **Offline peers on a local network** or install with network mode **3**. Use a direct Ethernet cable, a switch or a local Wi-Fi network that permits peer communication. The offline Ethernet profile uses link-local addressing, so a router is optional. The host chooses **Create Internet → Invite** and shares its invitation and reachable address. The other user selects **Join by invitation** and supplies both. Use `ip -br -4 address` to check addresses. An offline invitation works only in offline mode. A saved LAN address may need replacing after the host changes networks.
+
+The [offline firewall](rootfs/etc/nftables-offline.conf) limits peer links to private and link-local IPv4 ranges and the MeshTor service. The owner listens while hosting. A joining node connects only to the literal address supplied by its user. The two endpoints use the MeshTor Noise handshake over that connection. LAN operators can observe addresses, connection timing and sizes. Ordinary network configuration such as Wi-Fi association and DHCP can also be visible. Tor chatrooms and Internet package downloads require a Tor boot.
+
+### How access and signatures work
+
+- The [page service](rootfs/usr/local/lib/meshtor/pages.py) generates a random 128-bit membership secret and a separate Ed25519 signing key. The owner ID is the first 128 bits of SHA-256 of the signing public key. A public listing is signed with that key. A visitor sends a fresh random challenge to request an update. The signature covers the challenge and the document. The viewer checks the expected owner's public key, document format, size and revision before displaying the data. [Ed25519 implementation](https://cryptography.io/en/latest/hazmat/primitives/asymmetric/ed25519/)
+- Without a passphrase the invitation contains the membership secret. With a passphrase, scrypt derives a 32-byte key using the owner public key and a domain label as salt, with N = 65,536, r = 8 and p = 1. AES-256-GCM wraps the membership secret with a fresh 12-byte nonce and binds the mode and owner key. Unwrapping happens locally. A person who copies the invitation can try passphrases offline. Protect it even when locked. [scrypt](https://cryptography.io/en/latest/hazmat/primitives/key-derivation-functions/) · [AES-GCM](https://cryptography.io/en/latest/hazmat/primitives/aead/)
+- Tor mode derives separate contact and link keys from the membership secret. Private links use new mesh identities. Members know the shared secret and can interfere with rendezvous or deny service. They cannot sign a new page with the owner's identity using that secret alone. Recurring owner keys, titles and membership can link visits. Unlisting cannot undo earlier publication.
+- The [browser service](rootfs/usr/local/lib/meshtor/portal.py) listens on `127.0.0.1:9173`. Requests for state and changes require a local origin, matching Host and a request token. The viewer blocks framing and third-party scripts, displays peer text as data and asks Firefox not to cache responses. Local software running as you can still use this API, read the clipboard or access unlocked files. The service trusts the local desktop.
+- The live session keeps profiles in memory. Saved entries on installed systems use `~/.local/share/meshtor/internets.json` with owner-only permissions. Saved data may include decrypted membership keys, signing keys, owner page contents, a LAN host address and settings. Saving grants future access without retyping the invitation passphrase. The LUKS2 volume protects those files when locked. Programs running under your account can read them while unlocked. Protect backups accordingly.
+
 ## Encrypted installation
 
 **Installing erases one whole disk.** Use a blank virtual disk for your first trial. Back up data separately and disconnect drives you want to keep. This installer does not resize partitions, set up dual boot, convert a live session or securely erase old data. Selecting the installer alone writes nothing to the target. [Installer source](rootfs/usr/local/lib/meshtor/install.py)
@@ -35,7 +105,7 @@ The status check reads a local control socket. The desktop also looks for a defa
 
 1. Boot the ISO from a virtual DVD or directly written USB. For installation, use an x86-64 machine with at least 12 GiB of usable disk space. Allow 24 GiB or more for apps and downloads. We recommend at least 4 GiB of RAM. Setup works without a network adapter.
 2. Choose **Install MeshTor OS - Encrypted disk**. Check the disk path, size, model and serial when available. Type the entire device path shown on your screen. Press Enter on a blank selection to cancel. The installer excludes the boot medium, read-only storage, mounted devices and active dependent volumes. If it cannot identify the boot medium safely, it stops. Avoid multiboot ISO wrappers.
-3. Choose **1** to start global discovery and allow private rooms, or **2** for private networks only. This choice persists across boots. Neither mode makes saved rooms join automatically.
+3. Choose **1** for Global, **2** for private networks only or **3** for offline LAN access. This choice persists across boots. Saved Internets and rooms require a selection to reconnect.
 4. Enter a unique disk passphrase twice, then a different login password twice. The console uses a US keyboard and displays nothing while you type. Use 16–128 printable ASCII characters for the disk and 12–128 for login. Avoid leading and trailing spaces. A long, randomly generated passphrase is best. **There is no default password, reset service, escrowed key or recovery code.** Losing the disk passphrase can mean losing every file on the disk.
 5. Recheck the target. Type the exact erase confirmation displayed for that device. Any other response cancels. After confirmation, leave the machine powered on. When setup reports that the disk is locked, press Enter to power off, remove the ISO and boot from the installed disk.
 6. Enter the disk passphrase at the unlock prompt. At `meshtor login`, type `user` followed by the separate login password when prompted. Use **Lock** when you step away. The desktop also requests a screen lock after ten idle minutes. Type the login password on the dark screen and press Enter to unlock it. Shut down fully to lock the disk.
@@ -69,7 +139,7 @@ The [network list](rootfs/usr/local/lib/meshtor/networks.py) saves up to 64 name
 
 ### Test two computers
 
-Boot the same preview on each computer and open **Chat** on both. Wait for a connected peer in the left column. If you see several neighbors, use **My identity** on each machine and compare the full addresses over a trusted channel. A count of one alone cannot prove that the other computer is yours.
+Boot the same release in Global mode on each computer and open **Chat** on both. Wait for a connected peer in the left column. If you see several neighbors, use **My identity** on each machine and compare the full addresses over a trusted channel. A count of one alone cannot prove that the other computer is yours.
 
 - **Public chat** sends a line to every current direct neighbor. The desktop blocks sending while nobody is connected. If the button is disabled, wait for a link and send a fresh line. Old previews can echo an unsent line on screen.
 - **Direct messages** go to one selected neighbor. Choose their label on the left and check the address before typing. The dot indicates unread messages. An unavailable peer never causes a direct message to turn into a broadcast. A grey `v1` entry means the peer needs the newer image to receive direct messages.
@@ -86,7 +156,7 @@ The default boot keeps the global mesh running alongside private rooms. For a se
 
 ![Private network controls in a private-only session](docs/private-network.png)
 
-People on the same home Wi-Fi follow the same steps. Their connections still use Tor. There is no LAN broadcast, automatic access to home devices, or offline Wi-Fi chat. Up to four private room windows can run at once. Each member can have up to eight direct connections in a room. In a larger or partially connected room, only the sender's direct neighbors receive a group line.
+For Chat, people on the same home Wi-Fi follow the same steps. Their connections still use Tor. There is no LAN broadcast, automatic access to home devices, or offline Wi-Fi chat. The four private connection slots are shared with Internets. An active owner or visitor uses one slot. Each member can have up to eight direct connections in a room. In a larger or partially connected room, only the sender's direct neighbors receive a group line.
 
 ### Share or host files
 
@@ -104,9 +174,10 @@ The code is a reusable membership secret. A holder can share it, re-create the h
 
 ## How it connects
 
-The same MeshTor service starts separate paths for peer traffic, browsing and name resolution.
+In a Tor boot, MeshTor starts separate paths for peer traffic, browsing and name resolution.
 
 ```text
+Internet page   Firefox → loopback viewer → private MeshTor connection → owner
 Public chat     Chat → local MeshTor → Noise over a Tor onion connection → peer
 Private room    Chat → isolated network → individual Noise links over Tor → members
 Public website  Firefox → local MeshTor SOCKS5 → Tor circuit → exit → HTTPS site
@@ -114,7 +185,7 @@ Onion website   Firefox → local MeshTor SOCKS5 → Tor rendezvous → onion si
 DNS tool        System resolver → local MeshTor DNS → Tor resolve request
 ```
 
-A **direct peer** is one MeshTor link away. Tor still carries the connection. The two computers do not open a direct Internet socket to each other's home address. Onion connections meet inside Tor without a public Internet exit. [Tor's onion service overview](https://community.torproject.org/onion-services/overview/)
+A **direct peer** is one MeshTor link away. In the two Tor modes, Tor still carries the connection. The two computers do not open a direct Internet socket to each other's home address. Onion connections meet inside Tor without a public Internet exit. [Tor's onion service overview](https://community.torproject.org/onion-services/overview/)
 
 ### Automatic peer discovery
 
@@ -137,7 +208,7 @@ The separate private mesh engine can send traffic to a service behind another pe
 
 ### Peer to peer
 
-**A direct link** uses `Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s` inside a Tor onion connection. Each side contributes fresh handshake material. X25519 establishes shared secrets, ChaCha20-Poly1305 encrypts and authenticates frames, and BLAKE2s hashes the handshake transcript. The responder sends an encrypted confirmation that the initiator checks before application traffic starts. Invalid authentication tags cause the frame to fail. The public network value alone is insufficient to derive a pair's session keys from captured traffic. [Noise protocol specification](https://noiseprotocol.org/noise.html) · [Handshake code](vendor/meshtor/src/crypto.rs) · [Link setup](vendor/meshtor/src/tor_transport.rs)
+**A direct Tor link** uses `Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s` inside a Tor onion connection. Each side contributes fresh handshake material. X25519 establishes shared secrets, ChaCha20-Poly1305 encrypts and authenticates frames, and BLAKE2s hashes the handshake transcript. The responder sends an encrypted confirmation that the initiator checks before application traffic starts. Invalid authentication tags cause the frame to fail. The public network value alone is insufficient to derive a pair's session keys from captured traffic. [Noise protocol specification](https://noiseprotocol.org/noise.html) · [Handshake code](vendor/meshtor/src/crypto.rs) · [Link setup](vendor/meshtor/src/tor_transport.rs)
 
 **What the key proves depends on the mode.** The automatic mesh derives its shared value from public inputs, including an empty password. It distinguishes the network but grants no exclusive membership. You learn that the peer controls a key for this connection. You still don't know the person's identity. The full mesh address derives from the public key and network using BLAKE3. The short label in Chat shows only five bytes of that address. Never use it to verify a person. [Identity code](vendor/meshtor/src/identity.rs) · [Live network code](src/live.rs)
 
@@ -161,7 +232,7 @@ This routed mode applies to private mesh traffic. The default desktop chat uses 
 | `127.0.0.1:8118` | HTTP proxy for HTTPS using `CONNECT` | A tunnel to a named host on port 80 or 443. The application performs TLS. |
 | `127.0.0.1:53` | System DNS over UDP or TCP | A single A or AAAA question. The gateway sends the name through Arti and constructs a local reply. |
 
-The listeners bind only to loopback and trust local clients. Applications on the same desktop can use them. Local proxy requests and local DNS questions can contain plain hostnames. The SOCKS, CONNECT and resolver paths use separate Arti isolation groups. Apps using the same listener can share circuits. There is no promise of a fresh circuit per site, tab or request.
+The local DNS and web gateway listeners bind only to loopback and trust local clients. Applications on the same desktop can use them. Local proxy requests and local DNS questions can contain plain hostnames. The SOCKS, CONNECT and resolver paths use separate Arti isolation groups. Apps using the same listener can share circuits. There is no promise of a fresh circuit per site, tab or request.
 
 Use hostnames with the proxies. They reject literal IP destinations and unsupported ports. DNS refuses `.onion` names. Pass the full onion hostname to SOCKS instead. The resolver does not send your original DNS packet or its extensions to the LAN. For public names, a Tor exit and its resolver can learn the name and return an incorrect answer. A DNS result alone does not authenticate a website. [Gateway code](src/gateway.rs)
 
@@ -185,7 +256,7 @@ Even with correct encryption, someone observing both ends may correlate timing a
 
 The [firewall](rootfs/etc/nftables.conf) defaults to dropping input, output and forwarded packets. [NetworkManager waits for the firewall](rootfs/etc/systemd/system/NetworkManager.service.d/guard.conf). Loopback traffic, incoming replies and IPv4 address setup via DHCP are allowed. The image disables host IPv6 and IP forwarding. MeshTor's internal IPv6-shaped addresses stay inside its protocol.
 
-Only two locked service accounts can initiate non-loopback IPv4 TCP connections under these rules. The rules block several local address ranges and TCP DNS ports 53 and 853. Ordinary desktop apps get no general outbound socket access. NetworkManager ignores DHCP DNS and requests a randomized MAC where supported. Wi-Fi association, local link traffic and DHCP necessarily happen outside Tor.
+In the Tor boot modes, only two locked service accounts can initiate non-loopback IPv4 TCP connections under these rules. The rules block several local address ranges and TCP DNS ports 53 and 853. Ordinary desktop apps get no general outbound socket access. NetworkManager ignores DHCP DNS and requests a randomized MAC where supported. Wi-Fi association, local link traffic and DHCP necessarily happen outside Tor.
 
 - [`meshtor.service`](rootfs/etc/systemd/system/meshtor.service) runs the public mesh and web gateway as `meshnet`. If it stops, its browser proxies and DNS listener disappear. An ordinary application can still open its own loopback socket, but it cannot use that to open an external connection directly. The firewall stays active.
 - [`mesh-tools.service`](rootfs/etc/systemd/system/mesh-tools.service) runs selected private mesh commands separately as `meshcli`. The [terminal wrapper](rootfs/usr/local/bin/meshtor) checks the caller, allowed arguments and terminal handles. These commands can still establish their own Tor sessions when the public gateway is down. Disconnect the adapter to stop all network activity.
@@ -208,7 +279,7 @@ The normal live desktop logs into `user`, with root locked. For software install
 
 On an installed system, root starts locked and the `user` account can use `sudo` with its login password. Run `sudo passwd root` only if you want to enable a separate root password. Changing a login or root password does not change the disk passphrase.
 
-Open **Tools → Software**, choose **Refresh catalog**, search by package name and choose **Install one package**. Authenticate at the terminal when requested. For an installed system, use `sudo apt update`, `apt search hello` and `sudo apt install hello` from Terminal. For a live Owner session use the temporary root password with the following commands.
+In a Tor session with web access enabled, open **Tools → Software**, choose **Refresh catalog**, search by package name and choose **Install one package**. Authenticate at the terminal when requested. For an installed system, use `sudo apt update`, `apt search hello` and `sudo apt install hello` from Terminal. For a live Owner session use the temporary root password with the following commands.
 
 ```bash
 su -
@@ -233,7 +304,8 @@ Open **Terminal** and type the command directly. `meshtor` alone lists the avail
 | Command | Purpose |
 | --- | --- |
 | `status` · `wifi` | Check the gateway and direct peer count or open the network picker. |
-| `web` · `web https://example.org` | Launch a private Firefox window. |
+| `web` · `web https://example.org` | Open the selected Internet’s start page or a specific web address in Firefox. |
+| `mesh-page` | Show your active owner ID or publish a device reading. See [Internets and devices](#internets-and-devices). |
 | `proxies` · `dns example.org` | Show local proxy settings or request IPv4 records through the system resolver. |
 | `chat` · `chat --terminal` | Open Chat or the terminal public channel. The terminal view excludes direct messages. |
 | `friends` · `share` | Create, join or re-host a private group. Select Files inside the room. |
@@ -264,27 +336,39 @@ sudo bash assemble.sh
 
 [build.sh](build.sh) stages the Rust sources, runs the release tests with Tor enabled and places three programs in `out/bin/`. [assemble.sh](assemble.sh) uses root for debootstrap, chroots, temporary mounts and image assembly. Review it and [configure.sh](configure.sh) first. Run `configure.sh` only through the assembler inside the image. Move any previous image, checksums and package list out of `out/` before rebuilding.
 
-- `out/meshtor-os-0.3.0-preview-amd64.iso` includes the live desktop and offline installer.
+- `out/meshtor-os-0.4.0-amd64.iso` includes the live desktop and offline installer.
 - `out/SHA256SUMS` contains its checksum and `out/packages.txt` records the installed package versions.
-- Debian mirrors change over time. Rebuilds may produce a different hash. This source repository does not distribute a signed binary release.
+- Debian mirrors change over time. Rebuilds may produce a different hash. The published image is unsigned.
 
 To try a build with QEMU and KVM, install `qemu-system-x86` on the build host and run the following as a normal user. This example creates a networked VM without a hard disk. It will contact Tor and participate in public discovery.
 
 ```bash
 qemu-system-x86_64 -enable-kvm -cpu host -m 2304 -smp 2 \
   -nic user,model=virtio-net-pci -boot d \
-  -cdrom out/meshtor-os-0.3.0-preview-amd64.iso
+  -cdrom out/meshtor-os-0.4.0-amd64.iso
 ```
 
 Use `-nic none` in place of the networking option for an offline trial. To try the installer, add a **new, empty** virtual disk to this example. Run `qemu-img create -f qcow2 meshtor-test.qcow2 24G` in a fresh directory and add `-drive file=meshtor-test.qcow2,format=qcow2,if=virtio` to QEMU. Select the installer from the ISO. After setup powers off, remove the `-cdrom` argument and change `-boot d` to `-boot c`. Keep the same virtual disk. Physical storage and Wi-Fi hardware remain untested.
 
 ### Updating a system
 
-**Live sessions** should use the latest trusted ISO. The 0.3.0 image adds the installer and keeps the 0.2.0 chat protocol. The preview disables unattended package and browser updates. Shut down, obtain reviewed source or a trusted replacement image, verify it and boot the new media. Keep the previous working image until the new one boots. Re-enter the Wi-Fi settings you need. An existing standalone MeshTor installation does not change when you boot this OS. There is no automatic migration or in-place OS upgrade.
+**Live sessions** should use the latest trusted ISO. The 0.4.0 image adds Internets and keeps the earlier chat and installer features. Both peers need 0.4.0 for Internet pages and listings. This release disables unattended package and browser updates. Shut down, obtain reviewed source or a trusted replacement image, verify it and boot the new media. Keep the previous working image until the new one boots. Re-enter the Wi-Fi settings you need. An existing standalone MeshTor installation does not change when you boot this OS. There is no automatic migration or in-place OS upgrade.
 
 **Installed systems** can update Debian packages through MeshTor with `sudo apt update` and `sudo apt upgrade`. Reboot after kernel updates. MeshTor-specific programs and policy files come from the image and have no automatic update channel. Back up your files and network codes in encrypted storage before moving to another image. Running the installer again erases the selected disk.
 
 ## What we tested
+
+### Release 0.4.0 checks
+
+- The Linux release suite passed 364 Rust tests and 26 Python tests. Run `python3 -B -m unittest discover -s tests` with Python 3.11+ and the cryptography package (41 or newer). Checks include invalid signatures, stale responses, passphrases, expiry, local-origin checks, zone isolation and storage permissions.
+- Two isolated nodes on live Tor discovered a signed, locked listing and joined with the correct passphrase. An incorrect passphrase failed. The visitor received the verified front page and a changed device reading. Leaving removed the private name. No listing appeared in public chat. This run took 93 seconds including a 30-second stagger between host and visitor. Repeat with `python3 -B tests/live_internets.py --live-tor out/bin/live`. Use `--offline` for the isolated loopback test.
+- A second Internet test on Tor finished in 132 seconds. We held a SOCKS handshake open and checked that changing Internets closed it. Ending the local page service removed its private DNS answers and blocked public resolution.
+- A separate live Tor run verified DNS over UDP and TCP, HTTPS through SOCKS5 and CONNECT, two-way chat, peer removal and automatic discovery by a third fresh process. Tests used randomly named discovery groups.
+- The ISO booted in QEMU/KVM. Firefox opened the Global directory on a UEFI guest. Two offline guests with only a virtual cable assigned their own IPv4 addresses without a router. One created Greenhouse and published a sample temperature with `mesh-page`. Its visitor verified the signature and reopened Firefox on `air.mesh` after selecting it as the start page.
+- In a private-only VM, the browser loaded a public HTTPS page through Tor. Reloading it after entering an unlisted Internet with public access off failed. The page loaded again after leaving. Firefox can show a generic secure connection error while web access is blocked. Never bypass security warnings.
+- On a disposable virtual disk we installed with **Offline LAN**, removed the ISO, unlocked the disk and logged in. We saved an owner profile, custom welcome, theme and `pump.mesh`. After shutdown and another unlock and login, choosing that profile restored the same owner ID, theme, page and offline mode. Physical hardware and independent security review remain outstanding.
+
+![A saved Orchard Internet restored after reboot with its sky theme and pump page](docs/orchard.png)
 
 ### Preview 0.3.0 checks
 
@@ -319,7 +403,7 @@ We ran two isolated peer trials on one Linux host over live Tor. Each used a new
 
 **Reconnection is not guaranteed.** These measurements predate the concurrent introduction lookups in 0.2.0. Both runs detected the departure. Only one found the replacement within the test window. The second run also passed DNS over UDP and TCP and HTTPS through both proxies. These trials cannot establish a typical join time or the size of the public mesh.
 
-The **Boot diagnostics** menu entry writes local checks to the serial console. The optional `meshtor.qa` kernel argument with that entry enables a [network test](rootfs/usr/local/lib/meshtor/test-boot) against `0rcus.vercel.app` and temporarily stops and restarts the gateway. Normal startup runs neither diagnostic. For a separate live Tor peer test on the build host, use `python3 tests/live_peers.py --live-tor out/bin/live`. It needs Linux, available loopback ports, space in `/dev/shm` and Internet access. It uses a fresh discovery label, makes DNS and HTTPS requests to `example.com` and removes its test state on exit.
+The **Boot diagnostics** menu entry writes local checks to the serial console. The optional `meshtor.qa` kernel argument with that entry enables a [network test](rootfs/usr/local/lib/meshtor/test-boot) against `example.com` and temporarily stops and restarts the gateway. Normal startup runs neither diagnostic. For a separate live Tor peer test on the build host, use `python3 tests/live_peers.py --live-tor out/bin/live`. It needs Linux, available loopback ports, space in `/dev/shm` and Internet access. It uses a fresh discovery label, makes DNS and HTTPS requests to `example.com` and removes its test state on exit.
 
 ### Measured first page loads
 
@@ -351,3 +435,5 @@ python3 bench/live_pages.py --live-tor --scenario mixed --paths 2 "$binary" "$di
 ## License
 
 The project source uses the [MIT license](LICENSE). Debian packages, firmware and third-party libraries retain their own licenses. Installed package copyright files are under `/usr/share/doc/` in the live system.
+
+The [release assets](https://github.com/gary23w/meshtor/releases/tag/v0.4.0) include source files alongside the image. The project source archives contain the OS and MeshTor engine. The four `debian-*.tar` files contain the corresponding Debian source packages, including build inputs recorded by Debian. Use `sources.tsv` to locate a package version and check individual source hashes. Extract the relevant archive and use `dpkg-source -x` with the package’s .dsc file. The `rust-crates.tar` file contains the Rust dependencies for the Linux target. Check each crate against the SHA-256 in [Cargo.lock](vendor/meshtor/Cargo.lock).

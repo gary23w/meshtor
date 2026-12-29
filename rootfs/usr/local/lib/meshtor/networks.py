@@ -52,30 +52,32 @@ def directory(create=False):
         os.close(fd)
 
 
-def read(fd):
+def read(fd, filename=FILENAME, limit=65536):
     try:
-        handle = os.open(FILENAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        handle = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
     except FileNotFoundError:
         return {}
     with os.fdopen(handle, "rb") as file:
         info = os.fstat(handle)
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or
-                info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size > 65536
+                info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size > limit
                 or info.st_dev != os.fstat(fd).st_dev):
             raise OSError("Unsafe bookmark file")
         try:
             records = json.load(file)
         except RecursionError:
             raise ValueError("Invalid bookmark file") from None
+        if filename != FILENAME:
+            return records
         if not isinstance(records, dict) or len(records) > LIMIT or not all(
                 valid_name(name) and valid_code(code) for name, code in records.items()):
             raise ValueError("Invalid bookmark file")
         return records
 
 
-def replace(fd, records):
+def replace(fd, records, filename=FILENAME):
     if not records:
-        os.unlink(FILENAME, dir_fd=fd)
+        os.unlink(filename, dir_fd=fd)
     else:
         temp = ".save-" + secrets.token_hex(12)
         handle = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
@@ -84,7 +86,7 @@ def replace(fd, records):
                 json.dump(records, file, sort_keys=True)
                 file.flush()
                 os.fsync(file.fileno())
-            os.replace(temp, FILENAME, src_dir_fd=fd, dst_dir_fd=fd)
+            os.replace(temp, filename, src_dir_fd=fd, dst_dir_fd=fd)
         finally:
             try:
                 os.unlink(temp, dir_fd=fd)

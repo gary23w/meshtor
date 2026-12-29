@@ -1,0 +1,47 @@
+#!/usr/bin/python3 -I
+"""Publish a reading to the selected owner profile. Never accept a remote URL."""
+import http.client
+import json
+import re
+import sys
+
+
+def request(method, path, body=None, headers=None):
+    connection = http.client.HTTPConnection("127.0.0.1", 9173, timeout=5)
+    try:
+        connection.request(method, path, body, headers or {})
+        answer = connection.getresponse()
+        if answer.status != 200:
+            raise ValueError
+        return answer.read(131072)
+    finally:
+        connection.close()
+
+
+def publish():
+    token = re.search(rb'name="request-key" content="([A-Za-z0-9_-]+)"', request("GET", "/"))[1].decode()
+
+    def call(obj):
+        return json.loads(request("POST", "/api", json.dumps(obj), {
+            "Origin": "http://127.0.0.1:9173", "X-MeshTor": token, "Content-Type": "application/json"}))
+
+    state = call({"action": "state"})
+    if not state["owner"]:
+        raise SystemExit("Open an Internet you own first.")
+    if len(sys.argv) == 1:
+        print(state["active"])
+        return
+    if len(sys.argv) != 4 or state["active"] != sys.argv[1]:
+        raise SystemExit("Supply the current owner ID, name.mesh and label. Pipe a reading on stdin.")
+    reading = sys.stdin.buffer.read(642).decode().rstrip("\n")
+    if len(reading.encode()) > 640:
+        raise ValueError
+    call({"action": "put", "generation": state["generation"], "name": sys.argv[2],
+          "label": sys.argv[3], "body": reading})
+    print("Page updated.")
+
+
+try:
+    publish()
+except (OSError, ValueError, TypeError, KeyError, http.client.HTTPException):
+    sys.exit("Cannot publish. Check the selected Internet, page name and reading (640 bytes maximum).")

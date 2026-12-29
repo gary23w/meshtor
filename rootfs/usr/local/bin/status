@@ -6,10 +6,13 @@ try:
     s.connect('/run/meshtor/control')
     s.sendall(b'INFO\n')
     n,_=s.recv(64).split()
+    if "meshtor.offline" in open("/proc/cmdline").read().split():
+        print("Offline LAN. Open Internets to create or join. Peers see local IPs.")
+        sys.exit()
     if "meshtor.private" in open("/proc/cmdline").read().split():
         print("MeshTor is running. Global discovery is off. Use friends for a private network.")
         sys.exit()
     print('MeshTor is running. Direct peers online',int(n))
-    if n==b'0':print('Looking for other peers. The Tor web proxy is available.')
+    if n==b'0':print('Looking for other peers. Open Internets for web access settings.')
 except (OSError,ValueError):
     print('Waiting for MeshTor. Check your connection with wifi.')

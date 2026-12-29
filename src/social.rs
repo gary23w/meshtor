@@ -80,8 +80,8 @@ pub(super) async fn connections(
     }
 }
 
-fn deliver(n: &Network, to: &str, body: &str) -> (usize, usize) {
-    if !valid(body, n.private) {
+fn deliver(n: &Network, to: &str, body: &str, ads: bool) -> (usize, usize) {
+    if !valid(body, n.private) || (ads && (n.private || to != "*")) {
         return (0, 0);
     }
     let peers = n.peers.lock().unwrap();
@@ -92,16 +92,35 @@ fn deliver(n: &Network, to: &str, body: &str) -> (usize, usize) {
             continue;
         }
         eligible += 1;
-        if p.tx.try_send((to != "*", body.to_owned())).is_ok() {
+        if p.tx
+            .try_send((
+                to != "*",
+                if ads {
+                    format!("\0W{body}")
+                } else {
+                    body.to_owned()
+                },
+            ))
+            .is_ok()
+        {
             sent += 1;
         }
     }
     (sent, eligible)
 }
 
-pub(super) async fn desktop(n: Arc<Network>, sock: UnixStream, invite: &str) -> Result<()> {
+pub(super) async fn desktop(
+    n: Arc<Network>,
+    sock: UnixStream,
+    invite: &str,
+    ads: bool,
+) -> Result<()> {
     let (mut input, mut output) = sock.into_split();
-    let mut inbox = n.inbox.subscribe();
+    let mut inbox = if ads {
+        n.directory.subscribe()
+    } else {
+        n.inbox.subscribe()
+    };
     let mut tick = tokio::time::interval(Duration::from_millis(900));
     let mut last = None;
     let mut line = Vec::new();
@@ -138,7 +157,7 @@ pub(super) async fn desktop(n: Arc<Network>, sock: UnixStream, invite: &str) -> 
                     ensure!(tag.len()<=16 && tag.bytes().all(|v|v.is_ascii_digit()));
                     let destination=fields.next().unwrap_or("");
                     let payload=fields.next().unwrap_or("");
-                    let (sent,all)=deliver(&n,destination,payload);
+                    let (sent,all)=deliver(&n,destination,payload,ads);
                     results.push_str(&format!("TX\t{tag}\t{sent}\t{all}\n"));
                     line.clear();
                 }
@@ -151,7 +170,7 @@ pub(super) async fn desktop(n: Arc<Network>, sock: UnixStream, invite: &str) -> 
     }
 }
 
-pub(super) async fn room(c: Client, mut sock: UnixStream) -> Result<()> {
+pub(super) async fn command(sock: &mut UnixStream) -> Result<Zeroizing<Vec<u8>>> {
     let command = timeout(Duration::from_secs(10), async {
         let mut line = Zeroizing::new(Vec::new());
         while line.len() < 70 {
@@ -164,10 +183,23 @@ pub(super) async fn room(c: Client, mut sock: UnixStream) -> Result<()> {
         anyhow::bail!("room command too long")
     })
     .await??;
+    Ok(command)
+}
+
+pub(super) async fn room(c: Client, mut sock: UnixStream) -> Result<()> {
+    let command = command(&mut sock).await?;
     let input = std::str::from_utf8(&command)?;
-    let host = input == "NEW" || input.starts_with("HOST ");
+    let page = input
+        .strip_prefix("PUBLISH ")
+        .or_else(|| input.strip_prefix("VISIT "));
+    let host = input == "NEW" || input.starts_with("HOST ") || input.starts_with("PUBLISH ");
     let mut key = Zeroizing::new([0u8; 16]);
-    if input == "NEW" {
+    if let Some(token) = page {
+        ensure!(token.len() == 32);
+        HEXLOWER
+            .decode_mut(token.as_bytes(), &mut *key)
+            .map_err(|_| anyhow::anyhow!("invalid key"))?;
+    } else if input == "NEW" {
         OsRng.fill_bytes(&mut *key)
     } else {
         let token = input
@@ -182,10 +214,21 @@ pub(super) async fn room(c: Client, mut sock: UnixStream) -> Result<()> {
     }
     // The code is a membership credential. Its holders can also re-host.
     let intro = Zeroizing::new(blake3::derive_key(
-        "MeshTor private group rendezvous v1",
+        if page.is_some() {
+            "MeshTor Internet rendezvous v1"
+        } else {
+            "MeshTor private group rendezvous v1"
+        },
         &*key,
     ));
-    let scope = Zeroizing::new(blake3::derive_key("MeshTor private group links v1", &*key));
+    let scope = Zeroizing::new(blake3::derive_key(
+        if page.is_some() {
+            "MeshTor Internet links v1"
+        } else {
+            "MeshTor private group links v1"
+        },
+        &*key,
+    ));
     let psk = tokio::task::spawn_blocking(move || rotate::rotating_psk(&scope, "")).await??;
     let target = rotate::epoch_address(&intro, 0);
     let c = c.isolated_client();
@@ -208,10 +251,11 @@ pub(super) async fn room(c: Client, mut sock: UnixStream) -> Result<()> {
         .to_string();
     let (tx, rx) = mpsc::channel(20);
     let n = Arc::new(Network {
-        c,
+        c: Some(c),
         id: Identity::generate().in_network(&psk),
         onion,
         peers: Mutex::new(HashMap::new()),
+        directory: broadcast::channel(1).0,
         inbox: broadcast::channel(64).0,
         private: true,
         hints: tx,
@@ -231,7 +275,7 @@ pub(super) async fn room(c: Client, mut sock: UnixStream) -> Result<()> {
     };
     let _keep = service;
     tokio::select! {
-        r=desktop(n.clone(),sock,&invitation)=>r,
+        r=desktop(n.clone(),sock,if page.is_some(){""}else{&invitation},false)=>r,
         r=connections(n.clone(),rx,requests)=>r,
         _=connect=>Ok(()),
     }

@@ -58,11 +58,11 @@ if os.getuid()==732 and sys.argv[1:]==["--service"]:
 name=os.path.basename(sys.argv[0])
 args=sys.argv[1:] if name=="meshtor" else [name,*sys.argv[1:]]
 if not args:
-    print("MeshTor Linux\n  status    chat    friends    share    games    apps    tools    web    dns    proxies    wifi\n  room    host    play    serve    connect    directory    find    keygen    bench")
+    print("MeshTor Linux\n  status    chat    friends    share    games    apps    tools    web    mesh-page    dns    proxies    wifi\n  room    host    play    serve    connect    directory    find    keygen    bench")
     print("Use chat for the public mesh or chat - - for a private room.")
     sys.exit()
 if args[0] in {"keygen","bench"}:os.execv(binary,[binary,*args])
-if args[0] in {"web","proxies","games","status","wifi","dns","friends","share","apps","tools"} or args==["chat"]:
+if args[0] in {"web","mesh-page","proxies","games","status","wifi","dns","friends","share","apps","tools"} or args==["chat"]:
     prog="/usr/local/bin/"+args[0]
     os.execv(prog,[prog,*args[1:]])
 if not valid(args):sys.exit("Use connect - -, play - - or chat - - with hidden prompts. Custom proxies and exposing local ports are disabled.")

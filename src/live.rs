@@ -23,9 +23,9 @@ use tokio::{
     time::{sleep, timeout},
 };
 mod gateway;
+mod local;
 mod social;
 type Client = Arc<TorClient<tor_rtcompat::PreferredRuntime>>;
-type Link = AsyncLink<arti_client::DataStream>;
 const MAX: usize = 8;
 const WAIT: Duration = Duration::from_secs(40);
 const GREETING: &[u8] = b"mt-live-1\n";
@@ -37,10 +37,11 @@ struct Peer {
 }
 type Peers = HashMap<Addr, Peer>;
 struct Network {
-    c: Client,
+    c: Option<Client>,
     id: Identity,
     onion: String,
     peers: Mutex<Peers>,
+    directory: broadcast::Sender<(Addr, bool, String)>,
     inbox: broadcast::Sender<(Addr, bool, String)>,
     private: bool,
     hints: mpsc::Sender<(Option<Addr>, String)>,
@@ -78,7 +79,11 @@ impl Network {
         );
         entries
     }
-    async fn attach(self: Arc<Self>, mut link: Link, expected: Option<Addr>) -> Result<()> {
+    async fn attach<S: futures::AsyncRead + futures::AsyncWrite + Unpin + Send + 'static>(
+        self: Arc<Self>,
+        mut link: AsyncLink<S>,
+        expected: Option<Addr>,
+    ) -> Result<()> {
         let peer = link.peer_addr();
         ensure!(peer != self.id.addr() && expected.is_none_or(|a| a == peer));
         let entries = packet::encode_directory(&[(self.id.addr(), self.onion.clone())]);
@@ -86,7 +91,15 @@ impl Network {
         let (t, payload) = timeout(WAIT, link.recv()).await??;
         ensure!(t == FrameType::PeerDirectory && payload.len() < 140);
         let intro = packet::decode_directory(&payload);
-        ensure!(intro.len() == 1 && intro[0].0 == peer && onion(&intro[0].1));
+        ensure!(
+            intro.len() == 1
+                && intro[0].0 == peer
+                && if self.c.is_none() {
+                    intro[0].1.is_empty()
+                } else {
+                    onion(&intro[0].1)
+                }
+        );
         let (tx, mut rx) = mpsc::channel::<(bool, String)>(24);
         {
             let mut peers = self.peers.lock().unwrap();
@@ -149,7 +162,8 @@ impl Network {
                 match t {
                     FrameType::PeerDirectory if b.len() <= 1024 => {
                         for (a, o) in packet::decode_directory(&b).into_iter().take(MAX + 1) {
-                            if onion(&o)
+                            if self.c.is_some()
+                                && onion(&o)
                                 && a != self.id.addr()
                                 && o != self.onion
                                 && a != peer
@@ -183,6 +197,14 @@ impl Network {
                             }
                             continue;
                         }
+                        if !self.private && b[41..].starts_with(b"\x00W") {
+                            if let Ok(line) = std::str::from_utf8(&b[43..]) {
+                                if clean(line) {
+                                    let _ = self.directory.send((peer, false, line.into()));
+                                }
+                            }
+                            continue;
+                        }
                         let direct = b[41..].starts_with(b"\x00D");
                         let Ok(line) = std::str::from_utf8(&b[if direct { 43 } else { 41 }..])
                         else {
@@ -206,7 +228,14 @@ impl Network {
             ensure!(!self.peers.lock().unwrap().contains_key(&a));
         }
         let permit = self.permits.clone().try_acquire_owned()?;
-        let stream = timeout(WAIT, self.c.connect((o.as_str(), MESH_PORT))).await??;
+        let stream = timeout(
+            WAIT,
+            self.c
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("offline"))?
+                .connect((o.as_str(), MESH_PORT)),
+        )
+        .await??;
         let link = timeout(
             WAIT,
             AsyncLink::handshake(stream, &self.id, true, self.id.network()),
@@ -248,17 +277,25 @@ async fn control(n: Arc<Network>, socket: &str) -> Result<()> {
                     .await;
                 return;
             }
+            if &msg == b"ZONE\n" {
+                let _ = gateway::register(sock, n.c.clone()).await;
+                return;
+            }
             if n.onion.is_empty() && &msg != b"ROOM\n" {
                 let _ = sock.write_all(b"PRIVATE\n").await;
                 return;
             }
-            if &msg == b"DESK\n" {
-                let _ = social::desktop(n, sock, "").await;
+            if &msg == b"DESK\n" || &msg == b"FIND\n" {
+                let _ = social::desktop(n, sock, "", &msg == b"FIND\n").await;
                 return;
             }
             if &msg == b"ROOM\n" {
                 if let Ok(_limit) = rooms.try_acquire_owned() {
-                    let _ = social::room(n.c.clone(), sock).await;
+                    if let Some(c) = &n.c {
+                        let _ = social::room(c.clone(), sock).await;
+                    } else {
+                        let _ = local::room(sock).await;
+                    }
                 }
                 return;
             }
@@ -368,7 +405,7 @@ async fn discover(n: Arc<Network>, label: &str) {
         // both lookups and consume each answer as soon as it arrives.
         let mut pending = futures::stream::FuturesUnordered::new();
         for (i, seed) in seeds.iter().copied().enumerate() {
-            let client = n.c.clone();
+            let Some(client) = n.c.clone() else { return };
             pending.push(async move {
                 let epoch = rotate::epoch_now(&seed);
                 let name = rotate::epoch_address(&seed, epoch);
@@ -386,7 +423,9 @@ async fn discover(n: Arc<Network>, label: &str) {
             } else if i == first && volunteer_task.as_ref().is_none_or(|t| t.is_finished()) {
                 let node = n.clone();
                 volunteer_task = Some(tokio::spawn(async move {
-                    let _ = volunteer(&node.c, seeds[i], epoch, node.onion.clone()).await;
+                    if let Some(c) = &node.c {
+                        let _ = volunteer(c, seeds[i], epoch, node.onion.clone()).await;
+                    }
                 }));
             }
         }
@@ -404,6 +443,14 @@ async fn serve() -> Result<()> {
         ensure!((10000..=50000).contains(&offset));
         (offset, offset + 1, offset + 2, "control".into())
     };
+    let offline = std::fs::read_to_string("/proc/cmdline")?
+        .split_ascii_whitespace()
+        .any(|arg| arg == "meshtor.offline")
+        || (lab.is_some() && std::env::var_os("MT_OFFLINE").is_some());
+    if offline {
+        gateway::run(false, dns, socks, http).await?;
+        return control(local::network(Identity::generate()), &path).await;
+    }
     let c = tor_transport::bootstrap(Duration::from_secs(180)).await?;
     let cfg = tor_hsservice::config::OnionServiceConfigBuilder::default()
         .nickname("live".parse()?)
@@ -436,16 +483,17 @@ async fn serve() -> Result<()> {
     let id = Identity::generate().in_network(&key);
     let (tx, rx) = mpsc::channel(20);
     let n = Arc::new(Network {
-        c: c.clone(),
+        c: Some(c.clone()),
         id,
         onion,
         peers: Mutex::new(HashMap::new()),
         hints: tx,
+        directory: broadcast::channel(32).0,
         inbox: broadcast::channel(64).0,
         private: false,
         permits: Arc::new(Semaphore::new(MAX + 2)),
     });
-    gateway::run(&c, dns, socks, http).await?;
+    gateway::run(true, dns, socks, http).await?;
     let Some((_keep, requests)) = global else {
         return control(n, &path).await;
     };

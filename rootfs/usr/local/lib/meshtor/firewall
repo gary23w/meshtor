@@ -1,0 +1,30 @@
+#!/bin/sh
+set -efu
+cmdline=$(cat /proc/cmdline)
+for arg in $cmdline; do
+    if [ "$arg" = meshtor.offline ]; then
+        install -d -m 0755 /run/NetworkManager/conf.d
+        install -d -m 0700 /run/NetworkManager/system-connections
+        # Wired peers must be able to boot on an isolated cable without DHCP.
+        umask 077
+        cat >/run/NetworkManager/system-connections/offline.nmconnection <<'LAN'
+[connection]
+id=MeshTor local cable
+type=ethernet
+multi-connect=3
+autoconnect-priority=100
+llmnr=0
+mdns=0
+[ethernet]
+cloned-mac-address=random
+[ipv4]
+method=link-local
+never-default=true
+[ipv6]
+method=disabled
+LAN
+        printf '%s\n' '[connection]' 'ipv4.link-local=3' > /run/NetworkManager/conf.d/95-offline.conf
+        exec /usr/sbin/nft -f /etc/nftables-offline.conf
+    fi
+done
+exec /usr/sbin/nft -f /etc/nftables.conf

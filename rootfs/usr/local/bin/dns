@@ -1,3 +1,6 @@
 #!/bin/sh
 if [ "$#" != 1 ];then echo 'Usage  dns example.org';exit 2;fi
-exec getent ahostsv4 "$1"
+getent ahostsv4 "$1" || exit $?
+case "$1" in
+    *.mesh|*.mesh.) echo 'Open this name in the .mesh bar inside Internets.' ;;
+esac

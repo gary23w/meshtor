@@ -15,7 +15,7 @@ cp vendor/meshtor/{Cargo.toml,Cargo.lock,LICENSE} "$scratch/"
 cp vendor/meshtor/src/*.rs "$scratch/src/"
 cp vendor/meshtor/tests/credentials.rs "$scratch/tests/"
 cp src/live.rs "$scratch/src/bin/live/main.rs"
-cp src/gateway.rs src/social.rs "$scratch/src/bin/live/"
+cp src/gateway.rs src/social.rs src/local.rs "$scratch/src/bin/live/"
 cp src/games.rs "$scratch/src/bin/"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
 export CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8

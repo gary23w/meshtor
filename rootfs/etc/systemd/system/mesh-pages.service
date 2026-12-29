@@ -1,0 +1,33 @@
+[Unit]
+Description=MeshTor Internet directory and private home pages
+Requires=nftables.service
+After=nftables.service local-fs.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=user
+Group=meshdesk
+Environment=HOME=/home/user
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/meshtor/portal.py
+Restart=always
+RestartSec=2
+UMask=0077
+StandardOutput=null
+StandardError=null
+LimitCORE=0
+CapabilityBoundingSet=
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/home/user
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=localhost
+LockPersonality=true
+[Install]
+WantedBy=multi-user.target
