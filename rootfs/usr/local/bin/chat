@@ -21,7 +21,7 @@ try:
     s.sendall(b"DESK\n")
 except OSError:
     sys.exit("MeshTor is starting or offline. Run status to check.")
-print("MeshTor  /  Public chat\nEveryone connected receives your lines. Use the desktop for direct messages.", flush=True)
+print("MeshTor - Public chat\nEveryone connected receives your lines. Use the desktop for direct messages.", flush=True)
 peers = 0
 buffer = b""
 try:

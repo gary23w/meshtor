@@ -1,7 +1,12 @@
 #!/bin/sh
 export GTK_THEME=Adwaita:dark
 xset -dpms
-xset s off
+if [ -f /etc/meshtor-installed ]; then
+    xset s 600
+    xss-lock -- i3lock -n -c 0a151e &
+else
+    xset s off
+fi
 xsetroot -solid '#0a151e'
 openbox &
 tint2 &

@@ -4,7 +4,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from desk import *
 
 root = tk.Tk(className="MeshGames")
-init(root, "MeshTor   /   Games", 820, 604)
+init(root, "MeshTor · Games", 820, 604)
 body = box(root, padx=20, pady=18)
 body.pack(fill="both", expand=True)
 label(body, "Games", TEXT, 22, True).pack(anchor="w")
@@ -13,7 +13,7 @@ top = box(body)
 top.pack(fill="x", pady=(10, 0))
 for i in range(3):
     top.columnconfigure(i, weight=1, uniform="top")
-tile(top, 0, 0, "The Sunless Reach", "Solo adventure   /   Arrow keys", lambda: term("sunless", title="The Sunless Reach"), GOLD)
+tile(top, 0, 0, "The Sunless Reach", "Solo adventure · Arrow keys", lambda: term("sunless", title="The Sunless Reach"), GOLD)
 tile(top, 0, 1, "Host a game", "Start a world and invite friends", lambda: term("host", title="Host a multiplayer game"))
 tile(top, 0, 2, "Join a game", "Use a game ID and password", lambda: term("play", "-", "-", title="Join a game"), BLUE)
 
@@ -42,7 +42,7 @@ def show(number):
         btn = button(grid, names.get(name, name.title()), lambda path=exe: launch("/usr/bin/env", "GTK_THEME=Adwaita", path))
         btn.grid(row=i // 4, column=i % 4, sticky="nsew", padx=5, pady=5)
         grid.rowconfigure(i // 4, weight=1)
-    count.configure(text=f"Simon Tatham’s puzzles    /    {page + 1} of 3")
+    count.configure(text=f"Simon Tatham’s puzzles · {page + 1} of 3")
 
 
 count = label(nav, "", DIM)

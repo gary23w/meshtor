@@ -3,12 +3,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from desk import *
 
+installed = Path("/etc/meshtor-installed").is_file()
 root = tk.Tk(className="MeshTools")
-init(root, "MeshTor   /   Tools", 824, 610)
+init(root, "MeshTor · Tools", 824, 610)
 body = box(root, padx=18, pady=15)
 body.pack(fill="both", expand=True)
 label(body, "Tools", TEXT, 20, True).pack(anchor="w")
-label(body, "The desktop runs as user. Changes last until shutdown.", DIM).pack(anchor="w")
+label(body, "Files, settings and apps stay on this encrypted disk." if installed else "The desktop runs as user. Changes last until shutdown.", DIM).pack(anchor="w")
 grid = box(body)
 grid.pack(fill="both", expand=True, pady=10)
 for i in range(3):
@@ -30,5 +31,5 @@ items = [
 for i, (title, note, action) in enumerate(items):
     grid.rowconfigure(i // 3, weight=1)
     tile(grid, i // 3, i % 3, title, note, action, [MINT, BLUE, GOLD][i % 3])
-label(body, "Only install trusted software. Owner access is an optional boot menu choice.", DIM, 9).pack(anchor="w")
+label(body, "Use your login password to install trusted software." if installed else "Only install trusted software. Owner access is an optional boot menu choice.", DIM, 9).pack(anchor="w")
 root.mainloop()

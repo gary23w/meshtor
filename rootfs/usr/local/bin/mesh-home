@@ -3,6 +3,7 @@ import tkinter as tk
 from tkinter import messagebox
 import os,socket,threading,queue,signal
 signal.signal(signal.SIGCHLD,signal.SIG_IGN)
+installed=os.path.isfile("/etc/meshtor-installed")
 private="meshtor.private" in open("/proc/cmdline").read().split()
 root=tk.Tk(className="MeshHome")
 root.title("MeshTor")
@@ -76,14 +77,14 @@ def card(x,name,note,col,kind,cmd):
 def helpbox():
     messagebox.showinfo("Connection details",
         "Web uses this device’s built-in Tor proxy. Other mesh members never act as web exits. Use HTTPS. Firefox ESR is not Tor Browser.\n\n"
-        "Global chat is open to all your direct peers. Choose a peer for a direct message. Private networks use a separate code and identity. Anyone with the code can join. The boot menu offers a separate private-only session.\n\n"
-        "The live desktop stores session changes in memory. Shut down to discard them. No hard drive installation is required.")
+        "Global chat is open to all your direct peers. Choose a peer for a direct message. Private networks use a separate code and identity. Anyone with the code can join. Private-only mode disables global discovery.\n\n"
+        + ("Files, settings, apps and saved network codes stay on the encrypted disk. Lock the desktop when you step away. Type your login password on the dark screen to return. Shut down to lock the disk. Boot files are readable." if installed else "The live desktop stores session changes in memory. Shut down to discard them. No hard drive installation is required."))
 def power():
-    if messagebox.askyesno("Shut down","End this live session and discard its changes?"):
+    if messagebox.askyesno("Shut down","Shut down and lock the encrypted disk?" if installed else "End this live session and discard its changes?"):
         launch("systemctl","poweroff")
 c.create_image(48,40,image=logo);text(80,38,"MeshTor",18,white,True)
-text(218,40,"LINUX    /    LIVE",9,mint,True)
-text(719,39,"SESSION IN MEMORY",9,quiet,True,"e")
+text(218,40,"INSTALLED" if installed else "LIVE SESSION",9,mint,True)
+text(719,39,"ENCRYPTED DISK · UNLOCKED" if installed else "SESSION IN MEMORY",9,quiet,True,"e")
 c.create_line(28,72,720,72,fill=line)
 c.create_rectangle(28,94,720,232,outline="#284251",fill="#102530")
 lamp=c.create_oval(51,118,62,129,fill=warm,outline="")
@@ -109,7 +110,8 @@ def button(x,w,title,action):
     hover((x,530,w,41),action)
 button(28,123,"Wi-Fi",lambda:terminal("wifi","Network"))
 button(164,145,"Terminal",lambda:terminal())
-button(322,195,"How it works",helpbox)
+button(322,144 if installed else 195,"How it works",helpbox)
+if installed:button(479,97,"Lock",lambda:launch("xset","s","activate"))
 button(589,131,"Shut down",power)
 text(29,594,"Direct internet access is blocked. Use HTTPS for public sites.",9,quiet)
 q=queue.Queue()

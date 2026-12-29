@@ -1,8 +1,8 @@
 # MeshTor OS
 
-MeshTor OS is a live Linux desktop for x86-64 PCs. Boot it, connect to Wi-Fi or Ethernet, and the built-in MeshTor service starts Tor, opens a local web gateway and looks for other MeshTor users. You can browse while you're the only person online. When peers appear, you can talk to them without an account, invite or permanent MeshTor server.
+MeshTor OS is a Linux desktop for x86-64 PCs. Boot a temporary live session or install it to an encrypted disk to keep your files, apps, private networks and settings. Boot it, connect to Wi-Fi or Ethernet, and the built-in MeshTor service starts Tor, opens a local web gateway and looks for other MeshTor users. You can browse while you're the only person online. When peers appear, you can talk to them without an account, invite or permanent MeshTor server.
 
-**Preview 0.2.0 · Debian 13 live system · MeshTor engine 0.5.0**
+**Preview 0.3.0 · Debian 13 live and installed systems · MeshTor engine 0.5.0**
 
 > **Public chat has an open audience.** The connection to each peer is encrypted. Anyone running a compatible client can become a recipient and save what you send. Keep names, passwords, private room details and sensitive conversations out of public chat.
 >
@@ -10,12 +10,12 @@ MeshTor OS is a live Linux desktop for x86-64 PCs. Boot it, connect to Wi-Fi or 
 
 ![MeshTor live desktop showing a ready web gateway while it looks for peers, with Web, Chat and Games launchers](docs/desktop.png)
 
-[First boot](#first-boot) · [Chat and files](#chat-and-private-networks) · [Installing apps](#owner-access-and-apps) · [How it connects](#how-it-connects) · [Encryption](#what-is-encrypted) · [Who can see what](#who-can-see-what) · [Commands](#commands) · [Build](#build-the-iso) · [Evidence](#what-we-tested)
+[First boot](#first-boot) · [Encrypted installation](#encrypted-installation) · [Chat and files](#chat-and-private-networks) · [Installing apps](#owner-access-and-apps) · [How it connects](#how-it-connects) · [Encryption](#what-is-encrypted) · [Who can see what](#who-can-see-what) · [Commands](#commands) · [Build](#build-the-iso) · [Evidence](#what-we-tested)
 
 ## First boot
 
 1. [Build the image](#build-the-iso) or use a copy from a source you trust. Check its SHA-256 against a value obtained independently. If someone can replace the image and checksum together, a matching checksum cannot verify who published the image.
-2. Boot the ISO as a virtual DVD in a VM, preferably without a hard disk. Choose **Start MeshTor Linux**. The desktop signs you into a temporary `user` session. Try **Safe graphics** if the display stays blank. This preview runs from the boot image and has no disk installer.
+2. Boot the ISO as a virtual DVD in a VM, preferably without a hard disk. Choose **Start MeshTor OS live**. The desktop signs you into a temporary `user` session. Try **Safe graphics** if the display stays blank. The live entry is the default. For persistent storage, follow the [installation steps](#encrypted-installation) instead.
 3. Plug in Ethernet or choose **Wi-Fi** and select your network. You need IPv4 connectivity, a reasonably accurate hardware clock and a network that permits Tor. The image disables automatic time synchronization and direct captive portal checks.
 4. Wait for **Transport ready**. Open **Web** for an HTTPS site, **Chat** for connected peers, or **Games** to play locally. Run `status` in Terminal to check the connection. Shut down from the desktop when you finish.
 
@@ -26,6 +26,44 @@ MeshTor OS is a live Linux desktop for x86-64 PCs. Boot it, connect to Wi-Fi or 
 | One or more direct peers | Those peers can receive new chat lines and exchange contact hints with you. The count only covers your immediate neighbors. |
 
 The status check reads a local control socket. The desktop also looks for a default IPv4 route. It cannot guarantee the next site is reachable. Turn off the network adapter if you want a completely disconnected session. Closing Chat leaves global discovery running on a standard boot.
+
+## Encrypted installation
+
+**Installing erases one whole disk.** Use a blank virtual disk for your first trial. Back up data separately and disconnect drives you want to keep. This installer does not resize partitions, set up dual boot, convert a live session or securely erase old data. Selecting the installer alone writes nothing to the target. [Installer source](rootfs/usr/local/lib/meshtor/install.py)
+
+![The second boot menu entry starts the encrypted installer. Live mode remains first.](docs/boot-menu.png)
+
+1. Boot the ISO from a virtual DVD or directly written USB. For installation, use an x86-64 machine with at least 12 GiB of usable disk space. Allow 24 GiB or more for apps and downloads. We recommend at least 4 GiB of RAM. Setup works without a network adapter.
+2. Choose **Install MeshTor OS - Encrypted disk**. Check the disk path, size, model and serial when available. Type the entire device path shown on your screen. Press Enter on a blank selection to cancel. The installer excludes the boot medium, read-only storage, mounted devices and active dependent volumes. If it cannot identify the boot medium safely, it stops. Avoid multiboot ISO wrappers.
+3. Choose **1** to start global discovery and allow private rooms, or **2** for private networks only. This choice persists across boots. Neither mode makes saved rooms join automatically.
+4. Enter a unique disk passphrase twice, then a different login password twice. The console uses a US keyboard and displays nothing while you type. Use 16–128 printable ASCII characters for the disk and 12–128 for login. Avoid leading and trailing spaces. A long, randomly generated passphrase is best. **There is no default password, reset service, escrowed key or recovery code.** Losing the disk passphrase can mean losing every file on the disk.
+5. Recheck the target. Type the exact erase confirmation displayed for that device. Any other response cancels. After confirmation, leave the machine powered on. When setup reports that the disk is locked, press Enter to power off, remove the ISO and boot from the installed disk.
+6. Enter the disk passphrase at the unlock prompt. At `meshtor login`, type `user` followed by the separate login password when prompted. Use **Lock** when you step away. The desktop also requests a screen lock after ten idle minutes. Type the login password on the dark screen and press Enter to unlock it. Shut down fully to lock the disk.
+
+![An installed MeshTor desktop in private-only mode, showing the unlocked disk and the Lock control](docs/installed.png)
+
+### What disk encryption covers
+
+The [installer](rootfs/usr/local/lib/meshtor/install.py) creates GPT partitions for BIOS boot (2 MiB), EFI (512 MiB), `/boot` (1.5 GiB) and a LUKS2 container using the remaining space. The container holds one ext4 filesystem for the OS, apps, settings, home directory, downloads and saved network codes. It uses Debian cryptsetup with AES-XTS (`aes-xts-plain64`, 512 bits of total XTS key material) and an Argon2id passphrase slot. The installer requests up to 512 MiB for Argon2id. It passes secrets through pipes and writes no unlock key file. The initial RAM filesystem prompts locally for the passphrase. [Debian cryptsetup options](https://manpages.debian.org/trixie/cryptsetup-bin/cryptsetup-luksFormat.8.en.html) · [Debian crypttab](https://manpages.debian.org/trixie/cryptsetup/crypttab.5.en.html)
+
+**The partition table, LUKS header, bootloader, EFI files, kernel and initial RAM filesystem are readable.** Someone with physical access can learn the layout and replace boot code to capture a future passphrase. This preview has no verified boot chain, Secure Boot support or authenticated disk integrity. It protects data at rest on a powered-off machine. A screen lock leaves the disk unlocked, and a VM host can inspect guest memory. Use trusted boot media and hardware. Keep independent, encrypted backups. Formatting the disk does not guarantee removal of older plaintext or copies on other drives. [Debian installation guide](https://www.debian.org/releases/trixie/amd64/ch06s03.en.html)
+
+The installed system starts from a clean copy of the ISO. It has no automatic login, live owner service or installer. Sleep and hibernation are disabled, no disk swap is configured, and the initial RAM filesystem has resume disabled. The installer writes the UEFI fallback loader on the chosen disk without changing the firmware boot list. Some machines require selecting that disk in the firmware menu. [GRUB install options](https://manpages.debian.org/trixie/grub2-common/grub-install.8.en.html)
+
+| Data | Live session | Installed system |
+| --- | --- | --- |
+| Files, installed apps, desktop and Wi-Fi settings | Normally discarded at shutdown | Stored on the encrypted root filesystem |
+| Named private network codes | No save control | Saved only when you choose **Save network** |
+| Global discovery preference | Selected at boot | Selected during installation |
+| Chat view, queued messages and hosted copies | Memory only | Memory only |
+| MeshTor transport state and service keys | Under `/run` | Under `/run`, recreated at boot |
+| Explicitly saved incoming files | In the live overlay unless exported | Persist inside the encrypted home folder by default |
+
+### Save and reopen a private network
+
+On an installed system, create or join a room, wait for it to open, and choose **Save network**. Give it a local name. After a restart, choose **Private network → Saved networks** and select **Join** if someone is hosting, or **Re-host** if the host has left. **Forget** removes your local record. It cannot revoke someone else's copy or guarantee forensic erasure. Create a fresh group code to change membership.
+
+The [network list](rootfs/usr/local/lib/meshtor/networks.py) saves up to 64 names and codes in `~/.local/share/meshtor/networks.json`. The directory is private to the user (0700) and the file has owner-only access (0600). The controls require an installed LUKS2 root and a home on that filesystem. The file relies on disk encryption. Programs running as you or as root can read it while the disk is unlocked. Treat copies of your home directory and its backups as sensitive. The list contains no chat messages, peer list, hosted files or message history.
 
 ## Chat and private networks
 
@@ -158,15 +196,19 @@ The firewall trusts the **account** opening a socket. It cannot tell whether the
 
 [Firefox policy](rootfs/etc/firefox/policies/policies.json) sets private browsing, HTTPS-only mode, remote SOCKS DNS and resistance to fingerprinting. It disables direct proxy fallback, DNS over HTTPS, WebRTC, HTTP/3, telemetry and several background requests. Some sites will fail. Firefox ESR differs from Tor Browser in its fingerprint and isolation protections. Private browsing still lets sites identify you during the session.
 
-The boot menu requests a temporary overlay, no persistence, no swap and no hibernation. Service data lives under `/run`, the system journal is volatile, and the two service units discard standard output and error. The public chat daemon has bounded in-memory queues and writes no transcript. Visible messages, terminal scrollback, Wi-Fi credentials, browser state and Tor keys may remain accessible during the session. Changing an introduction address does not erase that data.
+Live boot requests a temporary overlay, no persistence, no swap and no hibernation. Service data lives under `/run`, the system journal is volatile, and the two service units discard standard output and error. The public chat daemon has bounded in-memory queues and writes no transcript. Visible messages, terminal scrollback, Wi-Fi credentials, browser state and Tor keys may remain accessible during the session. Changing an introduction address does not erase that data.
 
-Powering off discards the normal live session. It cannot retract messages, erase remote logs or clear copies made by a VM snapshot, host swap, external disk, screenshot or a recipient. The live system provides no encrypted persistent storage. Files you deliberately export need their own protection.
+Powering off discards the normal live session. It cannot retract messages, erase remote logs or clear copies made by a VM snapshot, host swap, external disk, screenshot or a recipient. Live mode has no persistence. Files you deliberately export need their own protection.
+
+An installed system retains user files, app data, system settings, passwords for saved Wi-Fi connections and potentially identifying metadata such as file histories and a stable machine ID on encrypted storage. The journal remains volatile. Apps can also create their own logs and cache files. A private Firefox window can still leave downloaded files. Reusing an account, private group code or browser profile can link sessions. Use the live option when you want a fresh desktop.
 
 ## Owner access and apps
 
 The normal live desktop logs into `user`, with root locked. For software installation, choose **Owner session** in the boot menu. Set a temporary root password directly on the VM or computer's console. It stays off the command line. The desktop still runs as `user`. There is no built-in administrator password or automatic passwordless elevation. The person controlling the boot media and console controls this live system.
 
-Open **Tools → Software**, choose **Refresh catalog**, search by package name and choose **Install one package**. Authenticate at the terminal when requested. The same tasks work with Debian tools in Terminal.
+On an installed system, root starts locked and the `user` account can use `sudo` with its login password. Run `sudo passwd root` only if you want to enable a separate root password. Changing a login or root password does not change the disk passphrase.
+
+Open **Tools → Software**, choose **Refresh catalog**, search by package name and choose **Install one package**. Authenticate at the terminal when requested. For an installed system, use `sudo apt update`, `apt search hello` and `sudo apt install hello` from Terminal. For a live Owner session use the temporary root password with the following commands.
 
 ```bash
 su -
@@ -178,7 +220,7 @@ exit
 
 [APT configuration](rootfs/etc/apt/apt.conf.d/95meshtor) sends Debian repository traffic through `socks5h://127.0.0.1:9150/`. The image uses HTTPS repositories with certificate checking and Debian archive signatures. APT resolves remote names through the proxy. [Debian proxy documentation](https://manpages.debian.org/trixie/apt/apt-transport-http.1.en.html) · [Debian archive authentication](https://manpages.debian.org/trixie/apt/apt-secure.8.en.html)
 
-Installing packages executes code with administrative privileges. Use trusted packages only. A root process can change the firewall. An installed app that needs direct sockets, UDP or a custom port may fail. The package catalog, installed apps, downloads and root password disappear with the live session. Check free memory before large installs. Browser downloads alone do not install applications.
+Installing packages executes code with administrative privileges. Use trusted packages only. A root process can change the firewall. An installed app that needs direct sockets, UDP or a custom port may fail. The package catalog, installed apps, downloads and temporary root password disappear with the live session. Installed systems retain package changes. Check free memory before large installs. Browser downloads alone do not install applications.
 
 **Tools** includes a file manager, text editor, system monitor and Python 3. For Python projects use `python3 -m venv myenv` and `source myenv/bin/activate`. Git, pip, nano, jq, curl, wget, ZIP tools and manual pages are included. Package installers other than APT may need their own proxy configuration.
 
@@ -222,7 +264,7 @@ sudo bash assemble.sh
 
 [build.sh](build.sh) stages the Rust sources, runs the release tests with Tor enabled and places three programs in `out/bin/`. [assemble.sh](assemble.sh) uses root for debootstrap, chroots, temporary mounts and image assembly. Review it and [configure.sh](configure.sh) first. Run `configure.sh` only through the assembler inside the image. Move any previous image, checksums and package list out of `out/` before rebuilding.
 
-- `out/meshtor-os-0.2.0-preview-amd64.iso` is the live boot image.
+- `out/meshtor-os-0.3.0-preview-amd64.iso` includes the live desktop and offline installer.
 - `out/SHA256SUMS` contains its checksum and `out/packages.txt` records the installed package versions.
 - Debian mirrors change over time. Rebuilds may produce a different hash. This source repository does not distribute a signed binary release.
 
@@ -231,16 +273,28 @@ To try a build with QEMU and KVM, install `qemu-system-x86` on the build host an
 ```bash
 qemu-system-x86_64 -enable-kvm -cpu host -m 2304 -smp 2 \
   -nic user,model=virtio-net-pci -boot d \
-  -cdrom out/meshtor-os-0.2.0-preview-amd64.iso
+  -cdrom out/meshtor-os-0.3.0-preview-amd64.iso
 ```
 
-Use `-nic none` in place of the networking option for an offline trial. BIOS and UEFI were tested in virtual machines. Secure Boot, physical Wi-Fi hardware and disk installation have no verified support here.
+Use `-nic none` in place of the networking option for an offline trial. To try the installer, add a **new, empty** virtual disk to this example. Run `qemu-img create -f qcow2 meshtor-test.qcow2 24G` in a fresh directory and add `-drive file=meshtor-test.qcow2,format=qcow2,if=virtio` to QEMU. Select the installer from the ISO. After setup powers off, remove the `-cdrom` argument and change `-boot d` to `-boot c`. Keep the same virtual disk. Physical storage and Wi-Fi hardware remain untested.
 
-### Updating a live system
+### Updating a system
 
-Everyone who wants direct messages or private groups should boot the 0.2.0 preview. The earlier 0.1.0 image can still exchange public lines. The preview disables unattended package and browser updates. Security fixes require a refreshed image. Shut down, obtain reviewed source or a trusted replacement image, verify it and boot the new media. Keep the previous working image until the new one boots. Re-enter the Wi-Fi settings you need. An existing standalone MeshTor installation does not change when you boot this OS. There is no automatic migration or in-place OS upgrade.
+**Live sessions** should use the latest trusted ISO. The 0.3.0 image adds the installer and keeps the 0.2.0 chat protocol. The preview disables unattended package and browser updates. Shut down, obtain reviewed source or a trusted replacement image, verify it and boot the new media. Keep the previous working image until the new one boots. Re-enter the Wi-Fi settings you need. An existing standalone MeshTor installation does not change when you boot this OS. There is no automatic migration or in-place OS upgrade.
+
+**Installed systems** can update Debian packages through MeshTor with `sudo apt update` and `sudo apt upgrade`. Reboot after kernel updates. MeshTor-specific programs and policy files come from the image and have no automatic update channel. Back up your files and network codes in encrypted storage before moving to another image. Running the installer again erases the selected disk.
 
 ## What we tested
+
+### Preview 0.3.0 checks
+
+These local checks used disposable virtual disks in QEMU/KVM. They cover the preview builds tested here. They do not certify privacy, hardware compatibility or resistance to physical tampering.
+
+- The release suite passed 362 tests with Tor enabled. On Linux, run `python3 -B tests/test_install.py`, `python3 -B tests/test_networks.py` and `python3 -B tests/test_shelf.py` for 19 additional offline checks. These use mocks or temporary files and issue no partitioning commands.
+- Canceling at the last confirmation left a blank disk image's SHA-256 unchanged. In a separate test, the default live session left a previously installed encrypted disk unmounted and its SHA-256 unchanged. The installed home file and saved network list were unavailable in the live session.
+- We installed offline, removed the virtual DVD, rejected a wrong passphrase and required a separate login. We checked the LUKS2 mapping, inactive swap, screen lock and the installed desktop. The disk booted with both UEFI and legacy BIOS. A LUKS header inspection showed the configured AES-XTS mode and an Argon2id slot using 524,288 KiB.
+- With private-only mode selected, we refreshed the Debian catalog through the local proxy, installed GNU Hello and saved a private network. After a full shutdown and another boot, the test file and settings were intact, Hello ran, global discovery stayed off, and the saved code opened a new host session. Forgetting the network removed its local record. This check did not measure how long another peer would take to reconnect.
+- After stopping the gateway, the firewall remained active, the local HTTPS proxy refused connections, a direct request to a test address timed out and the resolver configuration still pointed at loopback. These checks do not rule out every possible network leak.
 
 ### Preview 0.2.0 checks
 

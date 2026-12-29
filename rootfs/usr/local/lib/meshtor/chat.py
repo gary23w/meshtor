@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from desk import *
 from shelf import Shelf, ALL
+import networks
 
 CONTROL = "/run/meshtor/control"
 
@@ -62,23 +63,29 @@ class Link:
 
 
 def chooser(root):
-    init(root, "MeshTor   /   Private network", 570, 476)
+    init(root, "MeshTor · Private network", 570, 476)
     view = box(root, padx=30, pady=24)
     view.pack(fill="both", expand=True)
-    label(view, "PRIVATE NETWORK", MINT, 10, True).pack(fill="x")
+    heading = box(view)
+    heading.pack(fill="x")
+    label(heading, "PRIVATE NETWORK", MINT, 10, True).pack(side="left")
+    if networks.available():
+        saved = button(heading, "Saved networks", lambda: bookmarks())
+        saved.configure(pady=4)
+        saved.pack(side="right")
     label(view, "Bring your people together", TEXT, 20, True).pack(fill="x", pady=(5, 10))
     label(view, "Start a private room for messaging and sharing files. Give the code "
           "only to people you trust. Anyone with it can join or host.", DIM,
           wraplength=484).pack(fill="x")
     button(view, "Create a private network", lambda: enter("NEW"), True).pack(fill="x", pady=18)
     label(view, "Have a code?", TEXT, 12, True).pack(fill="x")
-    code = field(view, show="•")
+    code = field(view, show="•", exportselection=False)
     code.pack(fill="x", ipady=7, pady=(7, 6))
     actions = box(view)
     actions.pack(fill="x")
     button(actions, "Join", lambda: enter("JOIN"), True).pack(side="left")
     button(actions, "Re-host", lambda: enter("HOST")).pack(side="left", padx=8)
-    button(actions, "Show / hide", lambda: code.configure(show="" if code["show"] else "•")).pack(side="right")
+    button(actions, "Show/hide", lambda: code.configure(show="" if code["show"] else "•")).pack(side="right")
     private_only = "meshtor.private" in Path("/proc/cmdline").read_text().split()
     state = "Global discovery is off." if private_only else "The global mesh stays connected."
     label(view, f"Re-host only if the original host has left. {state} Private rooms use "
@@ -87,10 +94,67 @@ def chooser(root):
     issue = label(view, "", WARN)
     issue.pack(fill="x")
 
-    def enter(mode):
+    def bookmarks():
+        try:
+            records = networks.saved()
+        except (OSError, ValueError):
+            issue.configure(text="Cannot open saved networks. Check the encrypted home folder.")
+            return
+        if not records:
+            issue.configure(text="Open a room and choose Save network to keep its code.")
+            return
+        w = tk.Toplevel(root)
+        init(w, "MeshTor · Saved networks", 514, 376)
+        w.transient(root)
+        panel = box(w, padx=22, pady=18)
+        panel.pack(fill="both", expand=True)
+        label(panel, "Saved networks", TEXT, 17, True).pack(fill="x")
+        label(panel, "Join a running network or re-host it if the original host has left. "
+              "Forgetting a code removes this copy only.", DIM, 10,
+              wraplength=454).pack(fill="x", pady=(5, 10))
+        rows = box(panel)
+        rows.pack(fill="both", expand=True)
+        scroll = tk.Scrollbar(rows)
+        scroll.pack(side="right", fill="y")
+        names = tk.Listbox(rows, bg=TILE, fg=TEXT, bd=0, highlightthickness=0,
+                           selectbackground=MINT, selectforeground=BG, activestyle="none",
+                           font=(FONT, 12), exportselection=False, yscrollcommand=scroll.set)
+        scroll.configure(command=names.yview)
+        names.pack(side="left", fill="both", expand=True)
+        names.insert("end", *records)
+        names.selection_set(0)
+
+        def choose(action):
+            if not names.curselection():
+                return
+            name = names.get(names.curselection()[0])
+            if action == "FORGET":
+                if not messagebox.askyesno("Forget network", f"Remove the saved code for {name}?",
+                                           parent=w):
+                    return
+                try:
+                    networks.forget(name, records[name])
+                    issue.configure(text="Removed the saved code.", fg=MINT)
+                except (ValueError, OSError):
+                    issue.configure(text="Could not remove the code. Reopen saved networks.", fg=WARN)
+                w.destroy()
+                return
+            w.destroy()
+            enter(action, records[name])
+
+        bar = box(panel)
+        bar.pack(side="bottom", fill="x", pady=(12, 0))
+        button(bar, "Join", lambda: choose("JOIN"), True).pack(side="left")
+        button(bar, "Re-host", lambda: choose("HOST")).pack(side="left", padx=8)
+        button(bar, "Forget", lambda: choose("FORGET")).pack(side="right")
+        names.bind("<Return>", lambda _e: choose("JOIN"))
+        names.focus_set()
+        w.grab_set()
+
+    def enter(mode, saved_code=None):
         command = mode
         if mode != "NEW":
-            token = code.get().replace("-", "").replace(" ", "").upper()
+            token = saved_code or code.get().replace("-", "").replace(" ", "").upper()
             if len(token) != 29 or not all(x in "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567" for x in token):
                 issue.configure(text="Enter the entire 29-character code. Dashes are optional.")
                 return
@@ -109,7 +173,7 @@ class Chat:
         self.private = mode is not None
         self.room_name = "Private room" if self.private else "Public chat"
         self.host = mode and mode.split(" ")[0] in ("HOST", "NEW")
-        init(root, "MeshTor   /   " + self.room_name, 934, 600)
+        init(root, "MeshTor · " + self.room_name, 934, 600)
         root.minsize(740, 460)
         self.me = self.invite = ""
         self.peers = {}
@@ -124,7 +188,7 @@ class Chat:
         self.left = box(root, PANEL, width=226, padx=15, pady=16)
         self.left.pack(side="left", fill="y")
         self.left.pack_propagate(False)
-        label(self.left, "MESHTOR   /   CHAT", MINT, 10, True).pack(fill="x")
+        label(self.left, "MESHTOR · CHAT", MINT, 10, True).pack(fill="x")
         self.count = label(self.left, "Starting…", DIM)
         self.count.pack(fill="x", pady=(6, 18))
         self.group = button(self.left, self.room_name, lambda: self.select(ALL))
@@ -135,6 +199,10 @@ class Chat:
         self.identity = button(self.left, "My identity", self.show_id)
         self.identity.pack(side="bottom", fill="x")
         if self.private:
+            self.bookmark = None
+            if networks.available():
+                self.bookmark = button(self.left, "Save network", self.save_network, state="disabled")
+                self.bookmark.pack(side="bottom", fill="x", pady=(0, 6))
             self.reveal = button(self.left, "Network code", self.show_code)
             self.reveal.pack(side="bottom", fill="x", pady=6)
             self.reveal.configure(state="disabled")
@@ -180,6 +248,46 @@ class Chat:
                 msg += "\n\nSelected peer\n" + self.current
             messagebox.showinfo("Session addresses", msg + "\n\nCompare full addresses through a trusted channel. Short labels are for navigation only.", parent=self.root)
 
+    def save_network(self):
+        w = tk.Toplevel(self.root)
+        init(w, "MeshTor · Save network", 520, 290)
+        w.transient(self.root)
+        panel = box(w, padx=22, pady=18)
+        panel.pack(fill="both", expand=True)
+        label(panel, "Save this network", TEXT, 17, True).pack(fill="x")
+        label(panel, "Only the name and code are saved. Apps running as you can read "
+              "the code while the disk is unlocked. Rejoin manually after each boot.",
+              DIM, 10, wraplength=464).pack(fill="x", pady=(4, 10))
+        label(panel, "Local name", MINT, 10, True).pack(fill="x")
+        name = field(panel, exportselection=False)
+        name.pack(fill="x", ipady=6, pady=5)
+        issue = label(panel, "", WARN, 9, wraplength=454)
+        issue.pack(fill="x")
+
+        def save():
+            value = name.get().strip()
+            if not networks.valid_name(value):
+                issue.configure(text="Choose a name between 1 and 40 characters.")
+                return
+            try:
+                networks.save(value, self.invite)
+            except FileExistsError:
+                issue.configure(text="That name or network is already saved.")
+                return
+            except (ValueError, OSError):
+                issue.configure(text="Could not save. Check the disk and the 64-network limit.")
+                return
+            w.destroy()
+            self.status("Saved. Open Private network → Saved networks to return.", MINT)
+
+        bar = box(panel)
+        bar.pack(side="bottom", fill="x")
+        button(bar, "Save network", save, True).pack(side="right")
+        button(bar, "Cancel", w.destroy).pack(side="right", padx=8)
+        name.bind("<Return>", lambda _e: save())
+        name.focus_set()
+        w.grab_set()
+
     def show_code(self):
         w = tk.Toplevel(self.root)
         init(w, "Private network code", 536, 234)
@@ -214,10 +322,10 @@ class Chat:
                              fg=BG if self.current == ALL else TEXT,
                              text=self.room_name + ("    •" if ALL in self.unread else ""))
         if self.current != ALL:
-            title = "Direct   /   " + short(self.current)
+            title = "Direct · " + short(self.current)
             note = "Only this connected peer receives your messages. Check the full address under My identity."
         elif self.private:
-            title = self.room_name + ("   /   Host" if self.host else "")
+            title = self.room_name + (" · Host" if self.host else "")
             note = "All connected members can read this room. Anyone with the network code can join."
         else:
             title = self.room_name
@@ -303,6 +411,8 @@ class Chat:
             _, self.me, self.invite = fields
             if self.private:
                 self.reveal.config(state="normal")
+                if self.bookmark:
+                    self.bookmark.config(state="normal")
             self.draw()
         elif op == "PEERS":
             before = set(self.peers)
@@ -355,6 +465,8 @@ class Chat:
             if self.private:
                 self.shelf.sync(set(), {})
                 self.reveal.configure(state="disabled")
+                if self.bookmark:
+                    self.bookmark.config(state="disabled")
             if not getattr(self, "failed", False):
                 if not self.private:
                     self.status("Waiting for MeshTor. Retrying automatically.", WARN)
@@ -394,7 +506,7 @@ class Chat:
             self.files_window.lift()
             return
         w = self.files_window = tk.Toplevel(self.root)
-        init(w, "MeshTor   /   Private files", 728, 466)
+        init(w, "MeshTor · Private files", 728, 466)
         panel = box(w, padx=18, pady=14)
         panel.pack(fill="both", expand=True)
         label(panel, "Shared files", TEXT, 17, True).pack(fill="x")
@@ -407,7 +519,7 @@ class Chat:
         keys = []
         footer = box(panel)
         footer.pack(fill="x", pady=6)
-        self.file_status = label(panel, "12 files maximum   /   16 MiB total   /   Open only files you trust.", DIM, 9, wraplength=660)
+        self.file_status = label(panel, "12 files maximum · 16 MiB total · Open only files you trust.", DIM, 9, wraplength=660)
         self.file_status.pack(fill="x")
         progress = label(panel, "", MINT, 9)
         progress.pack(fill="x")
@@ -415,7 +527,7 @@ class Chat:
         def update():
             if not w.winfo_exists():
                 return
-            entries = [(("mine", fid), "Sharing   /   " + ("Room" if to == ALL else short(to)), info)
+            entries = [(("mine", fid), "Sharing · " + ("Room" if to == ALL else short(to)), info)
                        for fid, (to, _, info) in self.shelf.local.items()]
             entries.extend((k, "From " + short(k[0]), info) for k, info in self.shelf.offers.items())
             current = [k for k, _, _ in entries]

@@ -4,7 +4,7 @@ set -eu
 test "$(id -u)" = 0
 test "$(tty)" = /dev/tty1
 grep -qw meshtor.owner /proc/cmdline
-printf '\n MeshTor OS    /    Owner session\n\n'
+printf '\n MeshTor OS - Owner session\n\n'
 printf 'Choose a temporary root password. It expires at shutdown.\n'
 printf 'Press Ctrl+C to leave root locked. The desktop still runs as user.\n\n'
 if passwd root; then

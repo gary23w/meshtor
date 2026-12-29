@@ -1,0 +1,20 @@
+[Unit]
+Description=Install MeshTor OS from local media
+ConditionKernelCommandLine=meshtor.install
+ConditionKernelCommandLine=boot=live
+After=local-fs.target systemd-udev-trigger.service systemd-vconsole-setup.service
+Conflicts=getty@tty1.service NetworkManager.service meshtor.service mesh-tools.service
+
+[Service]
+Type=oneshot
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TimeoutStartSec=infinity
+LimitCORE=0
+UMask=0077
+Environment=DEBIAN_FRONTEND=noninteractive
+ExecStart=/usr/bin/python3 -I /usr/local/lib/meshtor/install.py

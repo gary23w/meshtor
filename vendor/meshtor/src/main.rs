@@ -1727,7 +1727,7 @@ fn cmd_bench() {
     println!("meshtor bench");
     println!("=============\n");
     println!(
-        "host: {} / {}\n",
+        "host: {}/{}\n",
         std::env::consts::OS,
         std::env::consts::ARCH
     );

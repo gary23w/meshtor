@@ -1,27 +1,32 @@
 #!/bin/bash
-# No privileged daemon. The owner authenticates through Debian su on the terminal.
+# Installed owners use their login password. Live owners set a temporary root password.
 set -u
-printf '\nMeshTor   /   Software\n\n'
+printf '\nMeshTor Software\n\n'
 printf 'Packages use the local Tor proxy and Debian archive signatures.\n'
-printf 'Changes live in memory until shutdown. Use only trusted packages.\n\n'
-if ! grep -qw meshtor.owner /proc/cmdline; then
+if [[ -f /etc/meshtor-installed ]]; then
+    printf 'Apps stay on this disk. Use your login password. Only install trusted packages.\n\n'
+    admin() { sudo -- "$@"; }
+elif grep -qw meshtor.owner /proc/cmdline; then
+    printf 'Changes live in memory until shutdown. Use only trusted packages.\n\n'
+    admin() { su --login root --command "$(printf '%q ' "$@")"; }
+else
     printf 'To install packages, boot the Owner session and set a root password.\n'
     printf 'Python, editor, file manager and games are already available.\n'
     read -r -p 'Press Enter to close. ' _
     exit
 fi
 while true; do
-    printf '\n  1   Refresh catalog\n  2   Search packages\n  3   Install one package\n  4   Show available memory\n  q   Close\n\n'
+    printf '\n  1   Refresh catalog\n  2   Search packages\n  3   Install one package\n  4   Show memory and storage\n  q   Close\n\n'
     read -r -p 'Choose an action   ' action || exit
     case "$action" in
-        1) su --login root --command '/usr/bin/apt-get update --error-on=any' ;;
+        1) admin /usr/bin/apt-get update --error-on=any ;;
         2) read -r -p 'Search for   ' term || exit
            if [[ "$term" =~ ^[a-zA-Z0-9-]{2,48}$ && "$term" != -* ]]; then
                apt-cache search --names-only -- "$term" | less -FX
            else echo 'Use a word or part of a package name.'; fi ;;
         3) read -r -p 'Exact Debian package name   ' pkg || exit
            if [[ "$pkg" =~ ^[a-z0-9][a-z0-9.+-]{1,89}$ && "$pkg" != *- && "$pkg" != *+ ]]; then
-               su --login root --command "/usr/bin/apt install -- $pkg"
+               admin /usr/bin/apt install -- "$pkg"
            else echo 'Invalid package name.'; fi ;;
         4) free -h; df -h / ;;
         q|Q) exit ;;

@@ -1,3 +1,4 @@
+export HISTFILE=/dev/null
 export ALL_PROXY=socks5h://127.0.0.1:9150
 export all_proxy="$ALL_PROXY"
 export https_proxy=http://127.0.0.1:8118

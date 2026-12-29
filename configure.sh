@@ -28,11 +28,25 @@ systemctl enable nftables NetworkManager meshtor mesh-tools meshtor-test meshtor
 systemctl set-default graphical.target
 systemctl mask systemd-timesyncd.service systemd-resolved.service apt-daily.timer apt-daily-upgrade.timer systemd-networkd.service systemd-networkd.socket systemd-random-seed.service
 printf 'nameserver 127.0.0.1\noptions timeout:10 attempts:1\n' >/etc/resolv.conf
-printf 'MeshTor Linux   /   Live session\n' > /etc/issue
-printf 'MeshTor Linux   /   chat   friends   share   games   apps   tools   web   dns   proxies   wifi   status\n' > /etc/motd
+printf 'MeshTor OS - Live session\n' > /etc/issue
+printf 'MeshTor OS - chat   friends   share   games   apps   tools   web   dns   proxies   wifi   status\n' > /etc/motd
 apt-get clean
 : > /etc/machine-id
 rm -f /var/lib/dbus/machine-id /var/lib/systemd/random-seed /usr/sbin/policy-rc.d /etc/meshtor-image-build
 ln -s /etc/machine-id /var/lib/dbus/machine-id
 dpkg-query -W -f='${Package} ${Version}\n' > /usr/local/share/packages.txt
-sed -i -e 's@<name>Clearlooks</name>@<name>Breeze-ob</name>@' -e 's@<number>4</number>@<number>1</number>@' -e '/^<applications>$/a\  <application class="MeshHome"><decor>no</decor><position force="yes"><x>center</x><y>center</y></position></application>' /etc/xdg/openbox/rc.xml
+# Own our theme so package updates cannot restore the circled close glyph.
+cp -a /usr/share/themes/Breeze-ob /usr/share/themes/MeshTor
+theme=/usr/share/themes/MeshTor/openbox-3
+for glyph in close close_hover close_pressed; do
+    install -m644 /usr/local/share/meshtor/close.xbm "$theme/$glyph.xbm"
+done
+cat >>"$theme/themerc" <<'THEME'
+
+window.active.button.close.hover.image.color: #ffac99
+window.active.button.close.pressed.image.color: #ff806c
+window.inactive.button.close.unpressed.image.color: #536878
+window.inactive.button.close.hover.image.color: #af3e32
+window.inactive.button.close.pressed.image.color: #852c22
+THEME
+sed -i -e 's@<name>Clearlooks</name>@<name>MeshTor</name>@' -e 's@<number>4</number>@<number>1</number>@' -e '/^<applications>$/a\  <application class="MeshHome"><decor>no</decor><position force="yes"><x>center</x><y>center</y></position></application>' /etc/xdg/openbox/rc.xml
