@@ -8,7 +8,8 @@ useradd -r -u 731 -g meshdesk -d /run/meshtor/private -s /usr/sbin/nologin meshn
 useradd -r -u 732 -g meshdesk -d /run/mesh-tools/private -s /usr/sbin/nologin meshcli
 useradd -m -u 1000 -U -G meshdesk,netdev,audio,video -s /bin/bash user
 passwd -l root
-passwd -l user
+# Live, non-administrator account only. Installation replaces this password.
+printf '%s\n' 'user:meshtor' | chpasswd
 for name in serve connect keygen bench host play directory find room;do ln -s meshtor "/usr/local/bin/$name";done
 # Apply the same proxy restrictions if the owner later adds Firefox ESR.
 install -d /usr/share/firefox-esr/distribution
@@ -26,6 +27,10 @@ install -d /usr/share/pixmaps
 for size in 16 32 48 64 128 256; do
     target=/usr/share/icons/hicolor/${size}x${size}/apps
     install -d "$target"
+    # Render the official silhouette over a mint tile for contrast on dark panels.
+    printf '<svg width="128" height="128" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><defs><clipPath id="tile"><rect width="128" height="128" rx="24"/></clipPath></defs><g clip-path="url(#tile)"><rect width="128" height="128" fill="#94f6cb"/><image width="128" height="128" xlink:href="data:image/png;base64,%s"/></g></svg>' \
+        "$(base64 -w0 /usr/local/share/meshtor/agent-garrett.png)" | \
+        rsvg-convert -w "$size" -h "$size" > "$target/agent-garrett.png"
     rsvg-convert -w "$size" -h "$size" /usr/share/icons/hicolor/scalable/apps/meshtor.svg > "$target/meshtor.png"
 done
 ln -s /usr/share/icons/hicolor/128x128/apps/meshtor.png /usr/share/pixmaps/meshtor.png
@@ -36,19 +41,36 @@ systemctl enable nftables NetworkManager meshtor mesh-tools mesh-pages meshtor-t
 systemctl set-default graphical.target
 systemctl mask systemd-timesyncd.service systemd-resolved.service apt-daily.timer apt-daily-upgrade.timer systemd-networkd.service systemd-networkd.socket systemd-random-seed.service
 printf 'nameserver 127.0.0.1\noptions timeout:10 attempts:1\n' >/etc/resolv.conf
-printf 'MeshTor OS - Live session\n' > /etc/issue
+cat >/etc/issue <<'BANNER'
+
+   [M]  MeshTor OS    LIVE SESSION
+
+        Username    user
+        Password    meshtor
+
+   The password is public. Changes disappear at shutdown.
+   Use Owner session at boot for temporary root access.
+
+BANNER
 printf 'MeshTor OS - chat   friends   share   games   apps   tools   web   dns   proxies   wifi   status\n' > /etc/motd
 apt-get clean
 : > /etc/machine-id
 rm -f /var/lib/dbus/machine-id /var/lib/systemd/random-seed /usr/sbin/policy-rc.d /etc/meshtor-image-build
 ln -s /etc/machine-id /var/lib/dbus/machine-id
 dpkg-query -W -f='${Package} ${Version}\n' > /usr/local/share/packages.txt
-# Own our theme so package updates cannot restore the circled close glyph.
+# Own the window masks so a theme upgrade cannot restore circular buttons.
 cp -a /usr/share/themes/Breeze-ob /usr/share/themes/MeshTor
 theme=/usr/share/themes/MeshTor/openbox-3
 for glyph in close close_hover close_pressed; do
     install -m644 /usr/local/share/meshtor/close.xbm "$theme/$glyph.xbm"
 done
+for glyph in iconify max max_toggled; do
+    for state in hover pressed; do
+        install -m644 "$theme/$glyph.xbm" "$theme/${glyph}_$state.xbm"
+    done
+done
+# Keep the outside resize border. The inherited inner frame was bright white.
+sed -i -E 's/^(window\.client\.padding\.(width|height) *:).*/\1 0/' "$theme/themerc"
 cat >>"$theme/themerc" <<'THEME'
 
 window.active.button.close.hover.image.color: #ffac99
@@ -79,4 +101,5 @@ sed -e 's/#000000 60/#140a0d 100/g' -e 's/#ffffff 40/#ff6a1f 100/g' \
     -e 's/^rounded = 4/rounded = 0/' -e 's/^task_font_color = .*/task_font_color = #ece4da 100/' \
     /etc/xdg/tint2/tint2rc >/usr/local/share/meshtor/ember.panel
 /usr/bin/python3 -I -B /usr/local/lib/meshtor/layout.py
+gtk-update-icon-cache -f -t /usr/share/icons/hicolor
 fc-cache -f >/dev/null

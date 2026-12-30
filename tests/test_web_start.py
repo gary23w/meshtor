@@ -31,6 +31,48 @@ class WebStart(unittest.TestCase):
         b.allow_scripts = b.third_party = True
         b.network("a" * 24, False, True)
 
+    def test_search_needs_a_separate_explicit_action(self):
+        b = self.b
+        b.search_button = MagicMock()
+        b.submit = MagicMock()
+        b.entry.get_text.return_value = "privacy tools"
+        b.enter(b.entry)
+        b.submit.assert_not_called()
+        b.search_button.show.assert_called_once()
+        b.search_terms()
+        self.assertTrue(b.submit.call_args.args[0].endswith(".onion/?q=privacy+tools"))
+        for text in ("https://example.org", "example.org", "foo.mesh", "a@b", "C:\\docs", "/home/user",
+                     "foo:pass", "token=secret", "empty\nquery", "bad.onion", "   "):
+            self.assertIsNone(self.module.search_link(text))
+        b.submit.reset_mock()
+        b.entry.get_text.return_value = "example.org"
+        b.enter(b.entry)
+        b.submit.assert_called_once_with("example.org")
+
+    def test_stop_control_is_on_toolbar_until_idle(self):
+        b = self.b
+        b.loading = False
+        for field in ("back", "forward", "settings", "badge", "refresh"):
+            setattr(b, field, MagicMock())
+        b.pending = MagicMock()
+        self.module.Browser.update(b)
+        self.assertTrue(b.loading)
+        b.refresh.set_tooltip_text.assert_called_with("Stop (Esc)")
+        b.pending = None
+        self.module.Browser.update(b)
+        self.assertFalse(b.loading)
+        b.refresh.set_tooltip_text.assert_called_with("Reload (Ctrl+R)")
+        b.entry.set_progress_fraction.assert_called_with(0)
+
+    def test_background_page_cannot_reopen_a_discarded_tab(self):
+        b = self.b
+        b.tabs = MagicMock()
+        b.site, b.enabled = MagicMock(), True
+        b.new_tab(MagicMock(), "https://example.org")
+        b.tabs.add.assert_not_called()
+        b.new_tab(b.site, "https://example.org")
+        b.tabs.add.assert_called_once_with("https://example.org", source=b)
+
     def test_only_start_request_on_ready_for_current_group(self):
         b = self.b
         b.home, b.load, b.clear_wait = MagicMock(), MagicMock(), MagicMock()
@@ -115,7 +157,6 @@ class WebStart(unittest.TestCase):
         b.pool.submit.assert_called_once_with(self.module.site_route, b.generation, "example.org", True, 443)
         b.excerpt.set_text.assert_called_once_with(("<b>owner</b>" * 60)[:500])
         b.excerpt.set_markup.assert_not_called()
-        b.wait_timer = None
         b.clear_wait()
         b.excerpt.set_text.assert_called_with("")
         b.excerpt.hide.assert_called_once()

@@ -161,13 +161,20 @@ async fn tunnel(s: &mut TcpStream) -> Result<(String, u16)> {
 // The hostname is local policy, never an identifier sent to a Tor relay.
 static BROWSERS: Semaphore = Semaphore::const_new(8);
 
+#[derive(Clone, Copy)]
+enum Resources {
+    Origin,
+    Https,
+    Account,
+}
+
 #[derive(Clone)]
 enum Proxy {
     Connect,
     Socks,
     Browser {
         host: Arc<str>,
-        scripts: bool,
+        resources: Resources,
         first_port: Option<u16>,
     },
 }
@@ -185,15 +192,22 @@ impl Proxy {
         if !valid(name) {
             return false;
         }
-        if let Self::Browser { host, scripts, .. } = self {
+        if let Self::Browser {
+            host, resources, ..
+        } = self
+        {
             let same = name.eq_ignore_ascii_case(host);
             return match port {
                 443 => {
-                    same || (*scripts
-                        && !name
-                            .to_ascii_lowercase()
-                            .trim_end_matches('.')
-                            .ends_with(".onion"))
+                    same || (matches!(resources, Resources::Account)
+                        && (name.eq_ignore_ascii_case("challenges.cloudflare.com")
+                            || (host.as_ref() == "dash.cloudflare.com"
+                                && name.eq_ignore_ascii_case("api.cloudflare.com"))))
+                        || (matches!(resources, Resources::Https)
+                            && !name
+                                .to_ascii_lowercase()
+                                .trim_end_matches('.')
+                                .ends_with(".onion"))
                 }
                 80 => same && host.ends_with(".onion"),
                 _ => false,
@@ -207,9 +221,10 @@ fn browser_policy(zone: &Zone, request: &str) -> Result<Proxy> {
     let mut fields = request.split(' ');
     let generation = fields.next().unwrap_or_default();
     ensure!(!generation.is_empty() && zone.generation == generation);
-    let scripts = match fields.next() {
-        Some("strict") => false,
-        Some("scripts") => true,
+    let resources = match fields.next() {
+        Some("strict") => Resources::Origin,
+        Some("scripts") => Resources::Https,
+        Some("account") => Resources::Account,
         _ => anyhow::bail!("unknown browser policy"),
     };
     let host = fields.next().unwrap_or_default();
@@ -222,9 +237,15 @@ fn browser_policy(zone: &Zone, request: &str) -> Result<Proxy> {
         _ => anyhow::bail!("invalid first port"),
     };
     ensure!(fields.next().is_none() && valid(host) && !host.ends_with('.'));
+    if matches!(resources, Resources::Account) {
+        ensure!(
+            matches!(host, "agent.garrettstimpson.ca" | "dash.cloudflare.com")
+                && first_port.is_none()
+        );
+    }
     Ok(Proxy::Browser {
         host: Arc::from(host.to_ascii_lowercase()),
-        scripts,
+        resources,
         first_port,
     })
 }
@@ -621,6 +642,27 @@ mod tests {
         ] {
             assert!(browser_policy(&zone, line).is_err());
         }
+        let account = browser_policy(&zone, "current account agent.garrettstimpson.ca").unwrap();
+        for allowed in ["agent.garrettstimpson.ca", "challenges.cloudflare.com"] {
+            assert!(account.permits(allowed, 443));
+            assert!(!account.permits(allowed, 80));
+        }
+        for denied in [
+            "dash.cloudflare.com",
+            "challenges.cloudflare.com.evil.org",
+            "example.org",
+            "127.0.0.1",
+            "api.garrettstimpson.ca",
+        ] {
+            assert!(!account.permits(denied, 443));
+        }
+        assert!(browser_policy(&zone, "current account example.org").is_err());
+        assert!(browser_policy(&zone, "current account agent.garrettstimpson.ca 443").is_err());
+        let dash = browser_policy(&zone, "current account dash.cloudflare.com").unwrap();
+        assert!(dash.permits("api.cloudflare.com", 443));
+        assert!(dash.permits("challenges.cloudflare.com", 443));
+        assert!(!dash.permits("agent.garrettstimpson.ca", 443));
+        assert!(!account.permits("api.cloudflare.com", 443));
         let strict = browser_policy(&zone, "current strict site.org").unwrap();
         assert!(strict.permits("SITE.ORG", 443));
         assert!(!strict.permits("tracker.org", 443));

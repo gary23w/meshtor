@@ -5,7 +5,7 @@ import sys
 from xml.etree import ElementTree
 
 DESKS = ("Browse", "Build", "Play")
-PINS = ("meshtor-home", "meshtor-web", "pcmanfm", "xfce4-terminal", "geany")
+PINS = ("meshtor-home", "meshtor-web", "agent-garrett", "pcmanfm", "xfce4-terminal", "geany")
 
 
 def windows(config):
@@ -36,7 +36,7 @@ def windows(config):
 def panel(config, ember):
     values = {
         "panel_size": "100% 38", "launcher_padding": "6 4 7", "launcher_icon_size": "24",
-        "taskbar_mode": "multi_desktop", "taskbar_name_padding": "7 3", "taskbar_padding": "2 2 3",
+        "taskbar_mode": "single_desktop", "taskbar_name": "0", "taskbar_name_padding": "7 3", "taskbar_padding": "2 2 3",
         "taskbar_name_active_background_id": "3", "taskbar_name_active_font_color":
             "#ffac75 100" if ember else "#72edc2 100", "taskbar_name_font_color": "#c1b9ba 100" if ember else "#aec9dc 100",
         "taskbar_name_font": "DejaVu Sans Bold 9", "task_font": "DejaVu Sans 9",

@@ -69,10 +69,13 @@ class Web(unittest.TestCase):
     def test_csp_blocks_active_content(self):
         for scripts in (False, True):
             policy = site_policy(scripts)
-            for kind in ("frame", "worker", "object", "font", "default"):
+            for kind in ("worker", "object", "font", "default"):
                 self.assertIn(kind + "-src 'none'", policy)
             self.assertIn("form-action 'self'", policy)
             self.assertNotIn("unsafe-eval", policy)
+        self.assertIn("frame-src 'none'", site_policy(False))
+        self.assertIn("frame-src 'none'", site_policy(True, third_party=False))
+        self.assertIn("frame-src https://challenges.cloudflare.com;", site_policy(True))
         self.assertIn("script-src 'none'", site_policy(False))
         self.assertIn("connect-src 'none'", site_policy(False))
         self.assertNotIn("https:", site_policy(False))

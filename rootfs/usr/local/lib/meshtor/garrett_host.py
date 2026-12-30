@@ -58,42 +58,77 @@ def start(profile):
     import appearance
     window = Gtk.Window(title="Agent Garrett  ·  MeshTor OS")
     window.set_icon_name("agent-garrett")
-    window.set_default_size(535, 370)
+    window.set_default_size(492, 426)
     window.set_position(Gtk.WindowPosition.CENTER)
     css = Gtk.CssProvider()
-    accent = "#76f2c7" if appearance.read() == "Standard" else "#ff8039"
+    standard = appearance.read() == "Standard"
+    accent, bg, panel, edge = (("#76f2c7", "#081622", "#112331", "#2c4354") if standard else
+                               ("#ff873f", "#110e11", "#211719", "#443033"))
     css.load_from_data(f"""
-        window {{ background:#110f13;color:#faf4ef; }}
-        #tag {{ color:{accent};font:bold 12px 'DejaVu Sans';letter-spacing:2px; }}
-        #name {{font:bold 29px 'Chakra Petch'; }}
-        button {{ background:#241f23;border:1px solid #544648;padding:10px;color:#faf4ef; }}
+        window, viewport, scrolledwindow {{ background:{bg};color:#faf4ef;border:0; }}
+        #detail {{color:#cdc4c4;}}
+        #tag {{color:{accent};font:bold 11px 'DejaVu Sans';letter-spacing:1px;}}
+        #name {{font:bold 26px 'Chakra Petch';}}
+        #permissions {{background:{panel};border:1px solid {edge};border-radius:9px;padding:10px;}}
+        #actions {{border-top:1px solid {edge};padding:14px 20px;}}
+        button {{background:{panel};border:1px solid {edge};padding:9px;color:#faf4ef;}}
         button:focus, button:hover {{border-color:{accent};}}
-        #start {{ background:{accent};color:#110f13;font-weight:bold; }}
-        checkbutton {{ color:#faf4ef; }}
+        #start {{background:{accent};color:#110f13;font-weight:bold;}}
+        checkbutton {{color:#faf4ef;padding:4px;}}
+        checkbutton:disabled {{color:#a19a9d;}}
+        checkbutton check:checked {{color:{bg};background:{accent};border-color:{accent};}}
     """.encode())
     Gtk.StyleContext.add_provider_for_screen(window.get_screen(), css, 700)
-    frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=13, margin=24)
-    window.add(frame)
+    shell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    window.add(shell)
+    scroll = Gtk.ScrolledWindow()
+    scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    scroll.set_shadow_type(Gtk.ShadowType.NONE)
+    scroll.set_min_content_height(120)
+    shell.pack_start(scroll, True, True, 0)
+    frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=20)
+    scroll.add(frame)
 
-    def label(text, name="copy"):
-        item = Gtk.Label(label=text, xalign=0, name=name, wrap=True, max_width_chars=59)
-        frame.pack_start(item, False, False, 0)
+    def label(text, name="copy", parent=frame):
+        item = Gtk.Label(label=text, xalign=0, name=name, wrap=True, max_width_chars=55)
+        parent.pack_start(item, False, False, 0)
         return item
 
-    label("MESHTOR OS    /    ASSISTANT", "tag")
-    label("Agent Garrett", "name")
-    notice = label("Sign in from the app, or create an account by email. Hosted chat sends prompts and tool results to Garrett over Tor and may use credits. Signing in identifies you to the service.")
-    access = Gtk.CheckButton(label="Enable MeshTor desktop and browser tools for this session")
-    frame.pack_start(access, False, False, 0)
-    edit = Gtk.CheckButton(label="Also edit code in Neovim   ·   ~/Projects/Garrett")
+    header = Gtk.Box(spacing=13)
+    frame.pack_start(header, False, False, 0)
+    icon = Gtk.Image.new_from_icon_name("agent-garrett", Gtk.IconSize.DIALOG)
+    icon.set_pixel_size(48)
+    header.pack_start(icon, False, False, 0)
+    title = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+    header.pack_start(title, True, True, 0)
+    label("MESHTOR OS", "tag", title)
+    label("Agent Garrett", "name", title)
+    notice = label("Sign in inside Garrett or create an account by email. Hosted chat identifies your account, sends prompts and tool results over Tor and may use credits.")
+    options = Gtk.Box(name="permissions", orientation=Gtk.Orientation.VERTICAL, spacing=3)
+    frame.pack_start(options, False, False, 0)
+
+    def option(text):
+        item = Gtk.CheckButton(label=text)
+        item.get_child().set_line_wrap(True)
+        item.get_child().set_max_width_chars(44)
+        options.pack_start(item, False, False, 0)
+        return item
+
+    access = option("Allow desktop and browser control this session")
+    edit = option("Allow edits in Neovim in ~/Projects/Garrett")
     edit.set_sensitive(False)
-    access.connect("toggled", lambda b: edit.set_sensitive(b.get_active()))
-    frame.pack_start(edit, False, False, 0)
-    note = label("The optional tools can open apps, arrange windows and read dedicated Garrett tabs. Code shared with Garrett may leave this machine. Review edits and save in Neovim with :w. The harness also has its own local tools with your user permissions. Keep personal logins in a separate browser.")
-    label("Profile on encrypted disk" if Path("/etc/meshtor-installed").exists() else
-          "Live session   ·   Local profile disappears at shutdown")
-    buttons = Gtk.Box(spacing=10, homogeneous=True)
-    frame.pack_end(buttons, False, False, 0)
+
+    def toggle(button):
+        edit.set_sensitive(button.get_active())
+        if not button.get_active():
+            edit.set_active(False)
+
+    access.connect("toggled", toggle)
+    note = label("Garrett’s own tools run as you. Desktop control can open apps, move windows and read Garrett tabs. Keep personal logins separate. Shared code may leave this device. Review edits before saving with :w.", "detail")
+    label("Encrypted disk · Local profile saved" if Path("/etc/meshtor-installed").exists() else
+          "Live session · Local profile clears at shutdown", "detail")
+    buttons = Gtk.Box(name="actions", spacing=10, homogeneous=True)
+    shell.pack_end(buttons, False, False, 0)
     join = Gtk.Button(label="Create account")
     begin = Gtk.Button(label="Open Garrett", name="start")
     buttons.pack_start(join, True, True, 0)

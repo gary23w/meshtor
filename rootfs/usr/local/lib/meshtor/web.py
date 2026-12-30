@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+from urllib.parse import urlencode
 import sys
 import subprocess
 
@@ -15,10 +16,27 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("WebKit2", "4.1")
-from gi.repository import Gdk, GLib, Gtk, Pango, WebKit2 as WK
-from destinations import HOME, address, portal_address, site_key, site_policy, site_route, viewport
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango, WebKit2 as WK
+from destinations import HOME, address, portal_address, site_key, site_policy, site_route, verification_frame, viewport
 
 GLib.set_prgname("MeshTorWeb")
+
+
+def start_sites():
+    """Use only the on-image catalog. No favicon lookups, suggestions or probes."""
+    catalog = Path(__file__).with_name("browser") / "sites.json"
+    sites = {row["name"]: row for row in json.loads(catalog.read_text())}
+    return {name: address(sites[name]["url"]) for name in ("DuckDuckGo", "The Guardian", "Tor Project")}
+
+
+def search_link(terms):
+    # An explicit Search action is required. Never pass failed URLs, local
+    # filenames or credentials to a search engine as an automatic fallback.
+    query = terms.strip()
+    if (not query or len(query) > 256 or any(ch in query for ch in "/\\@:#?=&")
+            or "." in query.split()[0] or not query.isprintable()):
+        return None
+    return start_sites()["DuckDuckGo"] + "?" + urlencode({"q": query})
 
 
 # Native WebKit feature flags. Keep page JavaScript out of the protection layer.
@@ -53,7 +71,7 @@ blockquote { border-inline-start: .25rem solid #ff8039; margin: 1rem 0; padding-
 """
 
 
-def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=False):
+def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=False, *, account=None):
     if not local and not proxy_uri:
         raise RuntimeError("No private site route")
     # Never share the portal's loopback exception, renderer or script bridge.
@@ -104,7 +122,7 @@ def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=F
             if feature.get_identifier() in BLOCKED_FEATURES:
                 settings.set_feature_enabled(feature, False)
         view = WK.WebView(web_context=context, settings=settings,
-                          default_content_security_policy=site_policy(scripts, reading, third_party))
+                          default_content_security_policy=site_policy(scripts, reading, third_party, account=account))
         if reading:
             sheet = WK.UserStyleSheet.new(READ_CSS, WK.UserContentInjectedFrames.TOP_FRAME,
                                           WK.UserStyleLevel.USER, None, None)
@@ -120,7 +138,8 @@ def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=F
 
     view.connect("permission-request", deny)
     view.connect("authenticate", cancel)
-    view.connect("context-menu", lambda *_: True)
+    if local or account:
+        view.connect("context-menu", lambda *_: True)
     return view
 
 
@@ -135,6 +154,7 @@ class Browser:
         self.waiting = False
         self.initial = self.initial_timer = None
         self.site = None
+        self.zoom_level = 1.0
         self.scope = self.owner = self.watch = self.pending = None
         self.preparing = None
         self.scripts = False
@@ -171,21 +191,23 @@ class Browser:
 
         self.back = button("go-previous-symbolic", "Back", self.previous)
         self.forward = button("go-next-symbolic", "Forward", lambda: self.current().go_forward())
-        button("view-refresh-symbolic", "Reload (Ctrl+R)", self.reload)
+        self.loading = False
+        self.refresh = button("view-refresh-symbolic", "Reload (Ctrl+R)",
+                              lambda: self.stop() if self.loading else self.reload())
         button("go-home-symbolic", "Internets · close site (Alt+Home)", self.home)
         self.entry = Gtk.Entry()
         self.entry.get_accessible().set_name("Address, Ctrl+L")
         self.entry.set_width_chars(12)
-        self.entry.set_placeholder_text("Enter an HTTPS or .onion address")
-        self.entry.connect("activate", lambda e: self.submit(e.get_text()))
+        self.entry.set_placeholder_text("Enter an HTTPS or .onion address" if tabs and tabs.managed else
+                                        "Enter an HTTPS or .onion address, or type a search")
+        self.entry.connect("activate", self.enter)
+        self.entry.connect("changed", self.edited)
         self.entry.connect("changed", self.cancel_initial)
         bar.pack_start(self.entry, True, True, 2)
         self.spinner = Gtk.Spinner()
+        self.spinner.set_size_request(16, 16)
         bar.pack_start(self.spinner, False, False, 0)
-        self.cancel = Gtk.Button(label="Cancel")
-        self.cancel.set_no_show_all(True)
-        self.cancel.connect("clicked", lambda _: self.home())
-        bar.pack_start(self.cancel, False, False, 0)
+        self.spinner.set_tooltip_text("Loading page")
         self.shield = Gtk.MenuButton(name="shield")
         self.shield.set_tooltip_text("Page settings  ·  F10")
         self.shield.get_accessible().set_name("Page settings, F10")
@@ -211,6 +233,17 @@ class Browser:
             panel.pack_start(item, False, False, 0)
             return item
 
+        zoom_row = Gtk.Box(spacing=7)
+        zoom_row.pack_start(Gtk.Label(label="Zoom", xalign=0), True, True, 6)
+        for text, step, tip in (("−", -.1, "Zoom out"), ("100%", 0, "Reset zoom"), ("+", .1, "Zoom in")):
+            control = Gtk.Button(label=text)
+            control.get_accessible().set_name(tip)
+            control.set_tooltip_text(tip)
+            control.connect("clicked", lambda _, n=step: self.zoom(n))
+            if not step:
+                self.scale = control
+            zoom_row.pack_start(control, False, False, 0)
+        panel.pack_start(zoom_row, False, False, 2)
         self.pictures = choice("Show images", "Load images in this tab  ·  Ctrl+I", self.images_changed)
         self.reader = choice("Text only", "Local formatting without images, scripts or forms  ·  Ctrl+Shift+R",
                              self.reading_changed)
@@ -228,6 +261,7 @@ class Browser:
         panel.show_all()
         bar.pack_start(self.shield, False, False, 0)
         self.badge = Gtk.Button(label="LOCAL", name="route")
+        self.badge.set_size_request(76, -1)
         self.badge.set_tooltip_text("Connection and page speed  ·  F6")
         self.badge.connect("clicked", lambda *_: self.route_details())
         self.timing = Gtk.Popover.new(self.badge)
@@ -256,17 +290,32 @@ class Browser:
         self.find_bar.show_all()
         self.find_bar.set_no_show_all(True)
         self.find_bar.hide()
-        self.notice = Gtk.Label(name="notice", wrap=True)
-        self.notice.set_no_show_all(True)
-        box.pack_start(self.notice, False, False, 0)
+        self.alert = Gtk.Box(name="notice", spacing=8)
+        self.notice = Gtk.Label(wrap=True, xalign=0)
+        self.alert.pack_start(self.notice, True, True, 4)
+        self.search_button = Gtk.Button(label="Search DuckDuckGo")
+        self.search_button.connect("clicked", self.search_terms)
+        self.alert.pack_start(self.search_button, False, False, 0)
+        self.retry = Gtk.Button(label="Try again")
+        self.retry.connect("clicked", lambda *_: self.reload())
+        self.alert.pack_start(self.retry, False, False, 0)
+        dismiss = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU)
+        dismiss.get_accessible().set_name("Dismiss message")
+        dismiss.connect("clicked", lambda *_: self.tell())
+        self.alert.pack_start(dismiss, False, False, 0)
+        self.alert.show_all()
+        self.alert.set_no_show_all(True)
+        self.tell()
+        box.pack_start(self.alert, False, False, 0)
         # Keep feedback out of the site's size calculation. A slow connection
         # must not change the letterbox or move a target under the pointer.
         stage = Gtk.Overlay()
         box.pack_start(stage, True, True, 0)
         self.views = Gtk.Stack()
+        self.views.set_homogeneous(False)
         stage.add(self.views)
-        self.wait_timer = None
-        self.wait_box = Gtk.Box(name="waiting", spacing=16, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        self.wait_box = Gtk.Box(name="waiting", spacing=16, halign=Gtk.Align.CENTER,
+                                valign=Gtk.Align.END, margin_bottom=18)
         self.wait_text = Gtk.Label()
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         column.pack_start(self.wait_text, False, False, 0)
@@ -310,14 +359,23 @@ class Browser:
                         halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
         self.quick_panel.pack_start(panel, True, True, 0)
         curve = Gtk.DrawingArea()
-        curve.set_size_request(440, 114)
+        curve.set_size_request(380, 86)
         curve.connect("draw", lambda a, cr: mesh(a, cr, self.accent))
         panel.pack_start(curve, False, False, 0)
-        self.route_state = Gtk.Label(label="CHECKING MESHTOR", name="connection")
-        panel.pack_start(self.route_state, False, False, 0)
         panel.pack_start(Gtk.Label(label="MeshTor Web", name="web-title"), False, False, 0)
-        panel.pack_start(Gtk.Label(label="Type an HTTPS or onion address above.  Ctrl+L", name="web-tip"), False, False, 0)
-        start = Gtk.Button(label="Open Internets and onion library", name="open-internets")
+        panel.pack_start(Gtk.Label(label="Ctrl+L  ·  Enter an HTTPS or onion address", name="web-tip"), False, False, 0)
+        if not (self.tabs and self.tabs.managed):
+            panel.pack_start(Gtk.Label(label="ONION SHORTCUTS", name="connection"), False, False, 4)
+            links = Gtk.Box(spacing=9, homogeneous=True, halign=Gtk.Align.CENTER)
+            for (name, uri), symbol in zip(start_sites().items(),
+                                           ("edit-find-symbolic", "text-x-generic-symbolic", "help-browser-symbolic")):
+                item = Gtk.Button(label=name, name="onion-link", always_show_image=True)
+                item.set_image(Gtk.Image.new_from_icon_name(symbol, Gtk.IconSize.MENU))
+                item.set_tooltip_text(name + " · Onion service")
+                item.connect("clicked", lambda _, target=uri: self.submit(target))
+                links.pack_start(item, True, True, 0)
+            panel.pack_start(links, False, False, 0)
+        start = Gtk.Button(label="Internets and onion library", name="open-internets")
         start.set_tooltip_text("Alt+Home")
         start.connect("clicked", lambda *_: self.home())
         start.set_halign(Gtk.Align.CENTER)
@@ -347,8 +405,7 @@ class Browser:
             # A failed control request can never open a site.
             self.network(self.generation, False, False)
         if not self.portal and not self.closed:
-            self.route_state.set_text("TOR READY" if self.enabled else "CONNECTING TO TOR" if
-                                      self.waiting else "WEB OFF" if data else "CHECKING MESHTOR")
+            self.route_badge()
             starting = GLib.get_monotonic_time() - self.started < 45_000_000
             self.tick = GLib.timeout_add(275 if starting and not self.enabled else 1800, self.refresh_gate)
         return False
@@ -394,8 +451,10 @@ class Browser:
         self.accent = fg
         self.css.load_from_data(f"""
             #pages, #pages header, #pages tabs {{ background:{bg}; color:#eee9e7; border:0; }}
-            #pages tab {{ background:{bg}; color:#c0b5b2; padding:2px 9px; border:0; box-shadow:none; }}
-            #pages tab:checked {{ background:{panel}; color:{fg}; box-shadow: inset 0 2px {fg}; }}
+            #pages tab {{ background:{bg}; color:#c0b5b2; padding:3px 10px; border:0; box-shadow:none; }}
+            #pages tab:hover {{ background:{line};color:#fff; }}
+            #pages tab:checked {{ background:{panel}; color:#fff; box-shadow: inset 0 2px {fg}; }}
+            #pages header > button {{ padding:4px 9px; }}
             #pages header button {{ padding:2px; min-width:20px; min-height:20px; background:transparent; border:0; box-shadow:none; color:#eae2de; }}
             #pages header button:hover {{ background:{panel}; color:{fg}; }}
             #control {{ color:{fg};font:bold 12px 'DejaVu Sans'; }}
@@ -404,13 +463,17 @@ class Browser:
             #web-tip {{ font: 15px 'DejaVu Sans'; }}
             #connection {{ font: bold 14px 'DejaVu Sans'; color:{fg};letter-spacing:2px; }}
             #open-internets {{ background:{panel};color:{fg};padding:10px 20px;border:1px solid {line}; }}
-            #open-internets:hover {{ border-color:{fg}; }}
+            #onion-link {{background:{panel};color:#f3edeb;border:1px solid {line};padding:10px 11px;border-radius:8px;}}
+            #onion-link image {{color:{fg};margin-right:5px;}}
+            #onion-link:hover, #open-internets:hover {{ border-color:{fg}; }}
             #toolbar {{ padding: 6px 10px; background: {bg}; border-bottom: 1px solid {line}; }}
-            #toolbar button {{ background: transparent; color: #eee9e7; border: 0; box-shadow: none; }}
+            #toolbar button {{ padding:5px; min-width:22px; min-height:20px; background: transparent; color: #eee9e7; border: 0; box-shadow: none; }}
             #toolbar button:hover {{ background: {panel}; color: {fg}; }}
             #toolbar button:checked {{ background: {fg}; color: {bg}; }}
             #toolbar button:disabled {{ color: #aa9b98; }}
-            #toolbar entry {{ background: {panel}; color: #f4f1ee; border: 1px solid {line}; }}
+            #toolbar entry {{ padding:2px 11px; border-radius:7px; background:{panel};color:#f4f1ee;border:1px solid {line}; }}
+            #toolbar entry progress {{ background:transparent;border:0;box-shadow:inset 0 -2px {fg}; }}
+            #toolbar entry selection {{ background:{fg}; color:{bg}; }}
             #toolbar entry:focus {{ border-color: {fg}; }}
             #shade {{ background: {bg}; }}
             #waiting {{ padding: 12px 16px; border-radius: 6px; color: #f4f1ee; background: {panel}; border: 1px solid {line}; }}
@@ -428,7 +491,9 @@ class Browser:
             #toolbar #shield:hover {{ border-color: {fg}; }}
             #toolbar spinner {{ color: {fg}; }}
             #toolbar #route {{ color: {fg}; font: bold 13px 'Rajdhani'; padding:3px 6px; }}
-            #notice {{ padding: 7px; background: {panel}; color: #ffcf97; }}
+            #notice {{padding:6px 12px; background:{panel};color:#f8e3d4;}}
+            #notice button {{padding:4px 9px; background:{bg};color:{fg};border:1px solid {line}; }}
+            #notice button:hover {{border-color:{fg};}}
         """.encode())
 
     @staticmethod
@@ -443,6 +508,8 @@ class Browser:
         view = make_view(local, proxy, self.scripts, not local and self.reading, self.third_party)
         if not local:
             view.get_settings().set_auto_load_images(self.images and not self.reading)
+            view.connect("context-menu", self.context_menu)
+        view.set_zoom_level(self.zoom_level)
         controller = view.get_find_controller()
         controller.connect("found-text", self.found)
         controller.connect("failed-to-find-text", lambda ctrl: self.found(ctrl, 0))
@@ -457,9 +524,39 @@ class Browser:
         if local:
             self.views.add(view)
         else:
+            view.set_opacity(0)
             self.outside.add_overlay(view)
         view.show()
         return view
+
+    def zoom(self, step):
+        self.zoom_level = min(3, max(.5, round(self.zoom_level + step, 1))) if step else 1.0
+        self.scale.set_label(f"{self.zoom_level:.0%}")
+        if self.current():
+            self.current().set_zoom_level(self.zoom_level)
+
+    def context_menu(self, view, menu, event, hit):
+        # Keep native text editing, without generic WebKit navigation, save,
+        # open-in-window, extension actions or access to local applications.
+        if view != self.site or (self.tabs and self.tabs.managed):
+            return True
+        action = WK.ContextMenuAction
+        allowed = {action.COPY, action.CUT, action.PASTE, action.PASTE_AS_PLAIN_TEXT, action.SELECT_ALL}
+        uri = None
+        if hit.context_is_link():
+            try:
+                uri = address(hit.get_link_uri())
+                allowed.add(action.COPY_LINK_TO_CLIPBOARD)
+            except ValueError:
+                pass
+        for item in list(menu.get_items()):
+            if item.get_stock_action() not in allowed:
+                menu.remove(item)
+        if uri and self.tabs:
+            open_tab = Gio.SimpleAction.new("open-private-tab", None)
+            open_tab.connect("activate", lambda *_: self.new_tab(view, uri))
+            menu.prepend(WK.ContextMenuItem.new_from_gaction(open_tab, "Open link in new tab", None))
+        return menu.get_n_items() == 0
 
     def reading_changed(self, button):
         self.permission("reading", button)
@@ -501,7 +598,7 @@ class Browser:
             self.toggle.set_active(self.allow_scripts and not self.reading)
             self.third.set_sensitive(permitted and self.allow_scripts)
             self.third.set_active(self.third_party and self.allow_scripts and not self.reading)
-            self.fresh.set_sensitive(active)
+            self.fresh.set_sensitive(active and not self.pending)
             self.summary.set_text(
                 "Text only uses local styling. Scripts, images and forms are off." if self.reading else
                 "These settings follow this tab. Scripts and third parties can identify you. Changing access reloads the site."
@@ -539,9 +636,12 @@ class Browser:
                 and controller == self.current().get_find_controller()):
             self.matches.set_text("999+" if count > 999 else str(count) if count else "No matches")
 
-    def tell(self, message=""):
+    def tell(self, message="", *, retry=False):
         self.notice.set_text(message)
         self.notice.set_visible(bool(message))
+        self.search_button.hide()
+        self.retry.set_visible(retry)
+        self.alert.set_visible(bool(message))
 
     def message(self, _, result):
         if self.closed or not self.portal or not portal_address(self.portal.get_uri()):
@@ -574,6 +674,24 @@ class Browser:
             elif enabled:
                 self.open(self.initial)
 
+    def edited(self, *_):
+        if self.search_button.get_visible():
+            self.tell()
+
+    def enter(self, entry):
+        text = entry.get_text()
+        if not (self.tabs and self.tabs.managed) and search_link(text):
+            self.tell("Search these words on DuckDuckGo’s onion site?")
+            self.search_button.show()
+            return
+        self.submit(text)
+
+    def search_terms(self, *_):
+        target = search_link(self.entry.get_text())
+        if target and self.search_button.get_visible() and not (self.tabs and self.tabs.managed):
+            self.tell()
+            self.submit(target)
+
     def submit(self, text):
         # Only explicit submissions can wait. Never repeat a redirect, form or retry.
         if ((self.waiting and self.generation) or self.generation is None) and not (
@@ -593,9 +711,8 @@ class Browser:
         self.entry.set_position(0)
         self.initial = target
         self.initial_timer = GLib.timeout_add(45000, self.expire_initial)
-        self.cancel.show()
-        self.spinner.start()
-        self.tell("Waiting for Tor. This page will open once connected. Press Esc to cancel.")
+        self.tell()
+        self.update()
 
     def cancel_initial(self, *_):
         if self.initial is None:
@@ -604,9 +721,8 @@ class Browser:
         if self.initial_timer is not None:
             GLib.source_remove(self.initial_timer)
             self.initial_timer = None
-        self.cancel.hide()
-        self.spinner.stop()
         self.tell()
+        self.update()
 
     def expire_initial(self):
         self.initial_timer = None
@@ -620,6 +736,11 @@ class Browser:
             decision.ignore()
             return True
         if kind == WK.PolicyDecisionType.RESPONSE:
+            if not local and verification_frame(decision.get_response().get_uri()):
+                if decision.is_main_frame_main_resource() and self.scope != site_key(decision.get_response().get_uri()):
+                    decision.ignore()
+                    return True
+                return False
             if not local and not decision.is_mime_type_supported():
                 decision.download()
                 return True
@@ -634,11 +755,17 @@ class Browser:
             else:
                 decision.ignore()
             return True
+        if not popup and self.enabled and self.scripts and self.third_party and verification_frame(uri):
+            # The CSP admits this exact frame. The response guard prevents it
+            # from replacing the top document in a different site's group.
+            decision.use()
+            return True
         try:
             scope = site_key(uri)
         except ValueError:
             decision.ignore()
-            self.tell("Blocked this destination. Use HTTPS or a valid .onion address.")
+            if action.is_user_gesture() or action.is_redirect():
+                self.tell("Use HTTPS or a valid .onion address.")
             return True
         if not self.enabled or (popup and not action.is_user_gesture()):
             decision.ignore()
@@ -647,6 +774,9 @@ class Browser:
         else:
             # Never replay a form body, Referer or site headers into a new group.
             decision.ignore()
+            if popup and request.get_http_method() == "GET" and self.tabs and not self.tabs.managed:
+                GLib.idle_add(self.new_tab, view, uri)
+                return True
             if request.get_http_method() != "GET" or not (action.is_user_gesture() or action.is_redirect()):
                 self.tell("Blocked an automatic site change. Open the destination from the address bar.")
             elif self.hops >= 8 and not action.is_user_gesture():
@@ -655,6 +785,11 @@ class Browser:
                 hops = 0 if action.is_user_gesture() else self.hops + 1
                 GLib.idle_add(self.follow, view, uri, hops)
         return True
+
+    def new_tab(self, view, uri):
+        if self.site == view and self.enabled:
+            self.tabs.add(uri, source=self)
+        return False
 
     def follow(self, view, target, hops):
         if view == self.site:
@@ -681,7 +816,8 @@ class Browser:
             return
         self.drop_site()
         self.clock_start = GLib.get_monotonic_time()
-        self.entry.set_text(target)
+        if self.entry.get_text() != target:
+            self.entry.set_text(target)
         self.entry.set_position(0)
         self.views.set_visible_child(self.outside)
         scripts = (self.allow_scripts if scripts is None else scripts) and not self.reading
@@ -710,12 +846,8 @@ class Browser:
             self.home()
             self.tell("A private Tor connection is unavailable. Check Internets and try again.")
             return False
-        # Renderer creation runs alongside Tor. Start the browser's SOCKS
-        # deadline only when the same site's first stream is available.
-        if not self.excerpt.get_visible():
-            self.wait_text.set_text("Connecting to the onion service…" if scope[1].endswith(".onion")
-                                    else "Connecting through Tor…")
-            self.wait_box.show()
+        # Keep the new renderer dark until its first document commits.
+        # Progress and Stop belong in the toolbar, never over site content.
         return False
 
     def load(self, target):
@@ -738,7 +870,9 @@ class Browser:
     def restart(self, scripts):
         self.options.popdown()
         if self.site:
-            self.open(self.site.get_uri() or self.requested, reset=True, scripts=scripts)
+            target = self.site.get_uri() or self.requested or self.preparing
+            if target:
+                self.open(target, reset=True, scripts=scripts)
 
     def revoked(self, *_):
         if self.preparing:
@@ -750,13 +884,12 @@ class Browser:
                 reply = b""
             target, self.preparing, self.pending = self.preparing, None, None
             if reply == b"R" and self.enabled and self.site:
-                self.clear_wait()
                 self.load(target)
                 return True
             if reply == b"E" and self.site:
                 self.clear_wait()
                 self.requested = target
-                self.tell("Tor could not reach this site. Press Ctrl+R to try again.")
+                self.tell("Couldn’t reach this site. Check the address or try again.", retry=True)
                 self.update()
                 return True
         self.watch = None
@@ -764,30 +897,19 @@ class Browser:
         self.tell("Site closed. The Internet or its Tor connection changed.")
         return False
 
-    def show_wait(self):
-        self.wait_timer = None
-        if self.site and self.site.is_loading():
-            onion = self.scope[1].endswith(".onion")
-            self.wait_text.set_text("Connecting to the onion service…" if onion else "Connecting through Tor…")
-            self.wait_box.show()
-        return False
-
     def clear_wait(self):
-        if self.wait_timer is not None:
-            GLib.source_remove(self.wait_timer)
-            self.wait_timer = None
         self.wait_box.hide()
         self.excerpt.hide()
         self.excerpt.set_text("")
 
     def stop(self):
         self.clear_wait()
-        if self.pending:
+        if self.initial or self.pending:
             self.home()
             return
         if self.site:
             self.site.stop_loading()
-            self.tell("Stopped. Press Ctrl+R to retry or Alt+Home for Internets.")
+            self.tell("Loading stopped.", retry=True)
 
     def drop_site(self):
         self.preparing = None
@@ -844,21 +966,38 @@ class Browser:
     def current(self):
         return self.site or self.portal
 
+    def route_badge(self):
+        if self.site or self.pending:
+            badge = "TOR"
+        elif self.portal:
+            badge = "INTERNETS"
+        else:
+            badge = "READY" if self.enabled else "STARTING" if self.waiting else "OFFLINE" if self.generation else "LOCAL"
+        if self.badge.get_label() != badge:
+            self.badge.set_label(badge)
+
     def update(self):
         view = self.current()
         external = bool(self.site or self.pending)
         self.back.set_sensitive(external)
         self.forward.set_sensitive(bool(view and not self.pending and view.can_go_forward()))
         self.settings()
-        badge = "TOR" if external else "INTERNETS" if self.portal else "LOCAL"
-        if self.badge.get_label() != badge:
-            self.badge.set_label(badge)
+        self.route_badge()
         if self.tabs:
             self.tabs.title(self)
-        if self.initial or self.pending or (self.site and self.site.is_loading()):
-            self.spinner.start()
-        else:
-            self.spinner.stop()
+        busy = bool(self.initial or self.pending or (self.site and self.site.is_loading()))
+        if busy != self.loading:
+            self.loading = busy
+            title = "Stop (Esc)" if busy else "Reload (Ctrl+R)"
+            icon = "process-stop-symbolic" if busy else "view-refresh-symbolic"
+            self.refresh.get_image().set_from_icon_name(icon, Gtk.IconSize.SMALL_TOOLBAR)
+            self.refresh.set_tooltip_text(title)
+            self.refresh.get_accessible().set_name(title)
+            if busy:
+                self.spinner.start()
+            else:
+                self.spinner.stop()
+                self.entry.set_progress_fraction(0)
         if not self.initial and not self.pending and not self.entry.is_focus():
             shown = (view.get_uri() or self.requested or "") if self.site else ""
             if self.entry.get_text() != shown:
@@ -895,11 +1034,10 @@ class Browser:
             if view == self.site:
                 if event == WK.LoadEvent.STARTED:
                     self.link_list = (None, None, [])
-                if event != WK.LoadEvent.STARTED or not self.excerpt.get_visible():
+                if event in (WK.LoadEvent.COMMITTED, WK.LoadEvent.FINISHED):
                     self.clear_wait()
-                    if event in (WK.LoadEvent.STARTED, WK.LoadEvent.REDIRECTED):
-                        self.wait_timer = GLib.timeout_add(850, self.show_wait)
-            if view == self.site:
+                if event == WK.LoadEvent.COMMITTED:
+                    view.set_opacity(1)
                 now = GLib.get_monotonic_time()
                 if event == WK.LoadEvent.STARTED and (self.page_finished or not self.clock_start):
                     self.clock_start, self.first_document, self.page_finished = now, None, None
@@ -920,7 +1058,10 @@ class Browser:
     def failed(self, view, event, uri, error):
         if view == self.current() and not error.matches(WK.network_error_quark(), WK.NetworkError.CANCELLED):
             self.clear_wait()
-            self.tell("Page unavailable. Check the address, Tor connection and certificate. Press Ctrl+R to retry.")
+            if error.matches(WK.network_error_quark(), WK.NetworkError.FAILED):
+                self.tell("Couldn’t load the page. Check the site address and your connection.", retry=True)
+            else:
+                self.tell("This page is unavailable. Check the address or try again.", retry=True)
             self.entry.set_progress_fraction(0)
         return True
 
@@ -931,7 +1072,8 @@ class Browser:
         elif view != self.site:
             return
         self.clear_wait()
-        self.tell("This page stopped responding. Press Ctrl+R to reload it.")
+        self.entry.set_progress_fraction(0)
+        self.tell("This tab stopped responding. Reload it to continue.", retry=True)
 
     def download(self, context, download):
         if ((self.tabs and self.tabs.managed) or not self.site or
@@ -977,11 +1119,7 @@ class Browser:
             elif key == "w":
                 self.home() if self.site or self.pending else self.window.destroy()
             elif key in ("plus", "equal", "minus", "0"):
-                view = self.current()
-                if not view:
-                    return True
-                step = -0.1 if key == "minus" else 0.1
-                view.set_zoom_level(1 if key == "0" else min(3, max(.5, view.get_zoom_level() + step)))
+                self.zoom(0 if key == "0" else -.1 if key == "minus" else .1)
             else:
                 return False
         elif event.state & Gdk.ModifierType.MOD1_MASK and key in ("Home", "Left", "Right"):
@@ -1040,22 +1178,28 @@ class WebTabs:
         more.show()
         self.add(initial, quick)
         self.window.show_all()
-        if quick:
+        if quick and not initial:
             self.current().entry.grab_focus()
 
     def current(self):
         return self.pages.get(self.book.get_nth_page(self.book.get_current_page()))
 
-    def add(self, initial=None, quick=True):
+    def add(self, initial=None, quick=True, source=None):
         if len(self.pages) >= self.LIMIT:
             self.current().tell("Six tabs are open. Close one with Ctrl+W to free memory.")
             return None
-        p = Browser(initial, quick=quick, tabs=self)
+        p = Browser(None if source else initial, quick=quick, tabs=self)
+        if source:
+            # Opening a link in a new tab never restores disabled features.
+            p.reading, p.images = source.reading, source.images
+            p.allow_scripts, p.third_party = source.allow_scripts, source.third_party
+            p.generation = source.generation
+            p.hold(initial)
         self.number += 1
         p.number = self.number
         self.pages[p.box] = p
         head = Gtk.Box(spacing=4)
-        p.caption = Gtk.Label(xalign=0, width_chars=14, max_width_chars=20, ellipsize=2)
+        p.caption = Gtk.Label(xalign=0, width_chars=18, max_width_chars=24, ellipsize=2)
         head.pack_start(p.caption, True, True, 0)
         close = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU)
         close.set_tooltip_text("Close tab  ·  Ctrl+W")
@@ -1067,16 +1211,17 @@ class WebTabs:
         idx = self.book.append_page(p.box, head)
         self.book.set_tab_reorderable(p.box, True)
         self.book.set_current_page(idx)
-        if quick:
+        if quick and not initial:
             p.entry.grab_focus()
         return p
 
     def title(self, p):
         if p.box in self.pages:
             host = p.scope[1] if p.site and p.scope else ("Internets" if p.portal else "New tab")
-            title = str(p.number) + "   " + host
+            title = host
             if p.caption.get_text() != title:
                 p.caption.set_text(title)
+                p.caption.set_tooltip_text(host)
 
     def switched(self, book, box, index):
         previous = self.current()

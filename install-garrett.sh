@@ -20,7 +20,7 @@ tar --no-same-owner --no-same-permissions -C "$root/opt" -xzf "$archive"
 p="$root/opt/agent-garrett"
 test -x "$p/lib/agent-garrett/garrett" && test -x "$p/lib/agent-garrett/bin/neuron"
 test -f "$p/lib/agent-garrett/LICENSE"
-install -Dm644 "$p/share/icons/hicolor/128x128/apps/agent-garrett.png" "$root/usr/share/icons/hicolor/128x128/apps/agent-garrett.png"
+# The OS installs the official silhouette in configure.sh.
 install -Dm644 "$p/share/applications/agent-garrett.desktop" "$root/usr/share/applications/agent-garrett.desktop"
 ln -s agent-garrett "$root/usr/local/bin/garrett"
 printf '%s  %s\n' "$digest" "agent-garrett-$version-linux-x86_64.tar.gz" >"$p/release.sha256"

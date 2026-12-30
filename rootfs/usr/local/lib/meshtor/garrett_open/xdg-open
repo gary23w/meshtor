@@ -2,7 +2,7 @@
 # Only in the environment of the desktop app.
 test "$#" -eq 1 || exit 2
 case "$1" in
-  https://agent.garrettstimpson.ca/*) exec /usr/bin/python3 -I -B /usr/local/lib/meshtor/garrett_account.py "$1" ;;
+  https://agent.garrettstimpson.ca/*|https://dash.cloudflare.com/oauth2/auth\?*) exec /usr/bin/python3 -I -B /usr/local/lib/meshtor/garrett_account.py "$1" ;;
   https://*|http://*) exec /usr/local/bin/web "$1" ;;
   *) exec /usr/bin/xdg-open "$1" ;;
 esac

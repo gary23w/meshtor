@@ -203,7 +203,7 @@ printf 'Enter your disk passphrase to start. US keyboard.\n\n' >/dev/console
                  "graphical.target.wants/meshtor-test.service", "meshtor-owner.service",
                  "meshtor-test.service", "meshtor-install.service", "systemd-random-seed.service"):
         (units / path).unlink()
-    for name in ("install.py", "owner", "test-boot"):
+    for name in ("install.py", "owner", "test-boot", "live-login"):
         (root / "usr/local/lib/meshtor" / name).unlink()
     for name in ("sleep", "suspend", "hibernate", "hybrid-sleep", "suspend-then-hibernate"):
         (units / (name + ".target")).symlink_to("/dev/null")

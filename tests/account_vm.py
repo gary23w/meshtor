@@ -1,0 +1,242 @@
+"""Disposable Tor guest only. Stop at provider sign-in, never type into a hosted form.
+Report fixed labels only. No URLs, states, identities, challenge data or credentials.
+"""
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+from urllib import request, error
+
+if __name__ != "__main__" or sys.argv[1:] != ["--disposable", "--quick"] or os.getuid() == 0:
+    raise SystemExit("Disposable desktop only.")
+sys.path.insert(0, "/usr/local/lib/meshtor")
+import web
+import garrett_account as account
+from garrett_host import PROGRAM, environment, prepare
+from workbench import Indicator
+
+
+def report(*values):
+    print("BTEST 0", *values, flush=True)
+
+
+def probe(provider, url):
+    real = web.make_view
+    handlers = []
+    seen = set()
+    started = time.monotonic()
+
+    def mark(name):
+        if name not in seen:
+            seen.add(name)
+            report(provider, name, int(time.monotonic() - started))
+
+    def wrap(*args, **kwargs):
+        view = real(*args, **kwargs)
+
+        def ready(v, result):
+            try:
+                label = v.evaluate_javascript_finish(result).to_string()
+                if label in ("form", "verification", "incompatible", "denied", "request-error", "other"):
+                    mark(label)
+            except Exception:
+                pass
+
+        def check():
+            view.evaluate_javascript("""(() => {
+                const text = document.body?.innerText || "";
+                if (/invalid_request|missing a required parameter|invalid redirect|invalid_scope/i.test(text+location.pathname)) return 'request-error';
+                if (/incompatible browser|network configuration/i.test(text)) return 'incompatible';
+                if (/access denied|you have been blocked/i.test(text)) return 'denied';
+                if (document.querySelector('input[type=email],input[type=password],input[name=email]')) return 'form';
+                if (/security verification|verifying|human|just a moment/i.test(text)) return 'verification';
+                return 'other';
+            })()""", -1, None, None, None, ready)
+            return True
+
+        def response(_, choice, kind):
+            if kind == web.WK.PolicyDecisionType.RESPONSE:
+                reply = choice.get_response()
+                if choice.is_main_frame_main_resource():
+                    mark("document-" + str(reply.get_status_code()))
+                elif web.verification_frame(reply.get_uri()):
+                    mark("widget-" + str(reply.get_status_code()))
+            return False
+
+        view.connect("decide-policy", response)
+        view.connect("web-process-terminated", lambda *_: mark("terminated"))
+        view.connect("load-failed", lambda *_: (mark("load-error"), False)[1])
+        handlers.append(web.GLib.timeout_add(2500, check))
+        return view
+
+    def stop():
+        for h in handlers:
+            web.GLib.source_remove(h)
+        for w in web.Gtk.Window.list_toplevels():
+            if w.get_title() and "Sign in" in w.get_title():
+                w.destroy()
+                break
+        return False
+
+    web.make_view = wrap
+    try:
+        web.GLib.timeout_add_seconds(52, stop)
+        account.launch(url)
+    finally:
+        web.make_view = real
+    mark("end")
+    return "form" in seen and not seen.intersection({"denied", "incompatible", "request-error", "terminated"})
+
+
+def return_fixture(provider, scope, dest, url, expected):
+    """Run real WebKit navigation and HTTP transport against an inert local reply."""
+    import socket
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from unittest.mock import patch
+    from urllib.parse import urlencode
+
+    state = account.consent(url)
+    supplied = {"state": state, "code": "disposable-example"}
+    if provider == "garrett":
+        supplied["iss"] = account.ISSUER
+    target = dest + "?" + urlencode(supplied)
+    forwarded = account.callback(target, state, scope)
+    real = web.make_view
+    calls, results = [], []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            calls.append(self.path == forwarded)
+            self.send_response(200 if calls[-1] else 400)
+            self.end_headers()
+            self.wfile.write(expected)
+
+        def log_message(self, *args):
+            pass
+
+    def fixture(*args, **kwargs):
+        view = real(*args, **kwargs)
+
+        def show(requested):
+            assert requested == url
+            # Never send this fictitious authorization link to the remote service.
+            view.load_html("<!doctype html><title>Fixture</title><p>Local test</p>"
+                           "<script>setTimeout(()=>location.assign(" + json.dumps(target) + "),350)</script>", url)
+        view.load_uri = show
+        return view
+
+    send = account.complete
+
+    def sent(path):
+        results.append(send(path))
+        return results[-1]
+
+    def done():
+        if results or time.monotonic() - start > 8:
+            for window in web.Gtk.Window.list_toplevels():
+                if window.get_title() and "Sign in" in window.get_title():
+                    window.destroy()
+            return False
+        return True
+
+    with HTTPServer(("127.0.0.1", account.PORT), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        pair = socket.socketpair()
+        try:
+            with patch.object(web, "make_view", fixture), patch.object(account, "complete", sent), \
+                    patch.object(Indicator, "gate", return_value=dict(generation="a"*24, web=True)), \
+                    patch.object(account, "site_route", return_value=(pair[0], "socks5://127.0.0.1:1")):
+                start = time.monotonic()
+                web.GLib.timeout_add(150, done)
+                account.launch(url)
+            return calls == [True] and results == [True]
+        finally:
+            pair[0].close()
+            pair[1].close()
+            server.shutdown()
+
+
+def test_returns():
+    from urllib.parse import urlencode
+    params = dict(response_type="code", state="b"*32, code_challenge="a"*43, code_challenge_method="S256")
+    desktop = dict(client_id="gpc_11111111-1111-4111-8111-111111111111", redirect_uri=account.RETURN,
+                   scope="mcp:use", resource="https://api.garrettstimpson.ca/desktop/mcp")
+    dash = dict(client_id=account.CF_CLIENT, redirect_uri=account.CF_RETURN, scope="ai.read offline_access")
+    for provider, scope, dest, url, msg in [
+        ("garrett", account.HOST, account.RETURN, account.ORIGIN + account.AUTHORIZE + "?" + urlencode(params | desktop),
+         b"Signed in to Agent Garrett"),
+        ("cloudflare", account.DASH, account.CF_RETURN, account.CF_AUTHORIZE + "?" + urlencode(params | dash),
+         b"Connected to Cloudflare"),
+    ]:
+        ok = return_fixture(provider, scope, dest, url, msg)
+        report(provider, "local-return", int(ok))
+        assert ok
+
+
+def run(env):
+    base = "http://127.0.0.1:" + env["NL_PORT"]
+    client = request.build_opener(request.ProxyHandler({}), request.HTTPCookieProcessor())
+
+    def call(path, data=None):
+        payload = json.dumps(data).encode() if data is not None else None
+        req = request.Request(base + "/api/v1/" + path, payload, {"Origin": base, "Content-Type": "application/json"})
+        with client.open(req, timeout=72) as reply:
+            return json.load(reply)
+
+    for _ in range(150):
+        time.sleep(1)
+        gate = Indicator().gate()
+        if gate and gate["web"]:
+            break
+    else:
+        raise TimeoutError
+    assert call("auth/login", {"email": env["NL_ADMIN_EMAIL"], "password": env["NL_ADMIN_PASSWORD"]})["ok"]
+    assert call("auth/me")["authed"]
+    report("local-pass")
+    passed = True
+    for name in ("garrett", "cloudflare"):
+        try:
+            result = call("oauth/" + name + "/start", {})
+            link = result["authorize_url"]
+            assert account.consent(link)
+            report(name, "start-ok")
+        except error.HTTPError as exc:
+            passed = False
+            report(name, "start-http", exc.code)
+            if name != "garrett":
+                continue
+            link = account.JOIN
+        except Exception as exc:
+            passed = False
+            report(name, "start-error", type(exc).__name__)
+            continue
+        passed = probe(name, link) and passed
+    assert passed
+
+
+os.umask(0o077)
+test_returns()
+with tempfile.TemporaryDirectory(dir=os.environ["XDG_RUNTIME_DIR"]) as td:
+    root = Path(td)
+    prepare(root / "data")
+    env = environment(root / "data")
+    env.update(NL_ADMIN_EMAIL="qa@example.invalid", NL_ADMIN_PASSWORD=secrets.token_hex(24),
+               HOME=td, NL_NO_OLLAMA_TUNE="1")
+    with subprocess.Popen([PROGRAM, "--server-only"], env=env, cwd=root,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+        try:
+            run(env)
+        except Exception as exc:
+            report("exception", type(exc).__name__)
+            raise
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()

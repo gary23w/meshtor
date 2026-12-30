@@ -6,22 +6,28 @@ import sys
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from destinations import address, site_route
+from destinations import ACCOUNT_PORT, RETURNS, GARRETT, DASH, address, site_route, verification_frame
 from workbench import Indicator
 
-HOST = "agent.garrettstimpson.ca"
+HOST = GARRETT
 ORIGIN = "https://" + HOST
 AUTHORIZE = "/oauth/desktop/authorize"
-PORT = 18787
-PATH = "/api/v1/oauth/garrett/callback"
-RETURN = f"http://127.0.0.1:{PORT}{PATH}"
+# The public Cloudflare client has this exact loopback port and redirect registered.
+PORT = ACCOUNT_PORT
+ISSUER = ORIGIN + "/oauth/desktop"
+CF_RETURN = RETURNS[DASH]
+CF_PATH = urlsplit(CF_RETURN).path
+CF_AUTHORIZE = "https://" + DASH + "/oauth2/auth"
+CF_CLIENT = "80bc327e23e901c0f92273853011e007"
+RETURN = RETURNS[HOST]
+PATH = urlsplit(RETURN).path
 JOIN = ORIGIN + "/login?" + urlencode({"return_to": "/dashboard?welcome=1&plan=agent&goal=desktop"})
 
 
-def account_page(url):
+def account_page(url, host=HOST):
     try:
-        return (address(url) == url and urlsplit(url).netloc == HOST
-                and url.startswith(ORIGIN + "/"))
+        return (isinstance(url, str) and host in (HOST, DASH) and address(url) == url and urlsplit(url).netloc == host
+                and url.startswith("https://" + host + "/"))
     except (ValueError, TypeError):
         return False
 
@@ -39,6 +45,19 @@ def fields(url):
 
 
 def consent(url):
+    if account_page(url, DASH):
+        if not url.startswith(CF_AUTHORIZE + "?"):
+            raise ValueError()
+        params = fields(url)
+        expected = dict(response_type="code", redirect_uri=CF_RETURN, client_id=CF_CLIENT,
+                        code_challenge_method="S256")
+        if (set(params) != set(expected) | {"scope", "state", "code_challenge"}
+                or any(params[k] != v for k, v in expected.items())
+                or not re.fullmatch("[a-z0-9._ -]{1,1024}", params["scope"])
+                or not re.fullmatch("[A-Za-z0-9_-]{32}", params["state"])
+                or not re.fullmatch("[A-Za-z0-9_-]{43}", params["code_challenge"])):
+            raise ValueError()
+        return params["state"]
     if not account_page(url):
         raise ValueError()
     if urlsplit(url).path != AUTHORIZE:
@@ -58,26 +77,35 @@ def consent(url):
     return options["state"]
 
 
-def callback(url, state):
-    if not state or not url.startswith(RETURN + "?"):
+def callback(url, state, host=HOST):
+    if host not in (HOST, DASH):
+        raise ValueError()
+    dest, path = (CF_RETURN, CF_PATH) if host == DASH else (RETURN, PATH)
+    if not state or not url.startswith(dest + "?"):
         raise ValueError()
     params = fields(url)
+    if host == HOST and params.pop("iss", None) != ISSUER:
+        raise ValueError("Unexpected authorization issuer")
     if params.get("state") != state:
         raise ValueError()
     if set(params) == {"state", "code"} and re.fullmatch("[A-Za-z0-9._~-]{8,512}", params["code"]):
-        return PATH + "?" + urlencode({"state": state, "code": params["code"]})
-    if params.get("error") == "access_denied":
-        return PATH + "?" + urlencode({"state": state, "error": "access_denied"})
+        return path + "?" + urlencode({"state": state, "code": params["code"]})
+    if params.get("error") == "access_denied" and set(params) <= {"state", "error", "error_description"}:
+        return path + "?" + urlencode({"state": state, "error": "access_denied"})
     raise ValueError()
 
 
 def complete(path):
     # The upstream app owns the one-use state, PKCE exchange and token storage.
+    resource = path.partition("?")[0]
+    if resource not in (PATH, CF_PATH):
+        return False
+    success = b"Connected to Cloudflare" if resource == CF_PATH else b"Signed in to Agent Garrett"
     conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=70)
     try:
         conn.request("GET", path, headers={"Connection": "close"})
         reply = conn.getresponse()
-        return reply.status == 200 and b"Signed in to Agent Garrett" in reply.read(8192)
+        return reply.status == 200 and success in reply.read(8192)
     except (OSError, http.client.HTTPException):
         return False
     finally:
@@ -87,7 +115,10 @@ def complete(path):
 def launch(url):
     import threading
     from web import Gtk, GLib, WK, make_view
-    window = Gtk.Window(title="Agent Garrett  ·  Account")
+    state = consent(url)
+    host = urlsplit(url).hostname
+    provider = "Cloudflare" if host == DASH else "Agent Garrett"
+    window = Gtk.Window(title=provider + " · Sign in")
     window.set_default_size(1010, 710)
     window.maximize()
     window.set_icon_name("agent-garrett")
@@ -97,11 +128,13 @@ def launch(url):
     frame.pack_start(bar, False, False, 0)
     info = Gtk.Label(label="Checking the current Internet…", xalign=0, wrap=True)
     bar.pack_start(info, True, True, 0)
+    again = Gtk.Button(label="Try again")
+    again.set_no_show_all(True)
+    bar.pack_start(again, False, False, 0)
     end = Gtk.Button(label="Close")
     end.connect("clicked", lambda *_: window.destroy())
     bar.pack_start(end, False, False, 0)
     session = {"owner": None, "view": None, "watch": None, "done": False}
-    state = consent(url)
 
     def release():
         if session["watch"] is not None:
@@ -122,6 +155,7 @@ def launch(url):
 
     def revoked(*_):
         session["watch"] = None
+        again.hide()
         release()
         info.set_text("Account closed. The Internet or web access changed.")
         return False
@@ -135,27 +169,53 @@ def launch(url):
     def decide(view, decision, kind):
         nonlocal state
         if kind == WK.PolicyDecisionType.RESPONSE:
-            return False
+            uri = decision.get_response().get_uri()
+            if account_page(uri, host) or (not decision.is_main_frame_main_resource() and verification_frame(uri)):
+                return False
+            decision.ignore()
+            return True
         action = decision.get_navigation_action()
         request = action.get_request()
         target = request.get_uri()
-        if kind == WK.PolicyDecisionType.NAVIGATION_ACTION and account_page(target):
+        if kind == WK.PolicyDecisionType.NAVIGATION_ACTION and (
+                account_page(target, host) or verification_frame(target)):
             decision.use()
             return True
         decision.ignore()
         try:
-            if (view != session["view"] or not account_page(view.get_uri()) or
+            if (view != session["view"] or not account_page(session.get("committed"), host) or
                     request.get_http_method() != "GET" or kind != WK.PolicyDecisionType.NAVIGATION_ACTION):
                 raise ValueError()
-            route = callback(target, state)
+            route = callback(target, state, host)
         except ValueError:
-            info.set_text("External navigation blocked. Use email sign-in here or open other sites in Web.")
+            if action.is_user_gesture() or action.is_redirect():
+                info.set_text("Stay on " + host + " to sign in. Other sites can be opened in Web.")
             return True
         state = None
+        again.hide()
+        session["finishing"] = True
         info.set_text("Finishing in the local app…")
         GLib.idle_add(release)
         threading.Thread(target=lambda: GLib.idle_add(finished, complete(route)), daemon=True).start()
         return True
+
+    def failed(view, event, uri, error):
+        if (view == session["view"] and not session.get("finishing")
+                and not error.matches(WK.network_error_quark(), WK.NetworkError.CANCELLED)):
+            info.set_text("Couldn’t load " + host + ". Try again to restart sign-in.")
+            again.show()
+        return True
+
+    def reload(*_):
+        view = session["view"]
+        if view and not session.get("finishing"):
+            session["committed"] = None
+            again.hide()
+            info.set_text(host + "  ·  Private sign-in")
+            # Only the initial GET may be retried here. Never replay a form.
+            view.load_uri(url)
+
+    again.connect("clicked", reload)
 
     def present(result):
         if session["done"]:
@@ -169,16 +229,18 @@ def launch(url):
         session["owner"] = owner
         session["watch"] = GLib.io_add_watch(owner.fileno(), GLib.PRIORITY_DEFAULT,
             GLib.IO_IN | GLib.IO_ERR | GLib.IO_HUP, revoked)
-        view = make_view(False, proxy, True)
+        view = make_view(False, proxy, True, account=host)
         session["view"] = view
         view.connect("decide-policy", decide)
+        view.connect("load-changed", lambda v, event:
+                     session.update(committed=v.get_uri()) if event == WK.LoadEvent.COMMITTED else None)
         view.get_context().connect("download-started", lambda ctx, item: item.cancel())
-        view.connect("load-failed", lambda *_: (info.set_text(
-            "Could not reach the account service through Tor. Retry from the desktop app."), True)[1])
+        view.connect("load-failed", failed)
+        view.connect("web-process-terminated", lambda *_: (
+            info.set_text("This sign-in page closed unexpectedly. Try again to restart sign-in."), again.show()))
         frame.pack_start(view, True, True, 0)
-        info.set_text(HOST + "   ·   Tor   ·   Temporary sign-in window   ·   Scripts enabled")
         view.show()
-        view.load_uri(url)
+        reload()
         return False
 
     def connect():
@@ -186,8 +248,8 @@ def launch(url):
         try:
             data = Indicator().gate()
             if data and data["web"]:
-                # Only the account host may receive network requests, even from page scripts.
-                result = site_route(data["generation"], HOST, False)
+                # Match the renderer policy with a gateway allowlist, including the verification frame.
+                result = site_route(data["generation"], host, False, account=True)
         except (ValueError, OSError):
             pass
         GLib.idle_add(present, result)

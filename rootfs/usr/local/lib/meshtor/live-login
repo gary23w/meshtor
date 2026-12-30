@@ -1,0 +1,10 @@
+#!/bin/sh
+# Only the live tty1 override uses this entry point. Installed systems use PAM
+# through the stock getty and never have this autologin helper.
+set -eu
+test "$1" = tty1
+test ! -e /etc/meshtor-installed
+if grep -qw 'meshtor[.]login' /proc/cmdline; then
+    exec /sbin/agetty --noclear "$1" linux
+fi
+exec /sbin/agetty --autologin user --noclear "$1" linux

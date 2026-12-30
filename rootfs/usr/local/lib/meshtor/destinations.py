@@ -69,7 +69,29 @@ def viewport(width, height):
     return bucket(width, 200), bucket(height, 100)
 
 
-def site_policy(scripts, reading=False, third_party=True):
+GARRETT = "agent.garrettstimpson.ca"
+DASH = "dash.cloudflare.com"
+WIDGET = "https://challenges.cloudflare.com"
+# A consent form can redirect here. The account window intercepts the
+# navigation before WebKit connects. The proxy never allows loopback.
+ACCOUNT_PORT = 8787
+RETURNS = {
+    GARRETT: f"http://127.0.0.1:{ACCOUNT_PORT}/api/v1/oauth/garrett/callback",
+    DASH: f"http://localhost:{ACCOUNT_PORT}/api/v1/oauth/cloudflare/callback",
+}
+
+
+def verification_frame(uri):
+    """Exact origin only. Never grant the widget top-level navigation privileges."""
+    try:
+        return uri.startswith(WIDGET + "/") and address(uri) == uri
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+def site_policy(scripts, reading=False, third_party=True, *, account=None):
+    if account is not None and (account not in (GARRETT, DASH) or not scripts or third_party or reading):
+        raise ValueError("Invalid account policy")
     if reading:
         if scripts:
             raise ValueError("Text mode cannot run scripts")
@@ -79,18 +101,27 @@ def site_policy(scripts, reading=False, third_party=True):
 
     # An additional engine-enforced CSP, independent of the site's own headers.
     sources = "'self' https:" if scripts and third_party else "'self'"
+    forms = "'self'"
+    frames = "'none'"
+    if account is not None:
+        sources += " " + WIDGET
+        forms += " " + RETURNS[account]
+    if account is not None or (scripts and third_party):
+        frames = WIDGET
     script = sources + " 'unsafe-inline'" if scripts else "'none'"
     media = sources + " blob:" if scripts else "'none'"
     connect = sources if scripts else "'none'"
+    if account == DASH:
+        connect += " https://api.cloudflare.com"
     return (
-        "default-src 'none'; base-uri 'self'; form-action 'self'; "
-        "frame-src 'none'; worker-src 'none'; object-src 'none'; font-src 'none'; "
+        f"default-src 'none'; base-uri 'self'; form-action {forms}; "
+        f"frame-src {frames}; worker-src 'none'; object-src 'none'; font-src 'none'; "
         f"img-src {sources} data:; style-src {sources} 'unsafe-inline'; "
         f"script-src {script}; media-src {media}; connect-src {connect}"
     )
 
 
-def site_route(generation, host, scripts, first_port=None):
+def site_route(generation, host, scripts, first_port=None, *, account=False):
     """Run off the GTK thread. No system proxy or shared SOCKS fallback."""
     if not re.fullmatch("[a-f0-9]{24}", generation) or site_key("https://" + host)[1] != host:
         raise ValueError("Invalid browser session")
@@ -99,6 +130,10 @@ def site_route(generation, host, scripts, first_port=None):
         raise ValueError("Invalid first destination")
     early = "" if first_port is None else " " + str(first_port)
     mode = "scripts" if scripts else "strict"
+    if account:
+        if host not in (GARRETT, DASH) or scripts or first_port is not None:
+            raise ValueError("Invalid account route")
+        mode = "account"
     owner = socket.socket(socket.AF_UNIX)
     try:
         owner.settimeout(1)

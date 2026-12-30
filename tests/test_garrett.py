@@ -16,7 +16,7 @@ import garrett_account as account
 import garrett_host as host
 import garrett_tools as tools
 import garrett_editor as editor
-from destinations import site_policy
+from destinations import site_policy, site_route, verification_frame
 from workbench import Indicator
 
 
@@ -53,7 +53,12 @@ class Profile(unittest.TestCase):
         self.assertIsNone(account.consent(account.JOIN))
         self.assertEqual(state, opts["state"])
         suffix = "?state=" + state + "&code=example-value"
-        self.assertEqual(account.callback(account.RETURN + suffix, state), account.PATH + suffix)
+        issued = suffix + "&" + urlencode({"iss": account.ISSUER})
+        self.assertEqual(account.callback(account.RETURN + issued, state), account.PATH + suffix)
+        for bad in (suffix, issued + "&iss=x", issued + ".attack", issued + "&code=second", issued + "#extra"):
+            with self.assertRaises(ValueError):
+                account.callback(account.RETURN + bad, state)
+        suffix = issued
         for change in ({"redirect_uri": "http://localhost:8877/"}, {"code_challenge_method": "plain"},
                        {"scope": "other"}, {"state": "invalid"}):
             with self.assertRaises(ValueError):
@@ -66,6 +71,53 @@ class Profile(unittest.TestCase):
         for other in ("https://agent.garrettstimpson.ca.attacker.org/", "https://user@" + account.HOST,
                       "http://" + account.HOST + "/", "https://" + account.HOST + ":8443/"):
             self.assertFalse(account.account_page(other))
+
+
+    def test_cloudflare_desktop_return_is_provider_bound(self):
+        state = "b" * 32
+        self.assertEqual(host.environment(Path("/tmp/test"))["NL_PORT"], "8787")
+        args = dict(response_type="code", client_id=account.CF_CLIENT,
+                    redirect_uri="http://localhost:8787/api/v1/oauth/cloudflare/callback",
+                    scope="ai.read offline_access", state=state,
+                    code_challenge_method="S256", code_challenge="a" * 43)
+        url = account.CF_AUTHORIZE + "?"
+        self.assertEqual(account.consent(url + urlencode(args)), state)
+        suffix = "?state=" + state + "&code=test-value"
+        self.assertEqual(account.callback(account.CF_RETURN + suffix, state, account.DASH),
+                         account.CF_PATH + suffix)
+        for dest, provider in ((account.RETURN, account.DASH), (account.CF_RETURN, account.HOST),
+                               (account.CF_RETURN.replace("8787", "18787"), account.DASH),
+                               (account.CF_RETURN, "untrusted.org")):
+            with self.assertRaises(ValueError):
+                account.callback(dest + suffix, state, provider)
+        for key in ("redirect_uri", "client_id", "state", "code_challenge", "code_challenge_method"):
+            with self.assertRaises(ValueError):
+                account.consent(url + urlencode(args | {key: "bad"}))
+        self.assertFalse(account.account_page(None))
+
+    def test_account_routes_and_frames(self):
+        generation = "a" * 24
+        for host_name in (account.HOST, account.DASH):
+            policy = site_policy(True, third_party=False, account=host_name)
+            self.assertIn("frame-src https://challenges.cloudflare.com;", policy)
+            self.assertIn("script-src 'self' https://challenges.cloudflare.com 'unsafe-inline';", policy)
+            self.assertNotIn("https:;", policy)
+            self.assertIn("form-action 'self' " + account.RETURNS[host_name] + ";", policy)
+            self.assertEqual("api.cloudflare.com" in policy, host_name == account.DASH)
+            with patch("destinations.socket.socket") as sock:
+                sock.return_value.recv.side_effect = [bytes([n]) for n in b"22222\n"]
+                site_route(generation, host_name, False, account=True)
+                sock.return_value.sendall.assert_called_once_with(
+                    f"WEBX\n{generation} account {host_name}\n".encode())
+        for host_name in ("example.org", "challenges.cloudflare.com", account.HOST + ".evil.org"):
+            with self.assertRaises(ValueError):
+                site_route(generation, host_name, False, account=True)
+        with self.assertRaises(ValueError):
+            site_route(generation, account.HOST, True, account=True)
+        self.assertTrue(verification_frame("https://challenges.cloudflare.com/test"))
+        for uri in ("https://challenges.cloudflare.com.evil.org/", "https://challenges.cloudflare.com@evil.org/",
+                    "http://challenges.cloudflare.com/", "https://challenges.cloudflare.com:444/", None):
+            self.assertFalse(verification_frame(uri))
 
 
 class Tools(unittest.TestCase):

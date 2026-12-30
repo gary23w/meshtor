@@ -30,7 +30,10 @@ class Profiles(unittest.TestCase):
     def test_portal_follows_linux_login(self):
         accounts.install_profiles(self.root, "2")
         accounts.profile(self.root, "reader", 1001)
-        self.assertIn("Private", (self.root / "etc/issue").read_text())
+        issue = (self.root / "etc/issue").read_text()
+        self.assertIn("Private", issue)
+        self.assertNotIn("meshtor", issue)
+        self.assertNotIn(" / ", issue)
         self.assertEqual((self.root / "home/user").stat().st_mode & 0o777, 0o700)
         self.assertFalse((self.units / "multi-user.target.wants/mesh-pages.service").exists())
         for name, uid in (("user", 1000), ("reader", 1001)):

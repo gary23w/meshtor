@@ -84,7 +84,7 @@ class Orbit:
         for side in (-1, 1):
             c.create_line(self.x, 342, self.x+side*31, 342, self.x+side*40, 330,
                           fill="#86ffdc", width=6, tags="sprite")
-        c.create_text(24, 22, anchor="w", text=f"ORBIT   /   {self.score:03}           LIVES   {self.lives}",
+        c.create_text(24, 22, anchor="w", text=f"ORBIT   ·   {self.score:03}           LIVES   {self.lives}",
                       font=("DejaVu Sans Mono", 13, "bold"), fill="#fff3d4", tags="sprite")
         if self.paused:
             c.create_text(W/2, 189, justify="center", text=("Round over\n" if not self.lives else "Catch the embers\n")

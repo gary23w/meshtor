@@ -32,7 +32,10 @@ class Layout(unittest.TestCase):
         for ember in (True, False):
             panel = layout.panel(sample, ember)
             self.assertEqual(layout.panel(panel, ember), panel)
-            self.assertIn("taskbar_mode = multi_desktop", panel)
+            self.assertIn("taskbar_mode = single_desktop", panel)
+            self.assertIn("taskbar_name = 0", panel)
+            self.assertIn("launcher_item_app = agent-garrett.desktop", panel)
+            self.assertNotIn("multi_desktop", panel)
             self.assertEqual(panel.count("launcher_item_app = "), len(layout.PINS))
             self.assertIn("launcher_item_app = meshtor-home.desktop", panel)
             self.assertIn("task_thumbnail = 0", panel)
