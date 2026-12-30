@@ -10,12 +10,16 @@ useradd -m -u 1000 -U -G meshdesk,netdev,audio,video -s /bin/bash user
 passwd -l root
 passwd -l user
 for name in serve connect keygen bench host play directory find room;do ln -s meshtor "/usr/local/bin/$name";done
+# Apply the same proxy restrictions if the owner later adds Firefox ESR.
 install -d /usr/share/firefox-esr/distribution
 install -m 644 /etc/firefox/policies/policies.json /usr/share/firefox-esr/distribution/policies.json
 mkdir -p /etc/polkit-1/rules.d
 printf '%s\n' 'polkit.addRule(function(a,s){ if(s.user==="user" && s.active && s.local && ["org.freedesktop.NetworkManager.network-control","org.freedesktop.NetworkManager.enable-disable-wifi","org.freedesktop.NetworkManager.settings.modify.own","org.freedesktop.NetworkManager.settings.modify.system","org.freedesktop.login1.power-off"].indexOf(a.id)!==-1) return polkit.Result.YES; });' > /etc/polkit-1/rules.d/45-live-network.rules
 chmod 755 /usr/local/bin/* /usr/local/lib/meshtor/*
 chmod 644 /usr/local/lib/meshtor/browser/*
+update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/local/bin/web 200
+update-alternatives --install /usr/bin/gnome-www-browser gnome-www-browser /usr/local/bin/web 200
+python3 -I -c 'import gi; gi.require_version("WebKit2", "4.1"); from gi.repository import WebKit2'
 chmod 700 /usr/local/lib/meshtor/owner
 install -d /usr/share/pixmaps
 for size in 16 32 48 64 128 256; do
@@ -24,6 +28,8 @@ for size in 16 32 48 64 128 256; do
     rsvg-convert -w "$size" -h "$size" /usr/share/icons/hicolor/scalable/apps/meshtor.svg > "$target/meshtor.png"
 done
 ln -s /usr/share/icons/hicolor/128x128/apps/meshtor.png /usr/share/pixmaps/meshtor.png
+sed -e 's/#ff6a1f/#6de4c0/g;s/#ffad55/#a4ffe2/g;s/#ff4517/#32ba9a/g' \
+    /usr/share/icons/hicolor/scalable/apps/meshtor.svg | rsvg-convert -w 128 -h 128 >/usr/share/pixmaps/meshtor-standard.png
 install -d -m 700 -o user -g user /home/user/Downloads /home/user/Documents
 systemctl enable nftables NetworkManager meshtor mesh-tools mesh-pages meshtor-test meshtor-owner getty@tty1
 systemctl set-default graphical.target
@@ -51,3 +57,17 @@ window.inactive.button.close.hover.image.color: #af3e32
 window.inactive.button.close.pressed.image.color: #852c22
 THEME
 sed -i -e 's@<name>Clearlooks</name>@<name>MeshTor</name>@' -e 's@<number>4</number>@<number>1</number>@' -e '/^<applications>$/a\  <application class="MeshHome"><decor>no</decor><position force="yes"><x>center</x><y>center</y></position></application>' /etc/xdg/openbox/rc.xml
+# Keep the original theme and a warm, high-contrast variant on the image.
+cp -a /usr/share/themes/MeshTor /usr/share/themes/MeshTorEmber
+sed -i -e 's/#475057/#241214/g' -e 's/#EFF0F1/#ece4da/g' \
+    -e '/window.inactive.title.bg.color/s/#ece4da/#140a0d/' \
+    -e '/window.inactive.border.color/s/#ece4da/#392329/' \
+    -e '/window.active.border.color/s/#241214/#ff6a1f/' \
+    -e '/window.active.button.\*.hover.image.color/s/#FDFEFF/#ffb35c/' \
+    /usr/share/themes/MeshTorEmber/openbox-3/themerc
+sed 's@<name>MeshTor</name>@<name>MeshTorEmber</name>@' /etc/xdg/openbox/rc.xml >/usr/local/share/meshtor/ember.xml
+sed -e 's/#000000 60/#140a0d 100/g' -e 's/#ffffff 40/#ff6a1f 100/g' \
+    -e 's/#aaaaaa 22/#ff6a1f 25/g' -e 's/#777777 20/#391810 75/g' \
+    -e 's/^rounded = 4/rounded = 0/' -e 's/^task_font_color = .*/task_font_color = #ece4da 100/' \
+    /etc/xdg/tint2/tint2rc >/usr/local/share/meshtor/ember.panel
+fc-cache -f >/dev/null

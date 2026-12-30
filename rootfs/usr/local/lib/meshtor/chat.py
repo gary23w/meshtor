@@ -230,7 +230,7 @@ class Chat:
         self.compose.bind("<Return>", lambda _e: self.send_text())
         self.hint = label(self.main, "Opening a local MeshTor connection…", GOLD, 9, wraplength=570)
         self.hint.pack(side="bottom", fill="x", pady=5)
-        self.text = tk.Text(self.main, bg="#0d1b28", fg=TEXT, wrap="word",
+        self.text = tk.Text(self.main, bg=BG, fg=TEXT, wrap="word",
                             bd=0, padx=15, pady=10, highlightthickness=0,
                             font=(FONT, 11), spacing3=6, state="disabled")
         self.text.pack(fill="both", expand=True)

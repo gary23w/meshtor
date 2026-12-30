@@ -1,16 +1,62 @@
-#!/bin/sh
-export GTK_THEME=Adwaita:dark
-xset -dpms
-if [ -f /etc/meshtor-installed ]; then
-    xset s 600
-    xss-lock -- i3lock -n -c 0a151e &
-else
-    xset s off
-fi
-xsetroot -solid '#0a151e'
-openbox &
-tint2 &
-while :; do
- /usr/local/bin/mesh-home
- sleep 1
-done
+#!/usr/bin/python3 -I
+"""Run the user's desktop and change palettes without restarting the session."""
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, "/usr/local/lib/meshtor")
+import appearance
+import wallpaper
+
+os.environ["GTK_THEME"] = "Adwaita:dark"
+subprocess.run(["xset", "-dpms"])
+if Path("/etc/meshtor-installed").exists():
+    subprocess.run(["xset", "s", "600"])
+    subprocess.Popen(["xss-lock", "--", "i3lock", "-n", "-c", "0a0607"])
+else:
+    subprocess.run(["xset", "s", "off"])
+
+base = Path("/usr/local/share/meshtor")
+runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+config = runtime / "meshtor-openbox.xml"
+panel_config = runtime / "meshtor-tint2.conf"
+wm = panel = launcher = applied = None
+
+
+def replace_file(target, source):
+    temporary = target.with_suffix(".next")
+    temporary.write_bytes(source.read_bytes())
+    temporary.replace(target)
+
+
+# Supervise the session independently of the launcher. Neither a theme switch
+# nor a panel reload should destroy the window that owns the user's focus.
+while True:
+    theme = appearance.read()
+    changed = theme != applied
+    if changed:
+        standard = theme == "Standard"
+        replace_file(config, Path("/etc/xdg/openbox/rc.xml") if standard else base / "ember.xml")
+        replace_file(panel_config, Path("/etc/xdg/tint2/tint2rc") if standard else base / "ember.panel")
+        if standard:
+            subprocess.run(["xsetroot", "-solid", "#0a151e"])
+        else:
+            wallpaper.apply(runtime)
+        applied = theme
+    if wm is None or wm.poll() is not None:
+        wm = subprocess.Popen(["openbox", "--config-file", config])
+    elif changed:
+        try:
+            subprocess.run(["openbox", "--reconfigure"], timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+    if panel is None or panel.poll() is not None:
+        panel = subprocess.Popen(["tint2", "-c", panel_config])
+    elif changed:
+        panel.send_signal(signal.SIGUSR1)
+    if launcher is None or launcher.poll() is not None:
+        launcher = subprocess.Popen(["/usr/local/bin/mesh-home"])
+    time.sleep(0.5)

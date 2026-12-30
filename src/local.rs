@@ -15,6 +15,7 @@ pub(super) fn network(id: Identity) -> Arc<Network> {
         id,
         onion: String::new(),
         peers: Mutex::new(HashMap::new()),
+        changes: tokio::sync::watch::channel(0).0,
         private: true,
         directory: broadcast::channel(1).0,
         inbox: broadcast::channel(64).0,

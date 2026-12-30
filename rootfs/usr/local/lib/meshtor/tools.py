@@ -17,7 +17,7 @@ for i in range(3):
 items = [
     ("Files", "Browse files and downloads", lambda: launch("pcmanfm", str(Path.home()))),
     ("Text editor", "Write notes or scripts", lambda: launch("mousepad")),
-    ("Software", "Search or install with APT", lambda: term("apps", title="Software")),
+    ("Software", "Browsers and Debian packages", lambda: term("apps", title="Software")),
     ("Private network", "Create, join or re-host", lambda: launch("friends")),
     ("Share files", "Open a private group", lambda: launch("share")),
     ("Python 3", "Interactive console", lambda: term("python3", title="Python")),

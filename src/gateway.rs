@@ -19,6 +19,7 @@ use tokio::sync::watch;
 #[derive(Default)]
 struct Zone {
     names: Vec<String>,
+    generation: String,
     web: Option<Client>,
     tools: Option<Client>,
     resolver: Option<Client>,
@@ -57,9 +58,15 @@ pub(super) async fn register(mut s: tokio::net::UnixStream, c: Option<Client>) -
             data.push(b);
         }
         let mut entries = std::str::from_utf8(&data)?.split_ascii_whitespace();
-        let online = match entries.next() {
-            Some("closed") => false,
-            Some("web") if c.is_some() => true,
+        let label = entries.next().unwrap_or_default();
+        let (route, generation) = label.split_once('@').unwrap_or((label, ""));
+        ensure!(
+            generation.is_empty()
+                || (generation.len() == 24 && generation.bytes().all(|v| v.is_ascii_hexdigit()))
+        );
+        let online = match route {
+            "closed" => false,
+            "web" if c.is_some() => true,
             _ => anyhow::bail!("bad zone"),
         };
         let names = entries.map(str::to_owned).collect::<Vec<_>>();
@@ -67,6 +74,7 @@ pub(super) async fn register(mut s: tokio::net::UnixStream, c: Option<Client>) -
         let group = || c.as_ref().filter(|_| online).map(|t| t.isolated_client());
         ZONES.send_replace(Arc::new(Zone {
             names,
+            generation: generation.into(),
             web: group(),
             tools: group(),
             resolver: group(),
@@ -148,7 +156,107 @@ async fn tunnel(s: &mut TcpStream) -> Result<(String, u16)> {
     ensure!(host);
     Ok((name.into(), port.parse()?))
 }
-async fn connect(c: Client, mut s: TcpStream, http: bool) -> Result<()> {
+// A new WebKit session receives its own loopback listener and Arti isolation
+// group. The desktop holds the Unix socket for exactly that session's lifetime.
+// The hostname is local policy, never an identifier sent to a Tor relay.
+static BROWSERS: Semaphore = Semaphore::const_new(8);
+
+#[derive(Clone)]
+enum Proxy {
+    Connect,
+    Socks,
+    Browser { host: Arc<str>, scripts: bool },
+}
+
+impl Proxy {
+    fn permits(&self, name: &str, port: u16) -> bool {
+        if !valid(name) {
+            return false;
+        }
+        if let Self::Browser { host, scripts } = self {
+            let same = name.eq_ignore_ascii_case(host);
+            return match port {
+                443 => {
+                    same || (*scripts
+                        && !name
+                            .to_ascii_lowercase()
+                            .trim_end_matches('.')
+                            .ends_with(".onion"))
+                }
+                80 => same && host.ends_with(".onion"),
+                _ => false,
+            };
+        }
+        matches!(port, 80 | 443)
+    }
+}
+
+fn browser_policy(zone: &Zone, request: &str) -> Result<Proxy> {
+    let mut fields = request.split(' ');
+    let generation = fields.next().unwrap_or_default();
+    ensure!(!generation.is_empty() && zone.generation == generation);
+    let scripts = match fields.next() {
+        Some("strict") => false,
+        Some("scripts") => true,
+        _ => anyhow::bail!("unknown browser policy"),
+    };
+    let host = fields.next().unwrap_or_default();
+    ensure!(fields.next().is_none() && valid(host) && !host.ends_with('.'));
+    Ok(Proxy::Browser {
+        host: Arc::from(host.to_ascii_lowercase()),
+        scripts,
+    })
+}
+
+pub(super) async fn browser(mut owner: tokio::net::UnixStream) -> Result<()> {
+    let _permit = BROWSERS.try_acquire()?;
+    let mut changes = ZONES.subscribe();
+    let zone = changes.borrow_and_update().clone();
+    let Some(client) = &zone.web else {
+        anyhow::bail!("web disabled")
+    };
+    let policy = timeout(Duration::from_secs(2), async {
+        let mut line = Vec::new();
+        loop {
+            let b = owner.read_u8().await?;
+            if b == b'\n' {
+                break;
+            }
+            ensure!(line.len() < 288);
+            line.push(b);
+        }
+        browser_policy(&zone, std::str::from_utf8(&line)?)
+    })
+    .await??;
+    let group = client.isolated_client();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let port = listener.local_addr()?.port();
+    owner.write_all(format!("{port}\n").as_bytes()).await?;
+    let mut streams = tokio::task::JoinSet::new();
+    loop {
+        tokio::select! {
+            biased;
+            _ = changes.changed() => break,
+            _ = owner.read_u8() => break,
+            _ = streams.join_next(), if !streams.is_empty() => (),
+            incoming = listener.accept() => {
+                let (socket, peer) = incoming?;
+                if peer.ip().is_loopback() && streams.len() < 32 {
+                    let client = group.clone();
+                    let mode = policy.clone();
+                    streams.spawn(async move {
+                        let _ = connect(client, socket, mode).await;
+                    });
+                }
+            }
+        }
+    }
+    // Dropping the JoinSet aborts pending connects and established copies.
+    Ok(())
+}
+
+async fn connect(c: Client, mut s: TcpStream, proxy: Proxy) -> Result<()> {
+    let http = matches!(proxy, Proxy::Connect);
     let (name, port) = timeout(Duration::from_secs(8), async {
         if http {
             tunnel(&mut s).await
@@ -157,7 +265,7 @@ async fn connect(c: Client, mut s: TcpStream, http: bool) -> Result<()> {
         }
     })
     .await??;
-    ensure!(valid(&name) && matches!(port, 80 | 443));
+    ensure!(proxy.permits(&name, port));
     let remote = timeout(LIMIT, c.connect((name.as_str(), port))).await;
     let Ok(Ok(stream)) = remote else {
         s.write_all(if http {
@@ -302,7 +410,8 @@ pub async fn run(online: bool, dnsport: u16, socksport: u16, httpport: u16) -> R
                             if port==dnsport {
                                 let _=timeout(LIMIT,tcp_dns(&zone,s)).await;
                             } else if let Some(g)=if port==httpport{&zone.tools}else{&zone.web} {
-                                let _=connect(g.clone(),s,port==httpport).await;
+                                let mode = if port == httpport { Proxy::Connect } else { Proxy::Socks };
+                                let _=connect(g.clone(),s,mode).await;
                             }
                         }=>()
                     }
@@ -351,6 +460,48 @@ mod tests {
         assert!(!mesh("-test.mesh"));
         assert!(mesh("desk-1.mesh"));
     }
+    #[test]
+    fn browser_paths_are_scoped() {
+        let zone = Zone {
+            generation: "current".into(),
+            ..Zone::default()
+        };
+        for line in [
+            "prior strict site.org",
+            "current disabled site.org",
+            "current strict private.mesh",
+            "current strict site.org extra",
+            "current scripts 127.0.0.1",
+        ] {
+            assert!(browser_policy(&zone, line).is_err());
+        }
+        let strict = browser_policy(&zone, "current strict site.org").unwrap();
+        assert!(strict.permits("SITE.ORG", 443));
+        assert!(!strict.permits("tracker.org", 443));
+        assert!(!strict.permits("site.org", 80));
+        let scripts = browser_policy(&zone, "current scripts site.org").unwrap();
+        assert!(scripts.permits("cdn.site.org", 443));
+        for (name, port) in [
+            ("site.org", 80),
+            ("other.onion", 443),
+            ("home.mesh", 443),
+            ("127.0.0.1", 443),
+            ("site.org", 8443),
+        ] {
+            assert!(!scripts.permits(name, port));
+        }
+        let onion = browser_policy(&zone, "current strict site.onion").unwrap();
+        assert!(onion.permits("site.onion", 80));
+        assert!(!onion.permits("other.onion", 80));
+    }
+
+    #[tokio::test]
+    async fn closed_zone_rejects_browser() {
+        let (s, mut owner) = tokio::net::UnixStream::pair().unwrap();
+        assert!(browser(s).await.is_err());
+        assert!(owner.read_u8().await.is_err());
+    }
+
     #[test]
     fn restrict_names_and_dns_grammar() {
         for s in [

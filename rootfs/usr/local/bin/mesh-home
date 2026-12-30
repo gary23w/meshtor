@@ -1,53 +1,84 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 -I
+"""Keyboard and pointer launcher, with one small canvas and local status checks."""
+import os
+import queue
+import socket
+import sys
+import threading
 import tkinter as tk
 from tkinter import messagebox
-import os,socket,threading,queue,signal
-signal.signal(signal.SIGCHLD,signal.SIG_IGN)
-installed=os.path.isfile("/etc/meshtor-installed")
-offline="meshtor.offline" in open("/proc/cmdline").read().split()
-private="meshtor.private" in open("/proc/cmdline").read().split()
-root=tk.Tk(className="MeshHome")
+
+sys.path.insert(0, "/usr/local/lib/meshtor")
+import appearance
+from desk import FONT, launch, palette, term
+
+args = open("/proc/cmdline").read().split()
+installed = os.path.isfile("/etc/meshtor-installed")
+offline = "meshtor.offline" in args
+private = "meshtor.private" in args
+theme = appearance.read()
+BG = palette(theme == "Standard")[0]
+root = tk.Tk(className="MeshHome")
 root.title("MeshTor")
-root.configure(bg="#09131d")
-root.geometry("748x618")
-icon=tk.PhotoImage(file="/usr/share/pixmaps/meshtor.png")
-root.iconphoto(True,icon)
-logo=icon.subsample(3,3)
+root.configure(bg=BG)
 root.resizable(False,False)
 root.protocol("WM_DELETE_WINDOW",root.iconify)
-c=tk.Canvas(root,width=748,height=618,bg="#0a141e",highlightthickness=0)
+scale = min(1.2, (root.winfo_screenwidth()-18)/748, (root.winfo_screenheight()-66)/542)
+scale = min(1,scale) if root.winfo_screenwidth() < 1450 else scale
+c = tk.Canvas(root,width=round(748*scale),height=round(542*scale),bg=BG,highlightthickness=0)
 c.pack()
-white="#edf5fa";quiet="#a5b8c9";mint="#6de4c0";warm="#ffbf74";line="#263c4c"
-def text(x,y,value,size=10,col=white,bold=False,anchor="w"):
-    return c.create_text(x,y,text=value,font=("DejaVu Sans",size,"bold" if bold else "normal"),fill=col,anchor=anchor)
+x = max(0, (root.winfo_screenwidth() - round(748*scale)) // 2 - 3)
+y = max(0, (root.winfo_screenheight() - round(542*scale)) // 2 - 25)
+root.geometry(f"+{x}+{y}")
+actions = []
+active = None
+
+def text(x,y,value,size=13,col=None,bold=False,anchor="w"):
+    return c.create_text(x,y,text=value,font=(HEADING if bold else FONT,-round(size*scale),
+                         "bold" if bold else "normal"),fill=col or TEXT,anchor=anchor)
+
 def disk(x,y,r,color):
-    c.create_oval(x-r,y-r,x+r,y+r,fill=color,outline='')
-def launch(*cmd):
-    os.posix_spawnp(cmd[0],list(cmd),os.environ.copy(),setsid=True)
-def terminal(cmd=None,title="Terminal"):
-    launch("xterm","-title",title,"-fa","DejaVu Sans Mono","-fs","11","-geometry","84x30","-bg","#0e1b28","-fg",white,"-cr",mint,"-T",title,*(["-e",cmd] if cmd else []))
-actions=[]
+    return c.create_oval(x-r,y-r,x+r,y+r,fill=color,outline="")
+
 def hover(bounds,action):
-    x,y,w,h=bounds
-    r=c.create_rectangle(x,y,x+w,y+h,outline="",width=2,fill="")
-    actions.append((x,y,w,h,r,action))
-active=None
-def pointer(e,click=False):
+    x,y,w,h = bounds
+    border = c.create_rectangle(x,y,x+w,y+h,outline="",width=2,fill="")
+    actions.append((x,y,w,h,border,action))
+
+def focus(item):
     global active
-    item=next((a for a in actions if a[0]<=e.x<=a[0]+a[2] and a[1]<=e.y<=a[1]+a[3]),None)
-    if item!=active:
-        if active:c.itemconfigure(active[4],outline="")
-        active=item
-        if active:c.itemconfigure(active[4],outline=mint)
+    if active:
+        c.itemconfigure(active[4],outline="")
+    active = item
+    if active:
+        c.itemconfigure(active[4],outline=MINT)
+
+def pointer(e,click=False):
+    x,y = e.x/scale,e.y/scale
+    item = next((a for a in actions if a[0]<=x<=a[0]+a[2] and a[1]<=y<=a[1]+a[3]),None)
+    if item != active:
+        focus(item)
         c.configure(cursor="hand2" if item else "")
-    if item and click:item[5]()
+    if item and click:
+        item[5]()
+
+def move(delta):
+    focus(actions[(actions.index(active)+delta)%len(actions)] if active else actions[0])
+    return "break"
+
 c.bind("<Motion>",pointer)
 c.bind("<ButtonRelease-1>",lambda e:pointer(e,True))
-c.bind("<Leave>",pointer)
+c.bind("<Leave>",lambda e:focus(None))
+for key,delta in (("Tab",1),("ISO_Left_Tab",-1),("Right",1),("Left",-1),("Down",3),("Up",-3)):
+    root.bind("<"+key+">",lambda e,d=delta:move(d))
+for key in ("Return","space"):
+    root.bind("<"+key+">",lambda e:active and active[5]())
+
 def card(x,name,note,col,kind,cmd):
-    y=244 if kind<=3 else 382
-    c.create_rectangle(x,y,x+220,y+124,fill="#122432",outline=line)
-    a,b=x+32,y+32
+    y=221 if kind<=3 else 335
+    col=col if STANDARD else MINT
+    c.create_rectangle(x,y,x+220,y+102,fill=PANEL,outline=LINE)
+    a,b=x+30,y+29
     if kind==1:
         c.create_oval(a-13,b-13,a+13,b+13,outline=col,width=2)
         c.create_oval(a-6,b-13,a+6,b+13,outline=col,width=1)
@@ -72,52 +103,95 @@ def card(x,name,note,col,kind,cmd):
         c.create_line(a-10,b-1,a-2,b-1,fill=col,width=2)
         c.create_line(a-6,b-5,a-6,b+3,fill=col,width=2)
         disk(a+6,b,2,col);disk(a+10,b-4,2,col)
-    text(x+18,y+76,name,15,white,True);text(x+18,y+106,note,10,quiet)
-    text(x+194,y+28,"↗",15,col,True)
-    hover((x,y,220,124),cmd)
+    text(x+16,y+61,name,19,TEXT,True)
+    text(x+16,y+84,note,13,DIM)
+    text(x+202,y+25,"0"+str(kind),13,col,True,"e")
+    hover((x,y,220,102),cmd)
+    root.unbind(str(kind))
+    root.bind(str(kind),lambda e:cmd())
+
 def helpbox():
     messagebox.showinfo("Connection details",
         "Internets opens your selected front page. A private Internet uses its own .mesh names. Offline boot allows encrypted LAN links only and peers see local addresses.\n\n"
-        "Web uses this device’s built-in Tor proxy. Other mesh members never act as web exits. Use HTTPS. Firefox ESR is not Tor Browser.\n\n"
+        "Web uses this device’s built-in Tor proxy. Other mesh members never act as web exits. Use HTTPS. This WebKit browser lacks Tor Browser’s fingerprinting defenses. Open Tools → Software to install Firefox ESR.\n\n"
         "Global chat is open to all your direct peers. Choose a peer for a direct message. Private networks use a separate code and identity. Anyone with the code can join. Private-only mode disables global discovery.\n\n"
         + ("Files, settings, apps and saved network codes stay on the encrypted disk. Lock the desktop when you step away. Type your login password on the dark screen to return. Shut down to lock the disk. Boot files are readable." if installed else "The live desktop stores session changes in memory. Shut down to discard them. No hard drive installation is required."))
 def power():
     if messagebox.askyesno("Shut down","Shut down and lock the encrypted disk?" if installed else "End this live session and discard its changes?"):
         launch("systemctl","poweroff")
-c.create_image(48,40,image=logo);text(80,38,"MeshTor",18,white,True)
-text(218,40,"INSTALLED" if installed else "LIVE SESSION",9,mint,True)
-text(719,39,"ENCRYPTED DISK · UNLOCKED" if installed else "SESSION IN MEMORY",9,quiet,True,"e")
-c.create_line(28,72,720,72,fill=line)
-c.create_rectangle(28,94,720,232,outline="#284251",fill="#102530")
-lamp=c.create_oval(51,118,62,129,fill=warm,outline="")
-label=text(73,124,"STARTING",9,warm,True)
-state=text(50,161,"Offline LAN" if offline else "Connecting to Tor",18,white,True)
-desc=text(50,202,"Local links only." if offline else "Web and chat wait for a private connection.",10,quiet)
-pts=[(522,148),(576,122),(608,171),(665,134),(689,185),(551,202),(637,208)]
-for a,b in [(0,1),(0,2),(1,2),(1,3),(2,3),(2,4),(2,5),(3,4),(4,6),(5,6),(2,6),(0,5)]:
-    c.create_line(*pts[a],*pts[b],fill="#365768",width=1.6)
-dots=[]
-for a,b in pts:
-    disk(a,b,10,"#193947")
-    dots.append(c.create_oval(a-4,b-4,a+4,b+4,fill="#527486",outline=""))
-card(28,"Internets","Local peer pages" if offline else "Browser and IoT",mint,1,lambda:launch("web"))
-if offline:card(264,"Text editor","Local notes","#89bcff",2,lambda:launch("mousepad"))
-else:card(264,"Chat","Private rooms" if private else "Public and direct","#89bcff",2,lambda:launch("chat"))
-card(500,"Games","Local games" if offline else "Solo and multiplayer",warm,3,lambda:launch("games"))
-if offline:card(28,"Network","Local Wi-Fi or Ethernet","#b8a3fa",4,lambda:terminal("wifi","Network"))
-else:card(28,"Private network","Friends, rooms and files","#b8a3fa",4,lambda:launch("friends"))
-card(264,"Files","Home and downloads","#ffa899",5,lambda:launch("pcmanfm","/home/user"))
-card(500,"Tools","Apps, Python and more","#79dfe8",6,lambda:launch("tools"))
-def button(x,w,title,action):
-    c.create_rectangle(x,530,x+w,571,outline=line,fill="#0e1d2b")
-    text(x+w/2,550,title,10,white,False,"center")
-    hover((x,530,w,41),action)
-button(28,123,"Wi-Fi",lambda:terminal("wifi","Network"))
-button(164,145,"Terminal",lambda:terminal())
-button(322,144 if installed else 195,"How it works",helpbox)
-if installed:button(479,97,"Lock",lambda:launch("xset","s","activate"))
-button(589,131,"Shut down",power)
-text(29,594,"Only local peer links are available. LAN addresses are visible." if offline else "Direct internet access is blocked. Use HTTPS for public sites.",9,quiet)
+
+def switch():
+    try:
+        appearance.write("0rcus" if STANDARD else "Standard")
+    except OSError:
+        messagebox.showerror("Appearance","Could not save your theme.")
+    else:
+        draw(appearance.read())
+
+def draw(name):
+    global theme, STANDARD, active, icon, logo, lamp, label, state, desc, dots
+    global BG, PANEL, LINE, TILE, MINT, GOLD, TEXT, DIM, BLUE, HEADING
+    theme = name
+    STANDARD = name == "Standard"
+    BG, PANEL, LINE, TILE, MINT, GOLD, TEXT, DIM, BLUE, _, HEADING = palette(STANDARD)
+    previous = actions.index(active) if active else None
+    active = None
+    actions.clear()
+    c.delete("all")
+    root.configure(bg=BG)
+    c.configure(bg=BG)
+    icon = tk.PhotoImage(file="/usr/share/pixmaps/meshtor-standard.png" if STANDARD else "/usr/share/pixmaps/meshtor.png")
+    root.iconphoto(True,icon)
+    logo = icon.subsample(max(3,round(3/scale)))
+    c.create_image(48,36,image=logo)
+    text(80,34,"MESHTOR",25,TEXT,True)
+    text(244,36,"ENCRYPTED DISK · UNLOCKED" if installed else "LIVE SESSION",12,MINT,True)
+    text(510,35,"THEME",11,DIM,True)
+    c.create_rectangle(570,16,720,54,outline=LINE,fill=PANEL)
+    text(645,35,"Use "+("0rcus" if STANDARD else "Standard"),14,TEXT,True,"center")
+    c.create_line(28,70,720,70,fill=LINE)
+    c.create_rectangle(28,85,720,206,outline=LINE,fill=PANEL)
+    c.create_rectangle(28,85,31,206,outline="",fill=MINT)
+    lamp=disk(56,110,4,GOLD)
+    label=text(70,110,"STARTING",12,GOLD,True)
+    state=text(51,145,"Offline LAN" if offline else "Connecting to Tor",26,TEXT,True)
+    desc=text(51,180,"Local links only." if offline else "Web and chat wait for a private connection.",13,DIM)
+    pts=[(520,141),(565,104),(609,146),(665,115),(691,168),(558,183),(632,190)]
+    for a,b in [(0,1),(0,2),(1,2),(1,3),(2,3),(2,4),(2,5),(3,4),(4,6),(5,6),(2,6),(0,5)]:
+        c.create_line(*pts[a],*pts[b],fill=LINE,width=2)
+    dots=[]
+    for a,b in pts:
+        disk(a,b,10,TILE)
+        dots.append(disk(a,b,4,DIM))
+    card(28,"Internets","Local peer pages" if offline else "Onion sites and pages",MINT,1,lambda:launch("web"))
+    if offline:card(264,"Text editor","Local notes","#89bcff",2,lambda:launch("mousepad"))
+    else:card(264,"Chat","Private rooms" if private else "Public and direct","#89bcff",2,lambda:launch("chat"))
+    card(500,"Games","Local games" if offline else "Solo and multiplayer",GOLD,3,lambda:launch("games"))
+    if offline:card(28,"Network","Local Wi-Fi or Ethernet","#b8a3fa",4,lambda:term("wifi",title="Network"))
+    else:card(28,"Private network","Friends, rooms and files","#b8a3fa",4,lambda:launch("friends"))
+    card(264,"Files","Home and downloads","#ffa899",5,lambda:launch("pcmanfm","/home/user"))
+    card(500,"Tools","Apps, Python and more","#79dfe8",6,lambda:launch("tools"))
+
+    def button(x,w,title,action):
+        c.create_rectangle(x,454,x+w,494,outline=LINE,fill=TILE)
+        text(x+w/2,474,title,14,TEXT,False,"center")
+        hover((x,454,w,40),action)
+
+    button(28,123,"Wi-Fi",lambda:term("wifi",title="Network"))
+    button(164,145,"Terminal",lambda:term())
+    button(322,144 if installed else 195,"How it works",helpbox)
+    if installed:
+        button(479,97,"Lock",lambda:launch("xset","s","activate"))
+    button(589,131,"Shut down",power)
+    hover((570,16,150,38),switch)
+    text(29,518,"LAN peers see your local IP address." if offline else "Direct internet access is blocked. Use HTTPS for public sites.",12,DIM)
+    text(719,518,"1–6   OPEN APP",12,MINT,True,"e")
+    c.scale("all",0,0,scale,scale)
+    if previous is not None:
+        focus(actions[previous])
+    update_status(last_count)
+
+
 q=queue.Queue()
 def check():
     n=-1
@@ -128,22 +202,50 @@ def check():
         if not os.path.exists("/proc/net/route") or not any(l.split()[1]=="00000000" for l in open('/proc/net/route') if len(l.split())>1):n=-1
     except (OSError,ValueError,IndexError):pass
     q.put(n)
+def update_status(n):
+    color=MINT if n>=0 else GOLD
+    c.itemconfigure(lamp,fill=color)
+    c.itemconfigure(label,text="TOR CONNECTED" if n>=0 else "WAITING FOR TOR",fill=color)
+    c.itemconfigure(state,text=("Connecting to Tor" if n<0 else ("Looking for peers" if n==0 else f"{n} peer"+("s" if n>1 else "")+" connected")))
+    c.itemconfigure(desc,text="Check Wi-Fi or Ethernet. Direct access stays blocked." if n<0 else ("You can browse now. Chat needs a peer." if not n else "Open Internets for pages or Chat for messages."))
+    if offline:
+        c.itemconfigure(state,text="Offline LAN")
+        c.itemconfigure(label,text="LOCAL ONLY")
+        c.itemconfigure(desc,text="Open Internets to host or join a local network.")
+    elif private and n>=0:
+        c.itemconfigure(state,text="Global discovery is off")
+        c.itemconfigure(desc,text="Open Internets to join or create a private network.")
+    for i,d in enumerate(dots):c.itemconfigure(d,fill=MINT if n>=0 and (i==2 or i<min(n+1,7)) else DIM)
+
+
+def collect():
+    global last_count
+    try:
+        count = q.get_nowait()
+    except queue.Empty:
+        root.after(45, collect)
+        return
+    if count != last_count:
+        last_count = count
+        update_status(count)
+    root.after(500 if count < 0 else 1400, refresh)
+
+
 def refresh():
-    if not q.empty():
-        n=q.get()
-        color=mint if n>=0 else warm
-        c.itemconfigure(lamp,fill=color)
-        c.itemconfigure(label,text="TRANSPORT READY" if n>=0 else "OFFLINE",fill=color)
-        c.itemconfigure(state,text=("Connecting to Tor" if n<0 else ("Looking for peers" if n==0 else f"{n} peer"+("s" if n>1 else "")+" connected")))
-        c.itemconfigure(desc,text="Check Wi-Fi or Ethernet. Direct access stays blocked." if n<0 else ("Open Internets to browse or create a network." if not n else "Open Internets for pages or Chat for messages."))
-        if offline:
-            c.itemconfigure(state,text="Offline LAN")
-            c.itemconfigure(label,text="LOCAL ONLY")
-            c.itemconfigure(desc,text="Open Internets to host or join a local network.")
-        elif private and n>=0:
-            c.itemconfigure(state,text="Global discovery is off")
-            c.itemconfigure(desc,text="Open Internets to join or create a private network.")
-        for i,d in enumerate(dots):c.itemconfigure(d,fill=mint if n>=0 and (i==2 or i<min(n+1,7)) else "#527486")
-    threading.Thread(target=check,daemon=True).start()
-    root.after(2200,refresh)
-refresh();root.mainloop()
+    if not offline:
+        threading.Thread(target=check, daemon=True).start()
+        root.after(45, collect)
+
+
+def watch_theme():
+    selected = appearance.read()
+    if selected != theme:
+        draw(selected)
+    root.after(450, watch_theme)
+
+
+last_count = -1
+draw(theme)
+watch_theme()
+refresh()
+root.mainloop()

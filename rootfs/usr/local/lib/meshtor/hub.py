@@ -108,7 +108,7 @@ class Hub:
         try:
             if not self.zone:
                 self.zone = Stream(self.control, "ZONE")
-            route = "web" if self.web() else "closed"
+            route = "web@" + self.generation if self.web() else "closed"
             names = [pages.HOME, *scope[2]] if doc else []
             self.zone.sock.sendall((" ".join([route, *names]) + "\n").encode())
             if self.zone.sock.recv(3, socket.MSG_WAITALL) != b"OK\n":

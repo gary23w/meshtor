@@ -1,0 +1,135 @@
+[
+  {
+    "name": "DuckDuckGo",
+    "category": "Search",
+    "description": "Web search",
+    "url": "https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/",
+    "source": "https://archive.torproject.org/websites/lists.torproject.org/pipermail/tor-commits/2021-July/223666.html"
+  },
+  {
+    "name": "The Guardian",
+    "category": "News",
+    "description": "Independent reporting",
+    "url": "https://www.guardian2zotagl6tmjucg3lrhxdk4dw3lhbqnkvvkywawy3oqfoprid.onion/",
+    "source": "https://www.theguardian.com/help/insideguardian/2022/may/30/guardian-launches-tor-onion-service"
+  },
+  {
+    "name": "Proton Mail",
+    "category": "Mail",
+    "description": "Email and accounts",
+    "url": "https://protonmailrmez3lotccipshtkleegetolb73fuirgj7r4o4vfu7ozyd.onion/",
+    "source": "https://proton.me/tor"
+  },
+  {
+    "name": "Tor Project",
+    "category": "Guides",
+    "description": "Browser and privacy tools",
+    "url": "http://2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion/",
+    "source": "https://onion.torproject.org"
+  },
+  {
+    "name": "Deutsche Welle",
+    "category": "News",
+    "description": "International news",
+    "url": "https://www.dwnewsgngmhlplxy6o2twtfgjnrnjxbegbwqx6wnotdhkzt562tszfid.onion/",
+    "source": "https://uncensored.dw.com"
+  },
+  {
+    "name": "Riseup",
+    "category": "Mail",
+    "description": "Email and group tools",
+    "url": "http://vww6ybal4bd7szmgncyruucpgfkqahzddi37ktceo3ah7ngmcopnpyyd.onion/",
+    "source": "https://riseup.net/security/network-security/tor"
+  },
+  {
+    "name": "Debian",
+    "category": "Software",
+    "description": "Linux and documentation",
+    "url": "http://5ekxbftvqg26oir5wle3p27ax3wksbxcecnm6oemju7bjra2pn26s3qd.onion/",
+    "source": "https://onion.debian.org"
+  },
+  {
+    "name": "Tor Support",
+    "category": "Guides",
+    "description": "Connection troubleshooting",
+    "url": "http://rzuwtpc4wb3xdzrj3yeajsvm3fkq4vbeubm2tdxaqruzzzgs5dwemlad.onion/",
+    "source": "https://onion.torproject.org"
+  },
+  {
+    "name": "Onion directory",
+    "category": "Search",
+    "description": "Official Tor services",
+    "url": "http://xao2lxsmia2edq2n5zxg6uahx6xox2t7bfjw6b5vdzsxi7ezmqob6qid.onion/",
+    "source": "https://onion.torproject.org"
+  },
+  {
+    "name": "Debian services",
+    "category": "Search",
+    "description": "Debian onion directory",
+    "url": "http://jvgypgbnfyvfopg5msp6nwr2sl2fd6xmnguq35n7rfkw3yungjn2i4yd.onion/",
+    "source": "https://onion.debian.org"
+  },
+  {
+    "name": "Tor Blog",
+    "category": "News",
+    "description": "New releases and research",
+    "url": "http://pzhdfe7jraknpj2qgu5cz2u3i4deuyfwmonvzu5i3nyw4t4bmg7o5pad.onion/",
+    "source": "https://onion.torproject.org"
+  },
+  {
+    "name": "Riseup Lists",
+    "category": "Mail",
+    "description": "Mailing lists",
+    "url": "http://7sbw6jufrirhyltzkslhcmkik4z7yrsmbpnptyritvz5nhbk35hncsqd.onion/",
+    "source": "https://riseup.net/security/network-security/tor"
+  },
+  {
+    "name": "Tor Metrics",
+    "category": "Software",
+    "description": "Network data and graphs",
+    "url": "http://hctxrvjzfpvmzh2jllqhgvvkoepxb4kfzdjm6h7egcwlumggtktiftid.onion/",
+    "source": "https://onion.torproject.org"
+  },
+  {
+    "name": "Tor Community",
+    "category": "Guides",
+    "description": "Events and contributions",
+    "url": "http://xmrhfasfg5suueegrnc4gsgyi2tyclcy5oz7f5drnrodmdtob6t2ioyd.onion/",
+    "source": "https://onion.torproject.org"
+  },
+  {
+    "name": "Debian Manuals",
+    "category": "Guides",
+    "description": "Command reference",
+    "url": "http://cuhebenhpxdqskoodifdh5w7dkufya5xwaa3luci7252fc6hwo2dmjid.onion/",
+    "source": "https://onion.debian.org"
+  },
+  {
+    "name": "Tor GitLab",
+    "category": "Software",
+    "description": "Source and development",
+    "url": "http://eweiibe6tdjsdprb4px6rqrzzcsi22m4koia44kc5pcjr7nec2rlxyad.onion/",
+    "source": "https://onion.torproject.org"
+  },
+  {
+    "name": "Tor Forum",
+    "category": "Guides",
+    "description": "Discussions and support",
+    "url": "https://v236xhqtyullodhf26szyjepvkbv6iitrhjgrqj4avaoukebkk6n6syd.onion/",
+    "source": "https://onion.torproject.org"
+  },
+  {
+    "name": "Debian Bits",
+    "category": "News",
+    "description": "Community updates",
+    "url": "http://xpsuwzyljwcmk3vmurhw5ryvi66azdexzdabng5bqu56r6xc35puyeyd.onion/",
+    "source": "https://onion.debian.org"
+  },
+  {
+    "name": "Onion Services",
+    "category": "Guides",
+    "description": "How onion sites work",
+    "url": "http://ttevhjjsjxz6uqqcjkbig5cycd7n7xv7cmd6f5fcvrqaaa7f3bj36wad.onion/",
+    "source": "https://onion.torproject.org"
+  }
+]

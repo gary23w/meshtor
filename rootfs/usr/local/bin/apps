@@ -2,7 +2,9 @@
 # Installed owners use their login password. Live owners set a temporary root password.
 set -u
 printf '\nMeshTor Software\n\n'
-printf 'Packages use the local Tor proxy and Debian archive signatures.\n'
+printf 'MeshTor Web is included. Open Internets for HTTPS and onion sites.\n'
+printf 'Debian packages use MeshTor and signed catalogs. Choose a Tor Internet with web access.\n'
+printf 'Firefox ESR is optional. Neither browser provides all Tor Browser protections.\n'
 if [[ -f /etc/meshtor-installed ]]; then
     printf 'Apps stay on this disk. Use your login password. Only install trusted packages.\n\n'
     admin() { sudo -- "$@"; }
@@ -10,13 +12,14 @@ elif grep -qw meshtor.owner /proc/cmdline; then
     printf 'Changes live in memory until shutdown. Use only trusted packages.\n\n'
     admin() { su --login root --command "$(printf '%q ' "$@")"; }
 else
-    printf 'To install packages, boot the Owner session and set a root password.\n'
+    printf 'To add a browser, restart in Owner session and set a temporary root password.\n'
+    printf 'Then open Tools > Software > 5. Use an encrypted installation to keep apps.\n'
     printf 'Python, editor, file manager and games are already available.\n'
     read -r -p 'Press Enter to close. ' _
     exit
 fi
 while true; do
-    printf '\n  1   Refresh catalog\n  2   Search packages\n  3   Install one package\n  4   Show memory and storage\n  q   Close\n\n'
+    printf '\n  1   Refresh catalog\n  2   Search packages\n  3   Install one package\n  4   Show memory and storage\n  5   Install Firefox ESR through MeshTor\n  q   Close\n\n'
     read -r -p 'Choose an action   ' action || exit
     case "$action" in
         1) admin /usr/bin/apt-get update --error-on=any ;;
@@ -29,6 +32,11 @@ while true; do
                admin /usr/bin/apt install -- "$pkg"
            else echo 'Invalid package name.'; fi ;;
         4) free -h; df -h / ;;
+        5) if admin /usr/bin/apt-get update --error-on=any && admin /usr/bin/apt install -- firefox-esr && command -v firefox-esr >/dev/null; then
+               printf 'Run firefox-esr in Terminal. Its proxy and private browsing policies are preconfigured.\n'
+           else
+               printf 'Installation incomplete. Check Tor and web access on this Internet.\n'
+           fi ;;
         q|Q) exit ;;
     esac
 done

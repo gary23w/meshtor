@@ -9,11 +9,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import appearance
 import pages
 from hub import BAD_DATA, Hub
 
 STATIC = Path(__file__).resolve().parent / "browser"
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+         "/display.ttf": ("../../../share/fonts/meshtor/ChakraPetch-Bold.ttf", "font/ttf"),
+         "/labels.ttf": ("../../../share/fonts/meshtor/Rajdhani-SemiBold.ttf", "font/ttf"),
+         "/globe.js": ("globe.js", "text/javascript"), "/sites.json": ("sites.json", "application/json"),
          "/theme.css": ("theme.css", "text/css"), "/mark.svg": ("mark.svg", "image/svg+xml")}
 
 
@@ -67,7 +71,7 @@ class Handler(BaseHTTPRequestHandler):
             "Referrer-Policy": "same-origin", "Cross-Origin-Resource-Policy": "same-origin",
             "Cross-Origin-Opener-Policy": "same-origin", "X-Frame-Options": "DENY",
             "Content-Security-Policy": "default-src 'none'; connect-src 'self'; "
-            "img-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; "
+            "font-src 'self'; img-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; "
             "base-uri 'none'; form-action 'none'; object-src 'none'"
         }.items():
             self.send_header(k, v)
@@ -104,7 +108,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(413)
             data = json.loads(self.rfile.read(size))
             if data["action"] == "state":
-                return self.json(self.server.hub.state())
+                return self.json(dict(self.server.hub.state(), theme=appearance.read()))
+            if data["action"] == "appearance":
+                try:
+                    appearance.write(data["theme"])
+                except OSError:
+                    return self.json({"error": "Could not save the desktop theme."}, 500)
+                return self.json({"theme": appearance.read()})
             if data["action"] == "addresses":
                 return self.json({"ips": addresses() if self.server.hub.offline else []})
             self.json(self.server.hub.change(data))

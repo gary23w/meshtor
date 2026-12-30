@@ -4,74 +4,96 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="request-key" content="__REQUEST_KEY__">
-<title>Internets · MeshTor</title>
+<title>MeshTor · Internets</title>
 <link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/theme.css">
+<script defer src="/globe.js"></script>
 <script defer src="/app.js"></script>
 </head>
 <body>
 <header>
-  <div class="brand"><img width="33" height="33" src="/mark.svg" alt="">MeshTor</div>
-  <form id="address" autocomplete="off">
-    <button type="button" id="home" title="Front page" aria-label="Front page"><svg viewBox="0 0 24 24"><path d="M3 11 12 3l9 8v10h-6v-7H9v7H3z"/></svg></button>
-    <input id="location" aria-label="Open a private .mesh page" maxlength="37" placeholder="Open a .mesh page" spellcheck="false">
-    <button aria-label="Open page"><svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
-  </form>
-  <button id="settings" title="Personal settings"><svg viewBox="0 0 24 24"><path d="M3 7h8m6 0h4M3 17h3m6 0h9"/><circle cx="14" cy="7" r="3"/><circle cx="9" cy="17" r="3"/></svg>Settings</button>
+  <div class="wrap bar">
+    <button id="home" aria-label="Front page"><img width="34" height="32" src="/mark.svg" alt="">MESH<b>TOR</b></button>
+    <nav aria-label="Shortcuts">
+      <a id="toSites" href="#library">Onion library</a>
+      <a id="toPeers" href="#directory">Discover</a>
+      <button id="about">Privacy</button>
+    </nav>
+    <button id="settings" title="Personal settings" aria-label="Personal settings"><svg viewBox="0 0 24 24"><path d="M3 7h8m6 0h4M3 17h3m6 0h9"/><circle cx="14" cy="7" r="3"/><circle cx="9" cy="17" r="3"/></svg></button>
+  </div>
 </header>
-<div class="shell">
-  <aside>
-    <div class="eyebrow">My Internets</div>
-    <nav id="switcher" aria-label="My Internets"></nav>
-    <div class="actions">
-      <button class="primary" id="create"><b>+</b> Create Internet</button>
-      <button id="join">Join by invitation</button>
-    </div>
-    <div class="sidefoot">
-      <div id="transport">Starting MeshTor…</div>
-      <p id="policy"></p>
-      <button class="link" id="about">Privacy &amp; connections ↗</button>
-    </div>
-  </aside>
-  <main>
-    <div id="notice" role="status" hidden></div>
-    <div class="crumb"><span id="section">Front page</span><span id="status"></span></div>
-    <section id="hero">
-      <svg class="map" viewBox="0 0 340 245" fill="none" aria-hidden="true">
-        <defs><pattern id="stars" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".9" fill="currentColor" opacity=".32"/></pattern></defs>
-        <rect x="0" width="340" height="245" fill="url(#stars)"/>
-        <g stroke="currentColor" stroke-width="1.2" transform="rotate(-24 193 122)">
-          <ellipse cx="193" cy="122" rx="146" ry="43" stroke-dasharray="3 5" opacity=".7"/>
-          <circle cx="193" cy="122" r="90" opacity=".25"/>
-          <circle cx="193" cy="122" r="78"/>
-          <g opacity=".46">
-            <ellipse cx="193" cy="122" rx="54" ry="78"/><ellipse cx="193" cy="122" rx="21" ry="78"/>
-            <ellipse cx="193" cy="122" rx="78" ry="31"/>
-            <path d="M115 122h156M130 76Q193 113 256 76M130 168Q193 131 256 168"/>
-          </g>
-          <path d="m80 149 65-61 48 34 45-58 26 89-71-31-39 69-9-103 93-24M154 191l110-38 46-56" opacity=".86"/>
-          <g fill="currentColor"><circle cx="80" cy="149" r="4"/><circle cx="145" cy="88" r="5"/>
-          <circle cx="193" cy="122" r="6"/><circle cx="238" cy="64" r="5"/><circle cx="264" cy="153" r="5"/>
-          <circle cx="154" cy="191" r="4"/><circle cx="310" cy="97" r="3.5"/></g>
-          <circle cx="193" cy="122" r="12"/><circle cx="80" cy="149" r="9" opacity=".4"/>
-        </g>
-      </svg>
+<main>
+  <div id="notice" role="status" hidden></div>
+  <section id="hero">
+    <div class="wrap stage">
+      <canvas width="1080" height="620" id="globe" aria-hidden="true"></canvas>
       <div class="copy">
-        <div id="kind" class="eyebrow">MeshTor</div>
+        <div class="eyebrow" id="kind">MeshTor OS</div>
         <h1 id="title">Internets</h1>
         <p id="intro">Opening your front page…</p>
-        <div id="tools"></div>
+        <div class="actions">
+          <button class="primary" id="create"><b aria-hidden="true">+</b> Create Internet</button>
+          <button id="join">Join by invitation</button>
+          <div id="tools"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <div class="strip">
+    <div class="wrap connections">
+      <div id="transport">Connecting…</div>
+      <span id="status"></span>
+      <span id="policy"></span>
+      <label id="networks">My Internets
+        <select id="switcher" aria-label="My Internets"></select>
+      </label>
+    </div>
+  </div>
+  <div class="wrap body">
+    <div id="privateNav" hidden>
+      <span id="section"></span>
+      <form id="address" autocomplete="off">
+        <input id="location" aria-label="Open a private .mesh page" maxlength="37" placeholder="Open a .mesh page" spellcheck="false">
+        <button aria-label="Open page">Go →</button>
+      </form>
+    </div>
+    <div id="pages"></div>
+    <section id="library" hidden>
+      <div class="heading">
+        <h2>Onion library<span id="total"></span></h2>
+        <label class="search">
+          <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          <input type="search" id="filter" aria-label="Filter onion sites" placeholder="Find a site" autocomplete="off" spellcheck="false" maxlength="90">
+          <kbd>/</kbd>
+        </label>
+      </div>
+      <div class="categories" role="group" aria-label="Filter by category" id="categories"></div>
+      <p id="gate"></p>
+      <div id="sites"></div>
+      <div class="more">
+        <button class="link" id="expand"></button>
+        <button class="link" id="safety">How to check a site ↗</button>
       </div>
     </section>
-    <div id="pages"></div>
     <section id="directory">
       <div class="heading"><h2>Discover Internets</h2><span id="count"></span></div>
       <div id="list"></div>
     </section>
     <footer id="hint"></footer>
-  </main>
-</div>
-<dialog id="popup">
+  </div>
+</main>
+<dialog id="destination" aria-labelledby="publisher">
+  <div class="heading">
+    <span class="eyebrow">Onion address</span>
+    <button id="dismiss" aria-label="Close">×</button>
+  </div>
+  <h2 id="publisher"></h2>
+  <code id="full"></code>
+  <p id="source"></p>
+  <p id="route"></p>
+  <button id="visit" class="primary">Open via Tor ↗</button>
+</dialog>
+<dialog id="popup" aria-labelledby="caption">
   <form id="editor" autocomplete="off">
     <div class="heading"><h2 id="caption"></h2><button type="button" id="close" aria-label="Close">×</button></div>
     <div id="fields"></div>

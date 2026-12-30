@@ -1,3 +1,2 @@
 #!/bin/sh
-if [ "$#" = 0 ]; then set -- http://127.0.0.1:9173/; fi
-exec firefox-esr --private-window "$@"
+exec /usr/bin/python3 -I /usr/local/lib/meshtor/web.py "$@"

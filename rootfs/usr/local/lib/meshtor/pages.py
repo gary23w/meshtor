@@ -17,10 +17,10 @@ PROFILE = "internets.json"
 COLORS = ("mint", "sky", "amber", "lilac")
 HOME = "home.mesh"
 MAX_PAGES = 16
-GLOBAL = {"title": "Global", "intro": "Explore Internets shared by your peers or start one of your own.",
-          "color": "mint", "pages": {}, "version": 1}
+GLOBAL = {"title": "Global", "intro": "Start your own Internet, join friends or browse onion sites.",
+          "color": "amber", "pages": {}, "version": 1}
 LOCAL = dict(GLOBAL, title="Offline LAN", intro="Create an Internet or join a host on this local network. Peers can see local IP addresses.")
-PRIVATE = dict(GLOBAL, title="Private", intro="Create an unlisted Internet or use an invitation. Global discovery is off.")
+PRIVATE = dict(GLOBAL, title="Private", intro="Global is off. Create a private Internet or use an invitation.")
 
 
 class Problem(ValueError):

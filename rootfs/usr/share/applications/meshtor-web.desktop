@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=MeshTor Web
+Comment=Browse private Internets, onion sites and HTTPS
+Icon=meshtor
+Exec=/usr/local/bin/web %u
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=MeshTorWeb

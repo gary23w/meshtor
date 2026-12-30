@@ -1,0 +1,69 @@
+// Optional offline interaction test. Run tools/wireframe.py first.
+const { chromium } = require("playwright-core");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+async function test() {
+  const browser = await chromium.launch({executablePath:process.env.CHROME,headless:true});
+  try {
+    const page = await browser.newPage({reducedMotion:"reduce"});
+    const errors = [], requests = [];
+    page.on("pageerror",e => errors.push(e.message));
+    page.on("request",r => { if (!r.url().startsWith("file:")) requests.push(r.url()); });
+    await page.context().setOffline(true);
+    const ui = path.resolve(__dirname,"../out/meshtor-wireframe.html");
+    await page.goto(pathToFileURL(ui).href);
+    page.setDefaultTimeout(2500);
+    await page.waitForSelector(".site");
+    assert.equal(await page.locator("body").getAttribute("data-theme"),"0rcus");
+    for (const [width,height] of [[1280,800],[800,540],[360,740],[320,568]]) {
+      await page.setViewportSize({width,height});
+      await page.evaluate(()=>document.fonts.ready);
+      const overflow = await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
+      assert.equal(overflow,0,`Overflow at ${width}`);
+      if (width===1280 || width===360)
+        await page.screenshot({path:path.resolve(__dirname,"../out/page-"+width+".png")});
+    }
+    await page.setViewportSize({width:1100,height:700});
+    await page.keyboard.press("/");
+    await page.keyboard.type("duck");
+    assert.equal(await page.locator(".site").count(),1);
+    await page.click(".site");
+    assert.match(await page.textContent("#full"),/^https:\/\/duckduckgo.*\.onion\//);
+    await page.click("#visit");
+    assert.equal(page.context().pages().length,1);
+    await page.fill("#filter","");
+    await page.click("#expand");
+    assert.equal(await page.locator(".site").count(),19);
+    await page.click("#categories button:text-is('News')");
+    assert.equal(await page.locator(".site").count(),4);
+    await page.click("#palette");
+    await page.waitForSelector('body[data-theme="Standard"]');
+    await page.selectOption("#switcher","local");
+    await page.waitForSelector('body[data-page="private"]');
+    await page.click(".site >> nth=0");
+    assert.equal(await page.isDisabled("#visit"),true);
+    await page.click("#dismiss");
+    await page.fill("#location","garden.mesh");
+    await page.press("#location","Enter");
+    assert.match(await page.textContent("#intro"),/Soil/);
+    await page.selectOption("#demoMode","offline");
+    await page.waitForSelector("#library",{state:"hidden"});
+    assert.equal(await page.isVisible("#directory"),false);
+    await page.selectOption("#demoMode","private");
+    await page.waitForSelector("#library");
+    assert.equal(await page.isVisible("#directory"),false);
+    await page.click("#create");
+    await page.fill('[name="title"]',"Test network");
+    await page.click("#apply");
+    await page.waitForSelector('body[data-page="private"]');
+    assert.equal(await page.textContent("#title"),"Test network");
+    assert.deepEqual(requests,[]);
+    assert.deepEqual(errors,[]);
+    console.log("Desktop, compact layouts, theme switch, library, private pages and LAN controls passed. No external requests.");
+  } finally {
+    await browser.close();
+  }
+}
+test().catch(error=>{console.error(error);process.exitCode=1;});

@@ -50,17 +50,26 @@ pub(super) async fn connections(
     let mut streams = Box::pin(tor_hsservice::handle_rend_requests(requests));
     let mut jobs = JoinSet::new();
     let mut dialing = std::collections::HashSet::new();
-    let mut interval = tokio::time::interval(Duration::from_secs(2));
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut recent = HashMap::new();
+    let mut next_dial = tokio::time::Instant::now();
     loop {
         tokio::select! {
             Some(result)=jobs.join_next(),if !jobs.is_empty()=>{
                 if let Ok(Some(name))=result{dialing.remove(&name);}
             }
-            _=interval.tick()=>{
-                let Ok((expected,o))=hints.try_recv() else{continue};
-                if !onion(&o) || o==n.onion || n.peers.lock().unwrap().values().any(|p|p.onion==o)
+            Some((expected,o))=async {
+                tokio::time::sleep_until(next_dial).await;
+                hints.recv().await
+            }, if jobs.len().saturating_sub(n.count())<3 => {
+                let now=tokio::time::Instant::now();
+                recent.retain(|_,until| *until>now);
+                if n.count()>=MAX || !onion(&o) || o==n.onion || recent.contains_key(&o)
+                    || n.peers.lock().unwrap().values().any(|p|p.onion==o)
                     || !dialing.insert(o.clone()){continue}
+                // Untrusted suggestions are bounded by the queue, the shared
+                // semaphore, the launch rate and a per-address cooldown.
+                next_dial=now+Duration::from_millis(750);
+                recent.insert(o.clone(),now+Duration::from_secs(6));
                 let node=n.clone();
                 jobs.spawn(async move{let _=node.dial(expected,o.clone()).await;Some(o)});
             }
@@ -255,6 +264,7 @@ pub(super) async fn room(c: Client, mut sock: UnixStream) -> Result<()> {
         id: Identity::generate().in_network(&psk),
         onion,
         peers: Mutex::new(HashMap::new()),
+        changes: tokio::sync::watch::channel(0).0,
         directory: broadcast::channel(1).0,
         inbox: broadcast::channel(64).0,
         private: true,
