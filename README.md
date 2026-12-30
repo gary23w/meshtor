@@ -16,6 +16,10 @@ MeshTor OS 0.5.0 · Debian 13 · MeshTor engine 0.5.0 · Live session or encrypt
 >
 > **This release has no independent security audit.** The ISO is unsigned. MeshTor Web uses WebKitGTK and a separate Tor isolation group for each site session. For high-risk browsing, read the [Tor Project's warning about other browsers](https://support.torproject.org/tor-browser/security/using-tor-with-other-browsers/) before relying on this system.
 
+## Working tree preview
+
+The [0.6.0 desktop preview](docs/frontier-preview.md) adds a searchable keyboard launcher, offline coding and game starters, an owner-approved software catalog, file verification, screen reader support and a lighter MeshTor Web. The browser defers automatic images and offers an optional text-only view. The preview guide includes the measured page loads and limitations. The 0.5.0 download and the release instructions below still describe the published version.
+
 ## What’s new in 0.5.0
 
 MeshTor Web replaces Firefox ESR as the default browser. Websites start with scripts off. The new desktop includes two themes, a local onion library and faster status updates. Global discovery checks two introductions independently and handles simultaneous connections between peers.
