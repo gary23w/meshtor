@@ -92,6 +92,8 @@ def verified(view, name):
             return json.loads(data).get("IsTor") is True
         except (ValueError, AttributeError):
             return False
+    if name == "project":
+        return view.get_uri().startswith("https://www.torproject.org/") and b"Tor Project" in data
     if name == "onion":
         return ".onion/" in view.get_uri() and b"Tor Project" in data
     return b"Example Domain" in data
@@ -138,6 +140,13 @@ def bench(cls, label, onion):
         b.window.destroy()
         return
     report(label + "-portal-ms", round(1000 * (clock() - start)), *memory())
+    if "--controls" in sys.argv:
+        b.toggle.set_active(False)
+        protections(b, live=True)
+        b.home()
+        b.window.destroy()
+        settle(.5)
+        return
     latency.clear()
     success = 0
     for name, url in [("example", "https://example.com/"),
@@ -166,9 +175,11 @@ def bench(cls, label, onion):
     settle(.5)
 
 
-def protections(b):
-    url = "https://example.com/"
-    if not load(b, "probe", "example", url):
+def protections(b, live=False):
+    # Keep the original example-domain regression test. A separate pass
+    # checks these controls on hosts with independent positive Tor markers.
+    name, url = ("tor", "https://check.torproject.org/api/ip") if live else ("example", "https://example.com/")
+    if not load(b, "probe", name, url):
         return
     first = b.site.get_context()
     settings = b.site.get_settings()
@@ -181,7 +192,7 @@ def protections(b):
     b.site.load_html("<title>safe</title><script>document.title='unsafe'</script>", url)
     settle(.5)
     report("inert", int(b.site.get_title() == "safe"))
-    if not load(b, "enabled", "example", url, lambda: b.restart(True)):
+    if not load(b, "enabled", name, url, lambda: b.restart(True)):
         return
     report("replacement", int(first != b.site.get_context() and b.scripts))
     del first
@@ -206,16 +217,17 @@ def protections(b):
                *[int(v == "true") for v in values[:5]], int(values[-1] in ("fresh", "off")))
 
     fixture()
-    if not load(b, "reset", "example", url, lambda: b.restart(False)):
+    if not load(b, "reset", name, url, lambda: b.restart(False)):
         return
     report("reset-default", int(not b.scripts))
-    if not load(b, "reenabled", "example", url, lambda: b.restart(True)):
+    if not load(b, "reenabled", name, url, lambda: b.restart(True)):
         return
     fixture()
     # Keep the URL private. Compare the new session after crossing origins.
-    if not load(b, "switch", "example", "https://example.org/"):
+    other, host = ("project", "www.torproject.org") if live else ("example", "example.org")
+    if not load(b, "switch", other, "https://" + host + "/"):
         return
-    report("switch-default", int(not b.scripts and b.scope[1] == "example.org"))
+    report("switch-default", int(not b.scripts and b.scope[1] == host))
     # Force a local connection refusal at the first navigation. Restore
     # exactly the same isolated proxy and check that Reload retries the URL.
     b.interrupt = True
@@ -225,7 +237,7 @@ def protections(b):
     b.interrupt = False
     b.site.get_context().get_website_data_manager().set_network_proxy_settings(
         WK.NetworkProxyMode.CUSTOM, WK.NetworkProxySettings.new(b.proxy, []))
-    load(b, "retry", "example", url, b.reload)
+    load(b, "retry", name, url, b.reload)
     # A routine HTTPS host redirect must move to the destination's group.
     b.open("https://torproject.org/")
     redirect = wait(lambda: b.site and not b.site.is_loading() and not b.pending

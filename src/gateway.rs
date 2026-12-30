@@ -6,7 +6,7 @@ use std::{net::IpAddr, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream, UdpSocket},
-    sync::Semaphore,
+    sync::{oneshot, Semaphore},
     time::timeout,
 };
 use tokio_util::compat::FuturesAsyncReadCompatExt;
@@ -165,7 +165,11 @@ static BROWSERS: Semaphore = Semaphore::const_new(8);
 enum Proxy {
     Connect,
     Socks,
-    Browser { host: Arc<str>, scripts: bool },
+    Browser {
+        host: Arc<str>,
+        scripts: bool,
+        first_port: Option<u16>,
+    },
 }
 
 impl Proxy {
@@ -181,7 +185,7 @@ impl Proxy {
         if !valid(name) {
             return false;
         }
-        if let Self::Browser { host, scripts } = self {
+        if let Self::Browser { host, scripts, .. } = self {
             let same = name.eq_ignore_ascii_case(host);
             return match port {
                 443 => {
@@ -209,11 +213,106 @@ fn browser_policy(zone: &Zone, request: &str) -> Result<Proxy> {
         _ => anyhow::bail!("unknown browser policy"),
     };
     let host = fields.next().unwrap_or_default();
+    // Only a submitted navigation supplies a port. A policy-only request
+    // (including sign-in and diagnostic probes) makes no remote connection.
+    let first_port = match fields.next() {
+        None => None,
+        Some("443") => Some(443),
+        Some("80") if host.to_ascii_lowercase().ends_with(".onion") => Some(80),
+        _ => anyhow::bail!("invalid first port"),
+    };
     ensure!(fields.next().is_none() && valid(host) && !host.ends_with('.'));
     Ok(Proxy::Browser {
         host: Arc::from(host.to_ascii_lowercase()),
         scripts,
+        first_port,
     })
+}
+
+type Delivery = oneshot::Sender<Option<arti_client::DataStream>>;
+
+#[derive(Clone)]
+struct FirstStream {
+    host: Arc<str>,
+    port: u16,
+    claim: Arc<std::sync::Mutex<Option<oneshot::Sender<Delivery>>>>,
+}
+
+impl FirstStream {
+    fn take(
+        &self,
+        name: &str,
+        port: u16,
+    ) -> Option<oneshot::Receiver<Option<arti_client::DataStream>>> {
+        if self.port != port || !self.host.eq_ignore_ascii_case(name) {
+            return None;
+        }
+        let sender = self.claim.lock().ok()?.take()?;
+        let (tx, rx) = oneshot::channel();
+        sender.send(tx).ok()?;
+        Some(rx)
+    }
+}
+
+async fn dial(c: &Client, proxy: &Proxy, name: &str, port: u16) -> Option<arti_client::DataStream> {
+    timeout(LIMIT, async {
+        if proxy.optimistic_https(name, port) {
+            let mut prefs = arti_client::StreamPrefs::new();
+            prefs.optimistic();
+            c.connect_with_prefs((name, port), &prefs).await
+        } else {
+            c.connect((name, port)).await
+        }
+    })
+    .await
+    .ok()?
+    .ok()
+}
+
+// Overlap Tor setup with renderer startup inside the same revocable
+// isolation group. One ticket, one exact host and port, no request replay.
+fn prepare_first(
+    tasks: &mut tokio::task::JoinSet<()>,
+    group: Client,
+    policy: Proxy,
+) -> Option<FirstStream> {
+    let Proxy::Browser {
+        host,
+        first_port: Some(port),
+        ..
+    } = &policy
+    else {
+        return None;
+    };
+    let (offer, wait) = oneshot::channel::<Delivery>();
+    let ticket = FirstStream {
+        host: host.clone(),
+        port: *port,
+        claim: Arc::new(std::sync::Mutex::new(Some(offer))),
+    };
+    let first = ticket.clone();
+    tasks.spawn(async move {
+        let remote = dial(&group, &policy, &first.host, first.port);
+        tokio::pin!(remote);
+        let claim = timeout(Duration::from_secs(8), wait);
+        tokio::pin!(claim);
+        tokio::select! {
+            delivery = &mut claim => {
+                if let Ok(Ok(mut sender)) = delivery {
+                    tokio::select! {
+                        value = &mut remote => { let _ = sender.send(value); },
+                        _ = sender.closed() => {}
+                    }
+                }
+            }
+            value = &mut remote => {
+                if let Ok(Ok(sender)) = claim.await {
+                    let _ = sender.send(value);
+                }
+            }
+        }
+    });
+    Some(ticket)
 }
 
 pub(super) async fn browser(mut owner: tokio::net::UnixStream) -> Result<()> {
@@ -241,6 +340,7 @@ pub(super) async fn browser(mut owner: tokio::net::UnixStream) -> Result<()> {
     let port = listener.local_addr()?.port();
     owner.write_all(format!("{port}\n").as_bytes()).await?;
     let mut streams = tokio::task::JoinSet::new();
+    let first = prepare_first(&mut streams, group.clone(), policy.clone());
     loop {
         tokio::select! {
             biased;
@@ -252,8 +352,9 @@ pub(super) async fn browser(mut owner: tokio::net::UnixStream) -> Result<()> {
                 if peer.ip().is_loopback() && streams.len() < 32 {
                     let client = group.clone();
                     let mode = policy.clone();
+                    let ticket = first.clone();
                     streams.spawn(async move {
-                        let _ = connect(client, socket, mode).await;
+                        let _ = connect(client, socket, mode, ticket).await;
                     });
                 }
             }
@@ -263,7 +364,12 @@ pub(super) async fn browser(mut owner: tokio::net::UnixStream) -> Result<()> {
     Ok(())
 }
 
-async fn connect(c: Client, mut s: TcpStream, proxy: Proxy) -> Result<()> {
+async fn connect(
+    c: Client,
+    mut s: TcpStream,
+    proxy: Proxy,
+    first: Option<FirstStream>,
+) -> Result<()> {
     let http = matches!(proxy, Proxy::Connect);
     let (name, port) = timeout(Duration::from_secs(8), async {
         if http {
@@ -274,18 +380,11 @@ async fn connect(c: Client, mut s: TcpStream, proxy: Proxy) -> Result<()> {
     })
     .await??;
     ensure!(proxy.permits(&name, port));
-    let remote = timeout(LIMIT, async {
-        let target = (name.as_str(), port);
-        if proxy.optimistic_https(&name, port) {
-            let mut prefs = arti_client::StreamPrefs::new();
-            prefs.optimistic();
-            c.connect_with_prefs(target, &prefs).await
-        } else {
-            c.connect(target).await
-        }
-    })
-    .await;
-    let Ok(Ok(stream)) = remote else {
+    let remote = match first.and_then(|ticket| ticket.take(&name, port)) {
+        Some(rx) => rx.await.ok().flatten(),
+        None => dial(&c, &proxy, &name, port).await,
+    };
+    let Some(stream) = remote else {
         s.write_all(if http {
             b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n"
         } else {
@@ -429,7 +528,7 @@ pub async fn run(online: bool, dnsport: u16, socksport: u16, httpport: u16) -> R
                                 let _=timeout(LIMIT,tcp_dns(&zone,s)).await;
                             } else if let Some(g)=if port==httpport{&zone.tools}else{&zone.web} {
                                 let mode = if port == httpport { Proxy::Connect } else { Proxy::Socks };
-                                let _=connect(g.clone(),s,mode).await;
+                                let _=connect(g.clone(),s,mode,None).await;
                             }
                         }=>()
                     }
@@ -531,6 +630,33 @@ mod tests {
         }
         assert!(!Proxy::Connect.optimistic_https("example.org", 443));
         assert!(!Proxy::Socks.optimistic_https("example.org", 443));
+    }
+
+    #[test]
+    fn first_stream_is_exact_and_single_use() {
+        let zone = Zone {
+            generation: "now".into(),
+            ..Zone::default()
+        };
+        for line in [
+            "now strict test.org 80",
+            "now scripts test.org 444",
+            "now strict test.onion 80 extra",
+        ] {
+            assert!(browser_policy(&zone, line).is_err());
+        }
+        assert!(browser_policy(&zone, "now strict test.onion 80").is_ok());
+        assert!(browser_policy(&zone, "now scripts test.org 443").is_ok());
+        let (claim, _wait) = oneshot::channel();
+        let ticket = FirstStream {
+            host: Arc::from("test.org"),
+            port: 443,
+            claim: Arc::new(std::sync::Mutex::new(Some(claim))),
+        };
+        assert!(ticket.take("other.org", 443).is_none());
+        assert!(ticket.take("test.org", 80).is_none());
+        assert!(ticket.take("TEST.org", 443).is_some());
+        assert!(ticket.clone().take("test.org", 443).is_none());
     }
 
     #[tokio::test]

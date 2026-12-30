@@ -15,7 +15,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("WebKit2", "4.1")
-from gi.repository import Gdk, GLib, Gtk, WebKit2 as WK
+from gi.repository import Gdk, GLib, Gtk, Pango, WebKit2 as WK
 from destinations import HOME, address, portal_address, site_key, site_policy, site_route, viewport
 
 GLib.set_prgname("MeshTorWeb")
@@ -267,7 +267,17 @@ class Browser:
         self.wait_timer = None
         self.wait_box = Gtk.Box(name="waiting", spacing=16, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
         self.wait_text = Gtk.Label()
-        self.wait_box.pack_start(self.wait_text, False, False, 0)
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        column.pack_start(self.wait_text, False, False, 0)
+        # A portal excerpt stays in native chrome, outside the website.
+        self.excerpt = Gtk.Label(wrap=True, xalign=0)
+        self.excerpt.set_max_width_chars(44)
+        self.excerpt.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.excerpt.set_ellipsize(Pango.EllipsizeMode.END)
+        self.excerpt.set_lines(8)
+        self.excerpt.set_no_show_all(True)
+        column.pack_start(self.excerpt, False, False, 0)
+        self.wait_box.pack_start(column, False, False, 0)
         stop = Gtk.Button(label="Stop")
         stop.connect("clicked", lambda _: self.stop())
         self.wait_box.pack_start(stop, False, False, 0)
@@ -534,6 +544,12 @@ class Browser:
         if "visit" in data:
             if self.generation and data.get("generation") == self.generation:
                 self.submit(data["visit"])
+                preview = data.get("excerpt")
+                if self.pending and isinstance(preview, str) and preview:
+                    self.wait_text.set_text("Internet owner’s copy · Opening live site…")
+                    self.excerpt.set_text(preview[:500])
+                    self.excerpt.show()
+                    self.wait_box.show()
             return
         self.style(data["theme"])
         self.network(data["generation"], data["web"] is True, data.get("waiting") is True)
@@ -663,7 +679,10 @@ class Browser:
         self.entry.set_position(0)
         self.views.set_visible_child(self.outside)
         scripts = (self.allow_scripts if scripts is None else scripts) and not self.reading
-        self.pending = self.pool.submit(site_route, self.generation, scope[1], scripts and self.third_party)
+        # Only start the submitted origin. Editing, opening a blank tab or
+        # looking through the library must never generate network traffic.
+        self.pending = self.pool.submit(site_route, self.generation, scope[1], scripts and self.third_party,
+                                        443 if scope[0] == "https" else 80)
         self.update()
         self.pending.add_done_callback(
             lambda result: GLib.idle_add(self.ready, result, target, scope, scripts))
@@ -724,9 +743,14 @@ class Browser:
             GLib.source_remove(self.wait_timer)
             self.wait_timer = None
         self.wait_box.hide()
+        self.excerpt.hide()
+        self.excerpt.set_text("")
 
     def stop(self):
         self.clear_wait()
+        if self.pending:
+            self.home()
+            return
         if self.site:
             self.site.stop_loading()
             self.tell("Stopped. Press Ctrl+R to retry or Alt+Home for Internets.")
@@ -832,9 +856,10 @@ class Browser:
             if view == self.site:
                 if event == WK.LoadEvent.STARTED:
                     self.link_list = (None, None, [])
-                self.clear_wait()
-                if event in (WK.LoadEvent.STARTED, WK.LoadEvent.REDIRECTED):
-                    self.wait_timer = GLib.timeout_add(850, self.show_wait)
+                if event != WK.LoadEvent.STARTED or not self.excerpt.get_visible():
+                    self.clear_wait()
+                    if event in (WK.LoadEvent.STARTED, WK.LoadEvent.REDIRECTED):
+                        self.wait_timer = GLib.timeout_add(850, self.show_wait)
             if view == self.site:
                 now = GLib.get_monotonic_time()
                 if event == WK.LoadEvent.STARTED and (self.page_finished or not self.clock_start):

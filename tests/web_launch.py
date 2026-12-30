@@ -87,18 +87,28 @@ def main():
     sites = json.loads((LIB / "browser/sites.json").read_text())
     onion = next(i["url"] for i in sites if i["name"] == "Tor Project")
     failures = 0
-    for label, url in (("debian", "https://www.debian.org/"),
-                       ("tor", "https://check.torproject.org/api/ip"), ("onion", onion)):
+    targets = [("debian", "https://www.debian.org/"),
+               ("tor", "https://check.torproject.org/api/ip"), ("onion", onion)]
+    if "--cross" in sys.argv:
+        mirror = next(i["url"] for i in sites if i["name"] == "Debian")
+        targets = [("torweb", "https://www.torproject.org/"), targets[1], ("debonion", mirror)]
+        if "--reverse" in sys.argv:
+            targets.reverse()
+    for label, url in targets:
         b.commit = b.readable = None
-        b.read_text = label in ("onion", "debian")
+        b.read_text = label != "tor"
         b.entry.set_text(url)
         start = time.monotonic()
         b.entry.emit("activate")
         loaded = wait(lambda: b.site and not b.pending and not b.site.is_loading() and
                       (b.commit or b.notice.get_visible()), 52)
         elapsed = ms(start)
-        valid = bool(loaded and b.commit and b.site.get_uri() and
-                     (b"Debian" in resource(b.site) if label == "debian" else verified(b.site, label)))
+        valid = bool(loaded and b.commit and b.site.get_uri())
+        if valid and label in ("debian", "torweb", "debonion"):
+            marker = b"Tor Project" if label == "torweb" else b"Debian"
+            valid = b.site.get_uri().startswith(url) and marker in resource(b.site)
+        elif valid:
+            valid = verified(b.site, label)
         safeguards = bool(b.site and b.site.get_context().get_sandbox_enabled() and
                           b.site.get_context().is_ephemeral() and b.scripts == quick and b.images == quick)
         report("page-" + label, int(valid), int(safeguards), elapsed,

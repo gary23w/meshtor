@@ -2,6 +2,10 @@
 
 For ordinary browsing, the size of Global does not determine page speed. [MeshTor Web](../rootfs/usr/local/lib/meshtor/destinations.py) asks [the local gateway](../src/gateway.rs) for an isolated route. The browser's origin connections go over Arti. Public peers do not fetch the user's URL or relay their browsing session. A new user can open a website before finding a neighbor.
 
+## Reading preview
+
+The [new reading preview](reading-preview.md) implements a separate protocol for opt-in public text, with a fresh signed manifest from the Internet owner. It also measures real HTTPS and onion page loads. The historical CSS experiment below is still a test-only fixture.
+
 ## A three-guest experiment
 
 We tested an alternative for **publisher-approved public artifacts**. Only the test harness implements it. No component of this experiment is installed in the daily ISO.

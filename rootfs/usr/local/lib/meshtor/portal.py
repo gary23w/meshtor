@@ -1,10 +1,10 @@
 """Local MeshTor start page. No external assets, cookies or request logs."""
 import json
 import secrets
+import select
 import subprocess
 import sys
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -95,7 +95,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, data, mime)
 
     def do_POST(self):
-        if not (self.valid() and self.path == "/api"
+        if not (self.valid() and self.path in ("/api", "/publish")
                 and self.headers.get_all("Origin") == ["http://" + self.server.host]
                 and self.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
                 and self.headers.get_all("Content-Type") == ["application/json"]
@@ -104,9 +104,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403)
         try:
             size = int(self.headers["Content-Length"])
-            if not 1 <= size <= 8192:
+            publishing = self.path == "/publish"
+            if not 1 <= size <= (1600000 if publishing else 8192):
                 return self.reply(413)
             data = json.loads(self.rfile.read(size))
+            if publishing != (data["action"] == "publish"):
+                return self.reply(400)
             if data["action"] == "browser-gate":
                 return self.json(self.server.hub.browser_gate())
             if data["action"] == "indicator":
@@ -137,7 +140,17 @@ def main():
         try:
             while True:
                 hub.tick()
-                time.sleep(.25)
+                # Block on incoming pieces while transferring, instead of
+                # continuously polling the desktop during an idle publication.
+                room = hub.room
+                if room and (hub.edition.fetching or hub.edition.sharing):
+                    try:
+                        select.select([room.sock], [], [], .25)
+                    except (OSError, ValueError):
+                        pass  # Another portal thread closed the old room.
+                else:
+                    hub.wake.wait(.25)
+                hub.wake.clear()
         finally:
             hub.close()
 

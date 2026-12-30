@@ -8,6 +8,7 @@ import threading
 import time
 from contextlib import suppress
 
+import editions
 import networks
 import pages
 from pages import Problem, require, wire
@@ -63,6 +64,7 @@ class Hub:
         self.offline = mode == "offline"
         self.base = {"global": pages.GLOBAL, "private": pages.PRIVATE, "offline": pages.LOCAL}[mode]
         self.lock = threading.RLock()
+        self.wake = threading.Event()
         self.records = {}
         self.warning = ""
         self.storage = networks.available() and control == CONTROL
@@ -81,6 +83,7 @@ class Hub:
         self.generation = secrets.token_hex(12)
         self.challenges = {}
         self.requests = {}
+        self.edition = editions.Edition()
 
     @property
     def record(self):
@@ -128,6 +131,7 @@ class Hub:
             self.last_ask = 0
             self.requests.clear()
             self.challenges.clear()
+            self.edition = editions.Edition()
 
     def close(self):
         with self.lock:
@@ -171,6 +175,9 @@ class Hub:
         self.room = Stream(self.control, "ROOM\n" + command)
 
     def receive(self, peer, payload, now):
+        if not self.offline and payload.startswith(editions.PREFIX):
+            self.edition.receive(self.record, self.room, peer, payload, now)
+            return
         if self.owner:
             require(len(payload) <= 80 and now - self.requests.get(peer, 0) >= 1)
             kind, nonce = json.loads(payload)
@@ -178,6 +185,8 @@ class Hub:
             self.requests[peer] = now
             response = pages.signed(self.record, "front-v1", [nonce, self.record["doc"]])
             self.room.post(peer, response)
+            if not self.offline:
+                self.edition.announce(self.record, self.room, peer, nonce)
         else:
             body, signature = json.loads(payload)
             nonce, doc = body
@@ -203,12 +212,15 @@ class Hub:
                     self.receive(peer, payload, now)
         peers = self.room.peers
         self.requests = {p: t for p, t in self.requests.items() if p in peers}
+        if not self.offline:
+            self.edition.tick(self.room, now)
         if self.owner:
             return
         if not peers or now - self.received > 45:
             self.view = None
         if peers and (now - self.last_ask >= 10 or peers - old):
             self.challenges = {p: secrets.token_hex(16) for p in peers}
+            self.edition.challenges = self.challenges.copy()
             for peer, nonce in self.challenges.items():
                 self.room.post(peer, wire(["get", nonce]))
             self.last_ask = now
@@ -268,7 +280,7 @@ class Hub:
                         connected=bool(self.zone), ready=bool(self.room and self.room.ready),
                         peers=len(self.room.peers) if self.room else 0,
                         globalPeers=len(self.public.peers) if self.public else 0,
-                        records=owned, directory=listings)
+                        records=owned, directory=listings, edition=self.edition.status())
 
     def persist(self, key, record):
         require(self.storage, "Saving requires an encrypted installation.")
@@ -283,6 +295,12 @@ class Hub:
             require(data.get("generation") == self.generation, "Another window switched Internets. Refresh first.")
             key = self.active
             record = self.record.copy()
+            if action in editions.ACTIONS:
+                require(key != "global" and not self.offline, "Choose a Tor Internet first.")
+                result = self.edition.change(key, self.owner, data)
+                if action != "read-copy":
+                    self.wake.set()
+                return result
             if action in ("create", "join"):
                 require(len(self.records) < 32, "Forget an Internet to make space.")
                 if action == "create":
@@ -357,5 +375,6 @@ class Hub:
                 if old_web != self.web():
                     # Revoke pending opens even if access is restored between polls.
                     self.generation = secrets.token_hex(12)
+                    self.edition = editions.Edition()
                 self.routes()
             return {}

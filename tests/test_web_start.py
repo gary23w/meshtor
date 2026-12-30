@@ -41,7 +41,7 @@ class WebStart(unittest.TestCase):
         b.pool.submit.assert_not_called()
         b.network(b.generation, True, False)
         b.network(b.generation, True, False)
-        b.pool.submit.assert_called_once_with(self.module.site_route, "a" * 24, "www.debian.org", True)
+        b.pool.submit.assert_called_once_with(self.module.site_route, "a" * 24, "www.debian.org", True, 443)
         self.assertIsNone(b.initial)
         self.assertIsNone(b.initial_timer)
 
@@ -69,6 +69,22 @@ class WebStart(unittest.TestCase):
         b.network(b.generation, True, False)
         b.pool.submit.assert_not_called()
 
+    def test_live_visit_starts_without_waiting_for_a_reading_copy(self):
+        b = self.b
+        b.excerpt, b.wait_text, b.wait_box = MagicMock(), MagicMock(), MagicMock()
+        b.network(b.generation, True, False)
+        message = MagicMock()
+        message.get_js_value.return_value.to_string.return_value = json.dumps(dict(
+            visit="https://example.org/", generation=b.generation, excerpt="<b>owner</b>" * 60))
+        b.message(None, message)
+        b.pool.submit.assert_called_once_with(self.module.site_route, b.generation, "example.org", True, 443)
+        b.excerpt.set_text.assert_called_once_with(("<b>owner</b>" * 60)[:500])
+        b.excerpt.set_markup.assert_not_called()
+        b.wait_timer = None
+        b.clear_wait()
+        b.excerpt.set_text.assert_called_with("")
+        b.excerpt.hide.assert_called_once()
+
     def test_library_is_bound_to_the_local_page_and_generation(self):
         b = self.b
         message = MagicMock()
@@ -87,4 +103,4 @@ class WebStart(unittest.TestCase):
         self.assertEqual(b.initial, "https://example.org/")
         b.pool.submit.assert_not_called()
         b.network(b.generation, True, False)
-        b.pool.submit.assert_called_once_with(self.module.site_route, b.generation, "example.org", True)
+        b.pool.submit.assert_called_once_with(self.module.site_route, b.generation, "example.org", True, 443)

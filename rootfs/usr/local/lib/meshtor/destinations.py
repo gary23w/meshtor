@@ -90,16 +90,20 @@ def site_policy(scripts, reading=False, third_party=True):
     )
 
 
-def site_route(generation, host, scripts):
+def site_route(generation, host, scripts, first_port=None):
     """Run off the GTK thread. No system proxy or shared SOCKS fallback."""
     if not re.fullmatch("[a-f0-9]{24}", generation) or site_key("https://" + host)[1] != host:
         raise ValueError("Invalid browser session")
+    if first_port is not None and (type(first_port) is not int or
+                                   not (first_port == 443 or first_port == 80 and onion_host(host))):
+        raise ValueError("Invalid first destination")
+    early = "" if first_port is None else " " + str(first_port)
     mode = "scripts" if scripts else "strict"
     owner = socket.socket(socket.AF_UNIX)
     try:
         owner.settimeout(1)
         owner.connect("/run/meshtor/control")
-        owner.sendall(f"WEBX\n{generation} {mode} {host}\n".encode("ascii"))
+        owner.sendall(f"WEBX\n{generation} {mode} {host}{early}\n".encode("ascii"))
         reply = bytearray()
         while len(reply) < 6:
             part = owner.recv(1)

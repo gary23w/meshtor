@@ -18,7 +18,9 @@ MeshTor OS 0.5.0 · Debian 13 · MeshTor engine 0.5.0 · Live session or encrypt
 
 ## Working tree preview
 
-The [0.6.0 daily build](docs/daily-desktop.md) adds tabbed MeshTor Web, Agent Garrett, and live coding in Neovim to the [earlier desktop preview](docs/frontier-preview.md). The published 0.5.0 image linked above is unchanged. See the [three-guest peer delivery experiment](docs/peer-loading.md) for the measured effects of sharing a public test page.
+The [0.6.0 daily build](docs/daily-desktop.md) adds tabbed MeshTor Web, Agent Garrett, and live coding in Neovim to the [earlier desktop preview](docs/frontier-preview.md). The published 0.5.0 image linked above is unchanged. The [reading preview](docs/reading-preview.md) adds verified public text sharing inside an Internet and starts connecting to the requested site as WebKit opens. See the [live measurements](docs/reading-preview.md#live-tor-measurements) for the cost of discovery, first readable text and full loads at different peer counts.
+
+To try it, create a Tor Internet and select **Publish public text**. Another member can choose **Read from peers**, then **Share verified copy** to help other readers. Providers can see that someone requested this copy. Anyone receiving the text and optional link can save them. An owner signature identifies the Internet’s publisher. It does not establish that a linked website wrote the text. Ordinary web visits use the local Tor gateway even with zero peers.
 
 **Browser defaults changed in the daily build.** Regular tabs allow images, JavaScript, user-initiated media and third-party HTTPS requests. This improves compatibility and increases exposure to tracking. Press **F10** for the Page menu, then uncheck JavaScript or select **Text only** before visiting a site. The scripts-off instructions under 0.5.0 describe that release. Hosted Garrett access is optional and identifies you to the service.
 
@@ -385,7 +387,7 @@ sudo bash assemble.sh
 
 [build.sh](build.sh) stages the Rust sources, runs the release tests with Tor enabled and places three programs in `out/bin/`. [assemble.sh](assemble.sh) uses root for debootstrap, chroots, temporary mounts and image assembly. Review it and [configure.sh](configure.sh) first. Run `configure.sh` only through the assembler inside the image. Move any previous image, checksums and package list out of `out/` before rebuilding.
 
-- `out/meshtor-os-0.6.0-daily-amd64.iso` includes the live desktop and offline installer.
+- `out/meshtor-os-0.6.0-reading-amd64.iso` includes the live desktop and offline installer.
 - `out/SHA256SUMS` contains its checksum and `out/packages.txt` records the installed package versions.
 - Debian mirrors change over time. Rebuilds may produce a different hash. The published image is unsigned.
 
@@ -394,10 +396,10 @@ To try a build with QEMU and KVM, install `qemu-system-x86` on the build host an
 ```bash
 qemu-system-x86_64 -enable-kvm -cpu host -m 3072 -smp 3 -vga virtio \
   -nic user,model=virtio-net-pci -boot d \
-  -cdrom out/meshtor-os-0.6.0-daily-amd64.iso
+  -cdrom out/meshtor-os-0.6.0-reading-amd64.iso
 ```
 
-For two side-by-side live VMs on Linux or WSLg, install QEMU with GTK support, `x11-utils` and `x11-xserver-utils` on the host. From an X11 session with access to KVM, run `python3 tools/live_pair.py out/meshtor-os-0.6.0-daily-amd64.iso`. Each guest gets 3 GiB, three virtual CPUs, a VirtIO display, its own network and no disk. The helper sizes both GTK surfaces via X11. On WSLg, keep layout changes on that side to avoid a stale Windows mirror. If needed, run `python3 tools/live_pair.py --arrange PID1 PID2` with the two printed Linux process IDs to restore their layout without rebooting.
+For two side-by-side live VMs on Linux or WSLg, install QEMU with GTK support, `x11-utils` and `x11-xserver-utils` on the host. From an X11 session with access to KVM, run `python3 tools/live_pair.py out/meshtor-os-0.6.0-reading-amd64.iso`. Each guest gets 3 GiB, three virtual CPUs, a VirtIO display, its own network and no disk. The helper sizes both GTK surfaces via X11. On WSLg, keep layout changes on that side to avoid a stale Windows mirror. If needed, run `python3 tools/live_pair.py --arrange PID1 PID2` with the two printed Linux process IDs to restore their layout without rebooting.
 
 Use `-nic none` in place of the networking option for an offline trial. To try the installer, add a **new, empty** virtual disk to this example. Run `qemu-img create -f qcow2 meshtor-test.qcow2 24G` in a fresh directory and add `-drive file=meshtor-test.qcow2,format=qcow2,if=virtio` to QEMU. Select the installer from the ISO. After setup powers off, remove the `-cdrom` argument and change `-boot d` to `-boot c`. Keep the same virtual disk. Physical storage and Wi-Fi hardware remain untested.
 

@@ -27,6 +27,18 @@ class Web(unittest.TestCase):
                     "http://127.0.0.1:9173@example.org/", "http://localhost:9173/"):
             self.assertFalse(portal_address(uri))
 
+    def test_only_explicit_standard_ports_start_streams(self):
+        generation = "1" * 24
+        with patch("destinations.socket.socket") as create:
+            for port in [80, 8080, 443.0, "443", True]:
+                with self.assertRaises(ValueError):
+                    site_route(generation, "example.org", True, port)
+            create.assert_not_called()
+            sock = create.return_value
+            sock.recv.side_effect = [bytes([b]) for b in b"32123\n"]
+            site_route(generation, "example.org", True, 443)
+            sock.sendall.assert_called_once_with(b"WEBX\n" + generation.encode() + b" scripts example.org 443\n")
+
     def test_addresses(self):
         self.assertEqual(address("Example.org/x", typed=True), "https://Example.org/x")
         self.assertEqual(address("https://example.org:443/"), "https://example.org:443/")

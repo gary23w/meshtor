@@ -57,6 +57,17 @@
         <button aria-label="Open page">Go →</button>
       </form>
     </div>
+    <section id="reading" hidden aria-label="Reading copy">
+      <div class="heading"><h2>Reading copy</h2><button id="publishCopy" hidden>Publish public text</button></div>
+      <div id="copyDetails" hidden>
+        <h3 id="copyTitle" dir="auto"></h3>
+        <p id="copyNote"></p>
+        <progress id="copyProgress" aria-label="Verified data"></progress>
+        <p id="copyStatus" role="status"></p>
+        <div id="copyActions"></div>
+        <article id="copyText" hidden aria-label="Verified copy from the Internet owner" tabindex="0" dir="auto"></article>
+      </div>
+    </section>
     <div id="pages"></div>
     <section id="library" hidden>
       <div class="heading">

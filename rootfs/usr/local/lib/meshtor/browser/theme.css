@@ -11,6 +11,15 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Liberation Sa
 body[data-theme="Standard"] #home img{filter:hue-rotate(142deg)}
 .wrap{max-width:1160px;padding:0 clamp(18px,5vw,52px);margin:auto}
 h1,h2,p{margin:0}
+#reading{margin:24px 0;border-block:1px solid var(--line);padding:12px 0 18px}
+#copyDetails{background:var(--panel);border-radius:10px;padding:clamp(14px,3vw,24px)}
+#copyDetails h3{font:700 22px var(--heading);margin:0 0 6px}
+#copyNote{color:var(--mut);max-width:72ch}
+#copyProgress{display:block;width:100%;height:6px;accent-color:var(--ember);margin:15px 0 6px}
+#copyStatus{color:var(--light);font:600 17px var(--label)}
+#copyActions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+#copyText{white-space:pre-wrap;line-height:1.65;font-size:18px;margin:18px auto 0;max-width:72ch;max-height:60vh;overflow:auto;padding:16px;background:var(--bg);border:1px solid var(--line);border-radius:6px}
+#copyText:focus-visible{outline:2px solid var(--ember)}
 h1,h2,strong,#home{font-family:var(--heading);font-weight:700}
 h1{font-size:clamp(40px,6vw,78px);letter-spacing:.085em;line-height:1.05;margin:8px 0 12px;text-transform:uppercase}
 body:not([data-page="home"]) h1,body[data-long] h1{font-size:clamp(28px,4vw,48px);text-transform:none;letter-spacing:.015em}

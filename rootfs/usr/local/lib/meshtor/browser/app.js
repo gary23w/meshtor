@@ -7,7 +7,7 @@ let state, current = home, last = "", busy = false, serial = 0;
 let submit, editGeneration;
 
 async function api(action, fields = {}, generation = state?.generation) {
-  const response = await fetch("/api", {
+  const response = await fetch(action === "publish" ? "/publish" : "/api", {
     method:"POST", cache:"no-store", credentials:"omit",
     headers:{"Content-Type":"application/json","X-MeshTor":token},
     body:JSON.stringify({...fields,action,generation})
@@ -105,7 +105,7 @@ function syncLibrary() {
     "Web access is off for this Internet. You can search this local list without connecting." :
     "Waiting for Tor. You can search this local list while it connects.";
   if ($("destination").open) {
-    if (state.generation !== selectedGeneration) return $("destination").close();
+    if (state.generation !== selectedGeneration || (chosen?.edition && chosen.edition !== state.edition?.id)) return $("destination").close();
     $("visit").disabled = !allowed() && !canWait();
     $("visit").textContent = canWait() ? "Open when Tor connects" : "Open via Tor ↗";
     $("route").textContent = allowed() || canWait() ?
@@ -118,7 +118,7 @@ function showSite(site) {
   selectedGeneration = state.generation;
   $("publisher").textContent = site.name;
   $("full").textContent = site.url;
-  $("source").textContent = "Address published at " + site.source;
+  $("source").textContent = site.edition ? site.source : "Address published at " + site.source;
   $("destination").showModal();
   syncLibrary();
 }
@@ -155,7 +155,10 @@ $("dismiss").onclick = () => $("destination").close();
 $("visit").onclick = () => {
   if (!chosen || (!allowed() && !canWait()) || selectedGeneration !== state.generation) return;
   const bridge = window.webkit?.messageHandlers?.mesh;
-  if (bridge) bridge.postMessage(JSON.stringify({visit:chosen.url, generation:state.generation}));
+  if (chosen.edition && chosen.edition !== state.edition?.id) return;
+  const excerpt = chosen.edition && !$("copyText").hidden ?
+    Array.from($("copyText").textContent.slice(0, 504)).slice(0,500).join("") : "";
+  if (bridge) bridge.postMessage(JSON.stringify({visit:chosen.url, generation:state.generation, excerpt}));
   else if (allowed()) window.open(chosen.url,"_blank","noopener,noreferrer");
   $("destination").close();
 };
@@ -180,6 +183,92 @@ $("switcher").onchange = () => handle(async () => {
   if (value !== state.active) await change("switch",{id:value});
 });
 handle(loadSites);
+function publishCopy() {
+  modal("Publish a reading copy","Publish for one hour",data => change("publish",data,editGeneration));
+  note("Everyone in this Internet can read, save and redistribute the text and link. Leaving stops hosting. Copies other people save can outlast this session.");
+  field("Title","title","text","",80).required = true;
+  field("Public HTTPS or onion link (optional)","source","text","",512);
+  const body = field("Public text · up to 256 KiB","body","textarea","",262144);
+  body.required = true;
+  body.spellcheck = false;
+  field("I have permission to share this publicly. It contains no personal data, tokens or private links.","public","checkbox",false).required = true;
+}
+let readingRequest = 0, readingScope = "", readingControls = "";
+function renderCopy(visible) {
+  const box = $("reading"), e = state.edition, owner = state.owner, generation = state.generation;
+  const scope = visible && e ? generation + "." + e.id : "";
+  const article = $("copyText"), controls = $("copyActions");
+  if (chosen?.edition && (!scope || chosen.edition !== e.id || selectedGeneration !== generation)) {
+    $("destination").close();
+    chosen = null;
+    for (const name of ["publisher","source","full","route"]) $(name).textContent = "";
+  }
+  if (readingScope !== scope || !e?.prefix) {
+    readingRequest++;
+    article.replaceChildren();
+    article.dataset.length = "0";
+    article.hidden = true;
+    article.scrollTop = 0;
+    readingScope = scope;
+  }
+  box.hidden = !visible || (!e && !owner);
+  $("copyDetails").hidden = !scope;
+  $("publishCopy").hidden = !owner;
+  if (!scope) {
+    $("copyTitle").textContent = $("copyNote").textContent = $("copyStatus").textContent = "";
+    controls.replaceChildren();
+    readingControls = "";
+    return;
+  }
+  const id = e.id, act = (action, opts={}) => change(action, {id,...opts}, generation);
+  $("copyTitle").textContent = e.title;
+  $("copyNote").textContent = owner ? "Published to this Internet for up to one hour. Withdrawing cannot erase saved copies." :
+    "Signed by this Internet’s owner. Each block is verified before display. Providers can see requests for this copy. Sharing is optional.";
+  const progress = $("copyProgress");
+  progress.max = e.total;
+  progress.value = e.received;
+  const size = Math.ceil(e.total / 1024) + " KiB";
+  $("copyStatus").textContent = e.invalid ? "This copy contains invalid text." :
+    e.paused ? "Transfer paused. Try again or open the live site if available." :
+    e.sync && !e.sources ? "Waiting for a provider…" :
+    e.complete ? size + " · Verified in memory" + (e.sharing ? " · Sharing" : "") :
+    (e.sync ? "Receiving " + Math.floor(100 * e.received / e.total) + "% of " : "") +
+    size + " · " + e.sources + (e.sources === 1 ? " provider" : " providers");
+  const signature = JSON.stringify([scope,e.complete,e.sync,e.sharing,e.paused,e.invalid,!!e.received,allowed(),canWait()]);
+  if (readingControls !== signature) {
+    readingControls = signature;
+    controls.replaceChildren();
+    if (owner) controls.append(button("Withdraw",() => act("withdraw")));
+    else {
+      if (!e.sync && !e.complete && !e.invalid)
+        controls.append(button(e.received ? "Resume" : "Read from peers",async () => {
+          await act("sync");
+          poll();
+        },"primary"));
+      if (e.complete) controls.append(button(e.sharing ? "Stop sharing" : "Share verified copy",
+        () => act("share",{enabled:!e.sharing})));
+      if (e.received || e.sync || e.paused) controls.append(button(e.complete ? "Clear copy" : "Stop and clear",() => act("discard")));
+    }
+    if (e.source && (allowed() || canWait())) {
+      controls.append(button("Open live site ↗",() => {
+        if (state.generation !== generation || state.edition?.id !== id) return;
+        showSite({edition:id, name:e.title, url:e.source, source:"Provided by this Internet’s owner. Check the address independently. This copy is separate from the live site."});
+      }));
+    }
+  }
+  if (e.prefix && (article.dataset.length !== String(e.prefix) || article.hidden)) {
+    const request = ++readingRequest;
+    handle(async () => {
+      const offset = Number(article.dataset.length || 0);
+      const copy = await api("read-copy",{id,offset},generation);
+      if (request !== readingRequest || copy.id !== id || readingScope !== scope) return;
+      article.append(document.createTextNode(copy.text));
+      article.dataset.length = String(copy.prefix);
+      article.hidden = !copy.prefix;
+    });
+  }
+}
+$("publishCopy").onclick = publishCopy;
 function render() {
   const s = state, base = s.active === "global", offline = s.mode === "offline";
   const page = s.doc?.pages[current];
@@ -227,6 +316,7 @@ function render() {
     else tools.append(button("Edit front page",editFront),button("Invite",invite));
   }
   if (!base) tools.append(button("Leave",() => change("switch",{id:"global"})));
+  renderCopy(!base && !offline && !page);
   if (!base && !page && s.doc) {
     pages.append(section("Pages & devices",s.owner ? button("+ Add page",() => editPage()) : null));
     if (!Object.keys(s.doc.pages).length) pages.append(row("◇","No device pages yet",
@@ -435,6 +525,8 @@ async function poll() {
   if (!busy) {
     try { await refresh(); }
     catch (err) {
+      if (state) state.edition = null;
+      if (state) renderCopy(false);
       if (state?.connected) {
         state.connected = false;
         last = "";
@@ -447,7 +539,7 @@ async function poll() {
   // Match the local hub's 250 ms tick briefly at startup. The gateway itself
   // revokes browser access, independently of this status refresh.
   const starting = !state?.connected && performance.now() - started < 45000;
-  timer = setTimeout(poll, document.hidden ? 5000 : starting ? 250 : 2200);
+  timer = setTimeout(poll, document.hidden ? 5000 : state?.edition?.sync && !state.edition.complete ? 90 : starting ? 250 : 2200);
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
 poll();
