@@ -69,7 +69,7 @@ def viewport(width, height):
     return bucket(width, 200), bucket(height, 100)
 
 
-def site_policy(scripts, reading=False):
+def site_policy(scripts, reading=False, third_party=True):
     if reading:
         if scripts:
             raise ValueError("Text mode cannot run scripts")
@@ -78,7 +78,7 @@ def site_policy(scripts, reading=False):
                 "worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'self'")
 
     # An additional engine-enforced CSP, independent of the site's own headers.
-    sources = "'self' https:" if scripts else "'self'"
+    sources = "'self' https:" if scripts and third_party else "'self'"
     script = sources + " 'unsafe-inline'" if scripts else "'none'"
     media = sources + " blob:" if scripts else "'none'"
     connect = sources if scripts else "'none'"

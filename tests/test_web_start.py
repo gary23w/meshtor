@@ -25,7 +25,10 @@ class WebStart(unittest.TestCase):
                       "update", "portal", "views", "outside"):
             setattr(b, field, MagicMock())
         b.portal.get_uri.return_value = module.HOME
+        b.closed = False
+        b.tabs = None
         b.reading = False
+        b.allow_scripts = b.third_party = True
         b.network("a" * 24, False, True)
 
     def test_one_explicit_request_only_on_readiness(self):
@@ -38,7 +41,7 @@ class WebStart(unittest.TestCase):
         b.pool.submit.assert_not_called()
         b.network(b.generation, True, False)
         b.network(b.generation, True, False)
-        b.pool.submit.assert_called_once_with(self.module.site_route, "a" * 24, "www.debian.org", False)
+        b.pool.submit.assert_called_once_with(self.module.site_route, "a" * 24, "www.debian.org", True)
         self.assertIsNone(b.initial)
         self.assertIsNone(b.initial_timer)
 
@@ -84,4 +87,4 @@ class WebStart(unittest.TestCase):
         self.assertEqual(b.initial, "https://example.org/")
         b.pool.submit.assert_not_called()
         b.network(b.generation, True, False)
-        b.pool.submit.assert_called_once_with(self.module.site_route, b.generation, "example.org", False)
+        b.pool.submit.assert_called_once_with(self.module.site_route, b.generation, "example.org", True)

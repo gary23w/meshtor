@@ -5,13 +5,13 @@ set -euo pipefail
     echo "Use sudo bash assemble.sh on x86-64 Linux." >&2
     exit 1
 }
-for cmd in debootstrap unshare mksquashfs chroot sha256sum tar; do
+for cmd in debootstrap unshare mksquashfs chroot sha256sum tar curl; do
     command -v "$cmd" >/dev/null
 done
 cd "$(dirname "$0")"
 export src=$PWD bin="$PWD/out/bin"
 out="$PWD/out"
-iso=meshtor-os-0.6.0-preview-amd64.iso
+iso=meshtor-os-0.6.0-daily-amd64.iso
 for file in live games meshtor; do test -f "$bin/$file"; done
 for file in "$iso" SHA256SUMS packages.txt; do
     if [[ -e "$out/$file" || -L "$out/$file" ]]; then
@@ -66,7 +66,7 @@ chroot root apt-get -qy --no-install-recommends install \
     cryptsetup-initramfs cryptsetup-bin systemd-cryptsetup grub2-common grub-pc-bin \
     grub-efi-amd64-bin dosfstools e2fsprogs gdisk fdisk squashfs-tools \
     sudo i3lock xss-lock console-setup whiptail \
-    geany xfce4-terminal xarchiver galculator atril at-spi2-core orca python3-gi-cairo \
+    geany neovim python3-msgpack xfce4-terminal xarchiver galculator atril at-spi2-core orca python3-gi-cairo \
     libglib2.0-bin alsa-utils pipewire-audio pavucontrol firmware-amd-graphics \
     firmware-intel-graphics firmware-mediatek mesa-utils xinput x11-utils fonts-dejavu-extra \
     speech-dispatcher-espeak-ng libatk-adaptor mesa-vulkan-drivers vulkan-tools joystick \
@@ -81,6 +81,7 @@ touch root/etc/meshtor-image-build
 # Developer bytecode can contain build paths and stale modules.
 tar --exclude='__pycache__' --exclude='*.py[co]' -C "$src/rootfs" -cf - . |
     tar --no-same-owner --no-same-permissions --no-overwrite-dir -C root -xf -
+bash "$src/install-garrett.sh" root
 cp "$src/configure.sh" root/tmp/image-config
 install -m755 "$bin/meshtor" root/usr/local/lib/meshtor/meshtor
 install -m755 "$bin/live" root/usr/local/lib/meshtor/live

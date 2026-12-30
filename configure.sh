@@ -16,7 +16,8 @@ install -m 644 /etc/firefox/policies/policies.json /usr/share/firefox-esr/distri
 mkdir -p /etc/polkit-1/rules.d
 printf '%s\n' 'polkit.addRule(function(a,s){ if(s.user==="user" && s.active && s.local && ["org.freedesktop.NetworkManager.network-control","org.freedesktop.NetworkManager.enable-disable-wifi","org.freedesktop.NetworkManager.settings.modify.own","org.freedesktop.NetworkManager.settings.modify.system","org.freedesktop.login1.power-off"].indexOf(a.id)!==-1) return polkit.Result.YES; });' > /etc/polkit-1/rules.d/45-live-network.rules
 chmod 755 /usr/local/bin/* /usr/local/lib/meshtor/*
-chmod 644 /usr/local/lib/meshtor/browser/*
+chmod 644 /usr/local/lib/meshtor/browser/* /usr/local/lib/meshtor/garrett_plugin.lua
+chmod 755 /usr/local/lib/meshtor/garrett_open/xdg-open
 update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/local/bin/web 200
 update-alternatives --install /usr/bin/gnome-www-browser gnome-www-browser /usr/local/bin/web 200
 python3 -I -c 'import gi; gi.require_version("WebKit2", "4.1"); from gi.repository import WebKit2'

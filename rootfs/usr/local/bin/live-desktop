@@ -11,6 +11,36 @@ sys.path.insert(0, "/usr/local/lib/meshtor")
 import appearance
 import wallpaper
 
+def virtual_display():
+    # QEMU GTK can advertise the boot console's 640x480 or 720x400 as
+    # preferred. Only adjust a single, undersized VirtIO virtual monitor.
+    if not Path("/sys/module/virtio_gpu").exists():
+        return
+
+    def xrandr(*args):
+        return subprocess.run(["xrandr", *args], capture_output=True, text=True, timeout=2)
+
+    try:
+        query = xrandr("--query").stdout
+        screens = [line.split() for line in query.splitlines() if " connected " in line]
+        if len(screens) != 1 or screens[0][0] != "Virtual-1":
+            return
+        mode = next((s.split("+")[0] for s in screens[0] if "+" in s), "")
+        width, height = map(int, mode.split("x"))
+        if width >= 1024 and height >= 680:
+            return
+        target = "1280x800"
+        if target not in query:
+            xrandr("--newmode", target, "83.50", "1280", "1352", "1480", "1680",
+                   "800", "803", "809", "831", "-hsync", "+vsync")
+            xrandr("--addmode", "Virtual-1", target)
+        if xrandr("--output", "Virtual-1", "--mode", target).returncode:
+            xrandr("--output", "Virtual-1", "--mode", "1280x768")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+
+
+virtual_display()
 os.environ["GTK_THEME"] = "Adwaita:dark"
 subprocess.run(["xset", "-dpms"])
 if Path("/etc/meshtor-installed").exists():

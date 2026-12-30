@@ -107,6 +107,8 @@ class Handler(BaseHTTPRequestHandler):
             if not 1 <= size <= 8192:
                 return self.reply(413)
             data = json.loads(self.rfile.read(size))
+            if data["action"] == "browser-gate":
+                return self.json(self.server.hub.browser_gate())
             if data["action"] == "indicator":
                 return self.json(self.server.hub.indicator())
             if data["action"] == "state":

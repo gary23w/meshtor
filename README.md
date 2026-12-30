@@ -18,7 +18,9 @@ MeshTor OS 0.5.0 · Debian 13 · MeshTor engine 0.5.0 · Live session or encrypt
 
 ## Working tree preview
 
-The [0.6.0 desktop preview](docs/frontier-preview.md) adds a searchable keyboard launcher, offline coding and game starters, an owner-approved software catalog, file verification, screen reader support and a lighter MeshTor Web. The browser defers automatic images and offers an optional text-only view. The preview guide includes the measured page loads and limitations. The 0.5.0 download and the release instructions below still describe the published version.
+The [0.6.0 daily build](docs/daily-desktop.md) adds tabbed MeshTor Web, Agent Garrett, and live coding in Neovim to the [earlier desktop preview](docs/frontier-preview.md). The published 0.5.0 image linked above is unchanged.
+
+**Browser defaults changed in the daily build.** Regular tabs allow images, JavaScript, user-initiated media and third-party HTTPS requests. This improves compatibility and increases exposure to tracking. Press **F10** for the Page menu, then uncheck JavaScript or select **Text only** before visiting a site. The scripts-off instructions under 0.5.0 describe that release. Hosted Garrett access is optional and identifies you to the service.
 
 ## What’s new in 0.5.0
 
@@ -370,11 +372,11 @@ Private sessions use their own credentials. Keep them out of the public channel,
 
 Use a clean, trusted x86-64 Linux build VM. The project includes the MeshTor engine source and Cargo lockfile in [vendor/meshtor](vendor/meshtor). No separate website checkout is needed. The desktop uses Openbox, tint2 and a small [Python launcher](rootfs/usr/local/bin/mesh-home). The image includes Debian packages and selected non-free Wi-Fi firmware.
 
-Use a recent stable Rust toolchain with Cargo (tested with 1.97.1), a C/C++ build toolchain and these Debian build packages. The build needs network access for Cargo dependencies and Debian packages. The runtime firewall applies inside the booted image.
+Use a recent stable Rust toolchain with Cargo (tested with 1.97.1), a C/C++ build toolchain and these Debian build packages. The build needs network access for Cargo dependencies, Debian packages and the pinned Linux Agent Garrett package. [The installer](install-garrett.sh) verifies the archive checksum before extraction. Set `GARRETT_ARCHIVE` in the build environment to supply the matching file locally. The runtime firewall applies inside the booted image.
 
 ```bash
 sudo apt-get update
-sudo apt-get install build-essential pkg-config libssl-dev ca-certificates \
+sudo apt-get install build-essential pkg-config libssl-dev ca-certificates curl \
   debootstrap debian-archive-keyring squashfs-tools util-linux
 bash build.sh
 sudo bash assemble.sh
@@ -383,19 +385,19 @@ sudo bash assemble.sh
 
 [build.sh](build.sh) stages the Rust sources, runs the release tests with Tor enabled and places three programs in `out/bin/`. [assemble.sh](assemble.sh) uses root for debootstrap, chroots, temporary mounts and image assembly. Review it and [configure.sh](configure.sh) first. Run `configure.sh` only through the assembler inside the image. Move any previous image, checksums and package list out of `out/` before rebuilding.
 
-- `out/meshtor-os-0.5.0-amd64.iso` includes the live desktop and offline installer.
+- `out/meshtor-os-0.6.0-daily-amd64.iso` includes the live desktop and offline installer.
 - `out/SHA256SUMS` contains its checksum and `out/packages.txt` records the installed package versions.
 - Debian mirrors change over time. Rebuilds may produce a different hash. The published image is unsigned.
 
 To try a build with QEMU and KVM, install `qemu-system-x86` on the build host and run the following as a normal user. This example creates a networked VM without a hard disk. It will contact Tor and participate in public discovery.
 
 ```bash
-qemu-system-x86_64 -enable-kvm -cpu host -m 2304 -smp 2 \
+qemu-system-x86_64 -enable-kvm -cpu host -m 3072 -smp 3 -vga virtio \
   -nic user,model=virtio-net-pci -boot d \
-  -cdrom out/meshtor-os-0.5.0-amd64.iso
+  -cdrom out/meshtor-os-0.6.0-daily-amd64.iso
 ```
 
-For two side-by-side live VMs on Linux or WSLg, install QEMU with GTK support, `x11-utils` and `x11-xserver-utils` on the host. From an X11 session with access to KVM, run `python3 tools/live_pair.py out/meshtor-os-0.5.0-amd64.iso`. Each guest gets 2 GiB, two virtual CPUs, its own network and no disk. The helper sizes both GTK surfaces via X11. On WSLg, keep layout changes on that side to avoid a stale Windows mirror. If needed, run `python3 tools/live_pair.py --arrange PID1 PID2` with the two printed Linux process IDs to restore their layout without rebooting.
+For two side-by-side live VMs on Linux or WSLg, install QEMU with GTK support, `x11-utils` and `x11-xserver-utils` on the host. From an X11 session with access to KVM, run `python3 tools/live_pair.py out/meshtor-os-0.6.0-daily-amd64.iso`. Each guest gets 3 GiB, three virtual CPUs, a VirtIO display, its own network and no disk. The helper sizes both GTK surfaces via X11. On WSLg, keep layout changes on that side to avoid a stale Windows mirror. If needed, run `python3 tools/live_pair.py --arrange PID1 PID2` with the two printed Linux process IDs to restore their layout without rebooting.
 
 Use `-nic none` in place of the networking option for an offline trial. To try the installer, add a **new, empty** virtual disk to this example. Run `qemu-img create -f qcow2 meshtor-test.qcow2 24G` in a fresh directory and add `-drive file=meshtor-test.qcow2,format=qcow2,if=virtio` to QEMU. Select the installer from the ISO. After setup powers off, remove the `-cdrom` argument and change `-boot d` to `-boot c`. Keep the same virtual disk. Physical storage and Wi-Fi hardware remain untested.
 

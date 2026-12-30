@@ -160,8 +160,6 @@ code{padding:14px;background:var(--bg);color:var(--light);font-size:15px;user-se
  .site{padding-block:11px}
 }
 @media(prefers-reduced-motion:no-preference){
- #globe{animation:arrive .6s ease-out}
- @keyframes arrive{from{opacity:0;transform:translate(18px,5px) rotate(-3deg)}}
  dialog[open]{animation:reveal .14s ease-out}
  @keyframes reveal{from{opacity:.5;transform:translateY(6px)}}
 }

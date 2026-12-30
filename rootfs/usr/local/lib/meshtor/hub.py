@@ -229,6 +229,14 @@ class Hub:
                 self.drop("public")
             self.routes()
 
+    def browser_gate(self):
+        """A native address bar needs the route generation, never the directory."""
+        with self.lock:
+            allowed = self.web()
+            live = bool(allowed and self.zone and self.current_zone
+                        and self.current_zone[:2] == (self.generation, True))
+            return dict(generation=self.generation, web=live, waiting=allowed and not live)
+
     def indicator(self):
         """Desktop badge only. Never include network names, IDs, addresses or pages."""
         with self.lock:

@@ -18,7 +18,7 @@ failures = []
 
 def report(label, *values):
     print("BTEST", round(clock(), 2), label, *values, flush=True)
-    flags = {"site-strict", "sandbox-ephemeral", "script-setting", "viewport", "inert",
+    flags = {"site-compatibility", "sandbox-ephemeral", "script-setting", "viewport", "inert",
              "replacement", "reset-default", "switch-default", "retry-address",
              "redirect", "denied", "revoked", "old-stream-closed", "closed"}
     if label in flags:
@@ -151,11 +151,13 @@ def bench(cls, label, onion):
         if name == "example":
             report(label + "-pss-MiB", *memory())
         if name == "tor" and getattr(b, "scope", None):
-            report("site-strict", int(not b.scripts and b.portal.get_context() != b.site.get_context()))
+            report("site-compatibility", int(b.scripts and b.images and b.portal.get_context() != b.site.get_context()))
     if latency:
         report(label + "-ui-late-ms-p95-max", sorted(latency)[int(len(latency)*.95)], max(latency))
     report(label + "-passed", success)
     if cls is Browser:
+        b.home()
+        b.toggle.set_active(False)
         protections(b)
     b.home()
     settle(1)

@@ -159,6 +159,7 @@ class Desktop:
         for name, icon in NAV:
             self.nav[name] = pack(rail, button(name, lambda n=name: self.go(n), icon, "nav"))
         pack(rail, column(), True)
+        pack(rail, button("Garrett", lambda: self.run("/usr/local/bin/agent-garrett"), "agent-garrett", "nav"))
         pack(rail, button("Wi-Fi", lambda: self.term("wifi"), "network-wireless-symbolic", "nav"))
         if INSTALLED:
             pack(rail, button("Lock", lambda: self.run("xset", "s", "activate"), "system-lock-screen-symbolic", "nav"))
@@ -354,6 +355,8 @@ class Desktop:
         if event.state & Gdk.ModifierType.CONTROL_MASK:
             if name == "l":
                 self.run("/usr/local/bin/web", "--focus-address")
+            elif name == "g":
+                self.run("/usr/local/bin/agent-garrett")
             elif name in ("k", "f"):
                 self.search.grab_focus()
                 self.search.select_region(0, -1)
@@ -554,6 +557,8 @@ class Desktop:
         grid(self.content, 2, [
             button("Projects", self.open_projects, "folder-symbolic"),
             button("Python console", lambda: self.term("python3"), "utilities-terminal-symbolic"),
+            button("Neovim", lambda: self.term("nvim"), "accessories-text-editor-symbolic"),
+            button("Agent Garrett", lambda: self.run("/usr/local/bin/agent-garrett"), "agent-garrett"),
             button("Geany", lambda: self.run("geany"), "document-edit-symbolic"),
             button("Terminal", self.term, "utilities-terminal-symbolic"),
             button("Play Orbit catch", lambda: self.run(*ORBIT), "media-playback-start-symbolic"),
@@ -711,7 +716,7 @@ class Desktop:
             check = pack(controls, Gtk.CheckButton(label=title), True)
             check.set_active(self.prefs[i])
             check.connect("toggled", changed, i)
-        pack(self.content, label("Super+Space shows the launcher. Ctrl+K searches apps. Ctrl+L opens Web. Ctrl+Alt+T opens Terminal. Super+Alt+S toggles speech. Use Ctrl with + or − to zoom in Web.", "fine", True))
+        pack(self.content, label("Super+Space shows the launcher. Ctrl+K searches apps. Ctrl+L opens Web. Ctrl+G opens Garrett. Ctrl+Alt+T opens Terminal. Super+Alt+S toggles speech. Use Ctrl with + or − to zoom in Web.", "fine", True))
         grid(self.content, 2, [
             button("Screen reader", lambda: self.run("mesh-speech"), "audio-volume-high-symbolic"),
             button("Sound", lambda: self.run("pavucontrol"), "audio-card-symbolic"),

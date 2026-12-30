@@ -141,7 +141,7 @@ class Indicator:
         finally:
             conn.close()
 
-    def read(self):
+    def _status(self, action):
         try:
             if self.token is None:
                 html = self.request("GET", "/")
@@ -149,15 +149,29 @@ class Indicator:
                 if not key:
                     raise ValueError()
                 self.token = key.group(1).decode("ascii")
-            data = json.loads(self.request("POST", "/api", b'{"action":"indicator"}',
+            data = json.loads(self.request("POST", "/api", action,
                               {"Origin": "http://127.0.0.1:9173", "Content-Type": "application/json",
                                "X-MeshTor": self.token}))
-            if not isinstance(data, dict) or not isinstance(data.get("peers"), int):
+            if not isinstance(data, dict):
                 raise ValueError()
             return data
         except (http.client.HTTPException, OSError, ValueError, RecursionError):
             self.token = None
             return {}
+
+    def read(self):
+        data = self._status(b'{"action":"indicator"}')
+        return data if type(data.get("peers")) is int else {}
+
+    def gate(self):
+        data = self._status(b'{"action":"browser-gate"}')
+        if (set(data) != {"generation", "web", "waiting"}
+                or not isinstance(data["generation"], str)
+                or not re.fullmatch(r"[a-f0-9]{24}", data["generation"])
+                or type(data["web"]) is not bool or type(data["waiting"]) is not bool
+                or data["web"] and data["waiting"]):
+            return None
+        return data
 
 
 def installed_packs():

@@ -12,7 +12,7 @@ import time
 
 def command(iso, number):
     return ["qemu-system-x86_64", "-name", f"MeshTor OS - Live {number}",
-            "-machine", "q35", "-enable-kvm", "-cpu", "host", "-m", "2048", "-smp", "2",
+            "-machine", "q35", "-enable-kvm", "-cpu", "host", "-m", "3072", "-smp", "3", "-vga", "virtio",
             "-display", "gtk,zoom-to-fit=on,gl=off,grab-on-hover=off",
             "-device", "qemu-xhci", "-device", "usb-tablet", "-boot", "d", "-cdrom", str(iso),
             "-nic", f"user,model=virtio-net-pci,mac=52:54:00:17:3c:0{number}",

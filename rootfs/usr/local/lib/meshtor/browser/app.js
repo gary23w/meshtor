@@ -109,7 +109,7 @@ function syncLibrary() {
     $("visit").disabled = !allowed() && !canWait();
     $("visit").textContent = canWait() ? "Open when Tor connects" : "Open via Tor ↗";
     $("route").textContent = allowed() || canWait() ?
-      "Opens through Tor with scripts off. Signing in can identify you. MeshTor Web offers less fingerprint protection than Tor Browser." :
+      "Opens through Tor using this tab’s page settings. Signing in can identify you. MeshTor Web offers less fingerprint protection than Tor Browser." :
       $("gate").textContent;
   }
 }
@@ -165,7 +165,7 @@ $("safety").onclick = () => {
   modal("Checking onion sites","Close");
   note("Select a site to see its complete address and source. Check the full address against a trusted publisher before signing in. A similar name can belong to someone else.");
   note("The library is bundled with the OS. Searching here stays local. Once you open a site, it can see what you send and may link to the public web.");
-  note("MeshTor Web starts each site with scripts and third-party content blocked. Select Scripts off in the toolbar to allow scripts for this site or start a new private session. Either action clears this site and reloads it.");
+  note("Regular tabs allow images, scripts and third-party HTTPS resources by default. Use Page (F10) to limit this tab, switch to Text only or start a new site session.");
   note("Scripts can reveal details about your device. WebKitGTK cannot match Tor Browser’s fingerprinting protections. Use Tor Browser for high-risk browsing.");
 };
 document.addEventListener("keydown",e => {
@@ -401,7 +401,7 @@ function about() {
   note("Each new Internet has its own membership key. Owner signatures protect the page contents. Verify the full owner ID separately. Visitors can save what they see.");
   note("Offline mode connects over the LAN. Local addresses and traffic timing are visible. Using Tor cannot guarantee anonymity.");
   note("Use the .mesh bar here for device pages. Use the top bar for websites. Each new hostname gets a separate private session and Tor isolation group. Home closes it.");
-  note("Websites start with scripts off. Enabling scripts allows third-party HTTPS requests and makes fingerprinting easier. For high-risk browsing use Tor Browser.");
+  note("By default regular tabs allow scripts and third-party HTTPS requests. Both can make fingerprinting easier. Turn them off in Page (F10). For high-risk browsing use Tor Browser.");
 }
 $("editor").onsubmit = async event => {
   event.preventDefault();
