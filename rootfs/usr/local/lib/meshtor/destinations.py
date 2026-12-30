@@ -110,7 +110,7 @@ def site_policy(scripts, reading=False, third_party=True, *, account=None, simpl
         forms += " " + RETURNS[account]
     if account is not None or (scripts and third_party):
         frames = WIDGET
-    # On an explicit lightweight restart, omit the provider's render-blocking
+    # In the lightweight account view, omit the provider's render-blocking
     # stylesheets. Scripts, verification frames and forms keep the same rules.
     styles = WIDGET if simple else sources
     script = sources + " 'unsafe-inline'" if scripts else "'none'"

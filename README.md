@@ -18,7 +18,7 @@ MeshTor OS 0.5.0 · Debian 13 · MeshTor engine 0.5.0 · Live session or encrypt
 
 ## Working tree preview
 
-The [Swift preview](docs/swift-preview.md) adds onion search, connection recovery and a Shortcuts tab to [Coast](docs/coast-preview.md). It includes Agent Garrett 1.1.78 and the installed Linux accounts and signed collection updates from [Pulse](docs/pulse-preview.md). This local image is unsigned. The public download above is still 0.5.0.
+The [Edge preview](docs/edge-preview.md) builds on [Swift](docs/swift-preview.md) with faster desktop navigation, session graphics detection, a lighter Agent Garrett sign-in view and overlapping HTTPS connection setup. It includes Agent Garrett 1.1.78 and the installed Linux accounts and signed collection updates from [Pulse](docs/pulse-preview.md). This local image is unsigned. The public download above is still 0.5.0.
 
 - Live mode opens automatically as `user`. Choose **MeshTor OS live → Sign in as user** at boot for a login prompt. The live password is `meshtor`. Anyone with the image knows it. Use **Owner session** to set a temporary root password, then run `su -` in Terminal.
 
@@ -27,7 +27,7 @@ The [Swift preview](docs/swift-preview.md) adds onion search, connection recover
 - In a user-created Tor Internet, select **Publish files** to share a small static site, guides or a Debian package for one hour. Recipients select **Get verified files** and can separately enable **Share verified files**. Websites open in a restricted local reader. The Internet owner signs the collection. A signature says who published it and cannot establish that a file is safe.
 - Use **Software → Shared apps** or `apps --shared` to review a package. The installer requires owner privileges and checks the exact file against a freshly authenticated Debian catalog over Tor. Installation can bring in dependencies and run privileged code.
 - In MeshTor Web, type search words and press Enter, then choose **Search DuckDuckGo**. The query goes to DuckDuckGo Lite on its onion service. To use its own search form, open the DuckDuckGo shortcut on a new tab. Search suggestions stay off. DuckDuckGo sees searches you send.
-- [Live browser results](docs/swift-preview.md#live-tor-results) include incomplete loads and network usage. More peers can supply shared material. Regular site requests continue through each machine’s own Tor connection.
+- [Live browser results](docs/edge-preview.md#live-tor-results) include incomplete loads and network usage. More peers can supply shared material. Regular site requests continue through each machine’s own Tor connection.
 
 The [0.6.0 daily build](docs/daily-desktop.md) adds tabbed MeshTor Web, Agent Garrett, and live coding in Neovim to the [earlier desktop preview](docs/frontier-preview.md). The published 0.5.0 image linked above is unchanged. The [reading preview](docs/reading-preview.md) adds verified public text sharing inside an Internet and starts connecting to the requested site as WebKit opens. See the [live measurements](docs/reading-preview.md#live-tor-measurements) for the cost of discovery, first readable text and full loads at different peer counts.
 
@@ -400,7 +400,7 @@ sudo bash assemble.sh
 
 [build.sh](build.sh) stages the Rust sources, runs the release tests with Tor enabled and places three programs in `out/bin/`. [assemble.sh](assemble.sh) uses root for debootstrap, chroots, temporary mounts and image assembly. Review it and [configure.sh](configure.sh) first. Run `configure.sh` only through the assembler inside the image. Move any previous image, checksums and package list out of `out/` before rebuilding.
 
-- `out/meshtor-os-0.6.0-swift-amd64.iso` includes the live desktop and offline installer.
+- `out/meshtor-os-0.6.0-edge-amd64.iso` includes the live desktop and offline installer.
 - `out/SHA256SUMS` contains its checksum and `out/packages.txt` records the installed package versions.
 - Debian mirrors change over time. Rebuilds may produce a different hash. The published image is unsigned.
 
@@ -409,12 +409,14 @@ To try a build with QEMU and KVM, install `qemu-system-x86` on the build host an
 ```bash
 qemu-system-x86_64 -enable-kvm -cpu host -m 3072 -smp 3 -vga virtio \
   -nic user,model=virtio-net-pci -boot d \
-  -cdrom out/meshtor-os-0.6.0-swift-amd64.iso
+  -cdrom out/meshtor-os-0.6.0-edge-amd64.iso
 ```
 
-For one desktop at native size, use `python3 tools/live_pair.py --single out/meshtor-os-0.6.0-swift-amd64.iso`. When the ISO lives on a Windows drive under `/mnt`, the helper makes a temporary Linux copy and verifies the copy against the original. Allow space for one ISO in `/tmp`. The copy is removed at normal exit. This check cannot authenticate the original.
+For one desktop at native size, use `python3 tools/live_pair.py --single out/meshtor-os-0.6.0-edge-amd64.iso`. When the ISO lives on a Windows drive under `/mnt`, the helper makes a temporary Linux copy and verifies the copy against the original. Allow space for one ISO in `/tmp`. The copy is removed at normal exit. This check cannot authenticate the original.
 
-For two side-by-side live VMs on Linux or WSLg, install QEMU with GTK support, `x11-utils` and `x11-xserver-utils` on the host. From an X11 session with access to KVM, run `python3 tools/live_pair.py out/meshtor-os-0.6.0-swift-amd64.iso`. Each guest gets 3 GiB, three virtual CPUs, a VirtIO display, its own network and no disk. The helper sizes both GTK surfaces via X11. On WSLg, keep layout changes on that side to avoid a stale Windows mirror. If needed, run `python3 tools/live_pair.py --arrange PID1 PID2` with the two printed Linux process IDs to restore their layout without rebooting.
+**Settings → Graphics** reports the session's rendering mode. To test a host with working QEMU GTK GL and VirGL support, add `--virgl` to the helper command. This enables 3D at both ends. The default 2D path measured lower input latency on our WSLg test system. Use `MESHTOR_SOFTWARE_RENDERING=1 web` in the guest to diagnose browser rendering problems.
+
+For two side-by-side live VMs on Linux or WSLg, install QEMU with GTK support, `x11-utils` and `x11-xserver-utils` on the host. From an X11 session with access to KVM, run `python3 tools/live_pair.py out/meshtor-os-0.6.0-edge-amd64.iso`. Each guest gets 3 GiB, three virtual CPUs, a VirtIO display, its own network and no disk. The helper sizes both GTK surfaces via X11. On WSLg, keep layout changes on that side to avoid a stale Windows mirror. If needed, run `python3 tools/live_pair.py --arrange PID1 PID2` with the two printed Linux process IDs to restore their layout without rebooting.
 
 Use `-nic none` in place of the networking option for an offline trial. To try the installer, add a **new, empty** virtual disk to this example. Run `qemu-img create -f qcow2 meshtor-test.qcow2 24G` in a fresh directory and add `-drive file=meshtor-test.qcow2,format=qcow2,if=virtio` to QEMU. Select the installer from the ISO. After setup powers off, remove the `-cdrom` argument and change `-boot d` to `-boot c`. Keep the same virtual disk. Physical storage and Wi-Fi hardware remain untested.
 

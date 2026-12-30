@@ -112,7 +112,7 @@ def complete(path):
         conn.close()
 
 
-# Only the dedicated Garrett view can opt into these local styles. The
+# Only the dedicated Garrett view uses these local styles. The
 # provider still owns every document, form, cookie and submission.
 SIMPLE_CSS = """
 body { margin: 1.5rem auto; padding: 0 1rem; max-width: 40rem; background:#141114;
@@ -122,7 +122,30 @@ input:not([type=hidden]), button, .button { box-sizing:border-box; display:block
        padding:.75rem; margin:.65rem 0; border-radius:.4rem; border:1px solid #9d8478;
        font:inherit; background:#261e21; color:#faf4ef; }
 input[type=checkbox], input[type=radio] { width:auto; display:inline; }
-button[type=submit] { background:#ff873f; color:#110f13; font-weight:bold; }
+button[type=submit] {
+    appearance:none !important; -webkit-appearance:none !important;
+    background:#ff873f !important; color:#110f13 !important;
+    border-color:#ff873f; cursor:pointer;
+}
+button[type=submit]:enabled:hover { background:#ffb582 !important; }
+button[type=submit]:disabled { cursor:default; }
+html { background:#141114; color-scheme:dark; }
+.consumer-signin .social-signin, .consumer-signin .auth-header { display:none !important; }
+.auth-skip:not(:focus) { position:absolute; left:-9999px; }
+.invite-main { margin:2rem auto; }
+h1 { line-height:1.15; font-size:1.7rem; }
+.eyebrow { color:#ff9857; font-size:.85rem; }
+.signin-form { margin:1rem 0; background:#20191b; padding:1.1rem; border-radius:.6rem; }
+.signin-form input[type=email], .signin-form input[autocomplete=one-time-code] {
+    appearance:none !important; -webkit-appearance:none !important;
+    background:#100d10 !important; color:#faf4ef !important; caret-color:#ff9857;
+}
+.signin-form input:focus, .signin-form button:focus {
+    outline:2px solid #76f2c7 !important; outline-offset:2px;
+}
+details,summary { padding:.35rem 0; }
+.auth-footer a { margin-right:1rem; }
+.signin-error { border-left:3px solid #ff9857; padding-left:1rem; }
 button:disabled { opacity:.7; }
 :focus { outline:3px solid #76f2c7; outline-offset:2px; }
 svg, img { max-width:100%; max-height:40px; }
@@ -131,11 +154,54 @@ header,footer,aside { margin:1rem 0; }
 """
 
 
-def launch(url, *, simple=False):
+# Evaluate in an isolated world. Return only a category, never page text,
+# URLs, field contents, cookie values or the provider's verification data.
+PAGE_STATE = r"""(() => {
+    const visible = el => !!el && !!el.getClientRects().length &&
+        (!el.checkVisibility || el.checkVisibility({opacityProperty:true, visibilityProperty:true}));
+    const any = selector => Array.from(document.querySelectorAll(selector)).some(visible);
+    if (!visible(document.body)) return 'blank';
+    if (any('[role=alert],.signin-error')) return 'notice';
+    if (any('input[autocomplete=one-time-code],input[name=code]')) return 'code';
+    if (any('input[type=email]:enabled,input[type=password]:enabled,input[name=email]:enabled'))
+        return 'form';
+    if (any('iframe[src^="https://challenges.cloudflare.com/"],#challenge-running,#challenge-stage'))
+        return 'verify';
+    if (any('form button,a[href]') || document.body.innerText.trim()) return 'page';
+    return 'blank';
+})()"""
+
+
+def page_message(host, status, kind):
+    if kind == "verify":
+        return "Complete the provider’s verification here. Some connections may be declined."
+    if status == 429:
+        return "Too many requests. Wait before trying again."
+    if status in (401, 403):
+        return "The provider restricted this request. Check the page for verification or next steps."
+    if status >= 500:
+        return "The sign-in service is unavailable. Try again later."
+    if status >= 400:
+        return "The provider declined this request. Check the page or start again from the app."
+    if kind == "notice":
+        return "Check the message on the page before continuing."
+    if kind == "code":
+        return "Enter the code in this window. Keep this session open."
+    if kind == "form":
+        return ("Use your email address. Other sign-in providers require an external browser."
+                if host == HOST else "Optional provider. Local models need no Cloudflare account.")
+    if kind in ("blank", "unknown"):
+        return "No sign-in content detected. Check the page or restart sign-in."
+    return "Review this page to continue."
+
+
+def launch(url, *, simple=None):
     import threading
     from web import Gtk, GLib, WK, make_view
     state = consent(url)
     host = urlsplit(url).hostname
+    if simple is None:
+        simple = host == HOST
     provider = "Cloudflare" if host == DASH else "Agent Garrett"
     if simple and host != HOST:
         raise ValueError()
@@ -163,8 +229,22 @@ def launch(url, *, simple=False):
     bar.pack_start(end, False, False, 0)
     progress = Gtk.ProgressBar()
     frame.pack_start(progress, False, False, 0)
+    # A native recovery area stays outside the provider document. It never
+    # covers a challenge or a late-arriving form and never accepts secrets.
+    recovery = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5, margin=18)
+    recovery.set_no_show_all(True)
+    frame.pack_start(recovery, False, False, 0)
+    heading = Gtk.Label(xalign=0, wrap=True)
+    heading.set_markup("<b>Having trouble signing in?</b>")
+    recovery.pack_start(heading, False, False, 0)
+    recovery.pack_start(Gtk.Label(xalign=0, wrap=True, label=(
+        ("Full page uses Garrett’s original layout. Simple view uses local styling. "
+         if host == HOST else "Local models can run without a Cloudflare login. ") +
+        "Restarting clears this window. It won’t resend a form or request another code.")), False, False, 0)
+    for row in recovery.get_children():
+        row.show()
     session = {"owner": None, "view": None, "watch": None, "done": False,
-               "generation": None, "simple": simple, "failed": False, "committed": None}
+               "generation": None, "simple": simple, "failed": False, "committed": None, "status": 0}
 
     def controls(enabled, *, busy=False):
         again.set_sensitive(enabled)
@@ -175,7 +255,45 @@ def launch(url, *, simple=False):
             spinner.stop()
             progress.set_fraction(0)
 
+    def stop_check():
+        session["check_id"] = object()
+        if session.get("timer") is not None:
+            GLib.source_remove(session["timer"])
+            session["timer"] = None
+
+    def inspect(view, attempt=0):
+        session["timer"] = None
+        ticket = session["check_id"]
+
+        def ready(current, result):
+            if (ticket is not session["check_id"] or current != session["view"]
+                    or session.get("finishing") or session["failed"] or session["done"]):
+                return
+            try:
+                kind = current.evaluate_javascript_finish(result).to_string()
+            except GLib.Error:
+                kind = "unknown"
+            status = session["status"]
+            pending = kind in ("blank", "unknown")
+            if not pending or attempt >= 3 or status >= 400:
+                info.set_text(host + "  ·  " + page_message(host, status, kind))
+            elif pending:
+                info.set_text(host + "  ·  Waiting for the page to display…")
+            recovery.set_visible(pending and (attempt >= 3 or status >= 400))
+            if pending:
+                current.queue_draw()
+            # Client-rendered forms can arrive after FINISHED. Never replay
+            # a navigation, rotate a route or dismiss a provider challenge.
+            if attempt < 5 and (pending or kind in ("verify", "page")):
+                session["timer"] = GLib.timeout_add((350, 800, 1600, 3000, 6000)[attempt],
+                                                    inspect, current, attempt + 1)
+
+        view.evaluate_javascript(PAGE_STATE, -1, "MeshTorSignIn", None, None, ready)
+        return False
+
     def release():
+        stop_check()
+        recovery.hide()
         session["committed"] = None
         if session["watch"] is not None:
             GLib.source_remove(session["watch"])
@@ -214,7 +332,11 @@ def launch(url, *, simple=False):
             return True
         if kind == WK.PolicyDecisionType.RESPONSE:
             uri = decision.get_response().get_uri()
-            if account_page(uri, host) or (not decision.is_main_frame_main_resource() and verification_frame(uri)):
+            if account_page(uri, host):
+                if decision.is_main_frame_main_resource():
+                    session["status"] = decision.get_response().get_status_code()
+                return False
+            if not decision.is_main_frame_main_resource() and verification_frame(uri):
                 return False
             decision.ignore()
             return True
@@ -245,7 +367,9 @@ def launch(url, *, simple=False):
 
     def problem(view, message):
         if view == session["view"] and not session.get("finishing"):
+            stop_check()
             session["failed"] = True
+            recovery.show()
             controls(True)
             info.set_text(message)
 
@@ -258,18 +382,25 @@ def launch(url, *, simple=False):
         if view != session["view"] or session.get("finishing"):
             return
         if event == WK.LoadEvent.STARTED:
-            session["failed"] = False
+            stop_check()
+            recovery.hide()
+            session.update(failed=False, status=0)
             controls(True, busy=True)
             info.set_text("Opening " + host + "…")
         elif event == WK.LoadEvent.COMMITTED:
             session["committed"] = view.get_uri()
             info.set_text(host + "  ·  Loading the page…")
+            # A slow stylesheet or secondary resource can hold FINISHED back
+            # long after the main document arrived.
+            stop_check()
+            session["timer"] = GLib.timeout_add(4000, inspect, view)
         elif event == WK.LoadEvent.FINISHED and not session["failed"]:
             controls(True)
-            if host == HOST:
-                info.set_text(host + "  ·  Use email here. If the page stays blank, switch views.")
-            else:
-                info.set_text(host + "  ·  Optional provider. Local models need no Cloudflare account.")
+            if not account_page(session["committed"], host):
+                problem(view, "No sign-in page opened. Start again from the app.")
+                return
+            stop_check()
+            inspect(view)
 
     def advanced(view, *_):
         if view == session["view"] and view.is_loading() and not session.get("finishing"):
@@ -288,6 +419,7 @@ def launch(url, *, simple=False):
             return False
         if not result:
             controls(True)
+            recovery.show()
             info.set_text("Web access is unavailable. Check Internets and restart sign-in.")
             return False
         owner, proxy = result
@@ -297,6 +429,10 @@ def launch(url, *, simple=False):
         view = make_view(False, proxy, True, account=host, simple=session["simple"])
         session["view"] = view
         if session["simple"]:
+            from web import Gdk
+            color = Gdk.RGBA()
+            color.parse("#141114")
+            view.set_background_color(color)
             sheet = WK.UserStyleSheet.new(SIMPLE_CSS, WK.UserContentInjectedFrames.TOP_FRAME,
                                           WK.UserStyleLevel.USER, [ORIGIN + "/*"], None)
             view.get_user_content_manager().add_style_sheet(sheet)

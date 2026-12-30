@@ -95,6 +95,17 @@ class Profile(unittest.TestCase):
                 account.consent(url + urlencode(args | {key: "bad"}))
         self.assertFalse(account.account_page(None))
 
+    def test_sign_in_distinguishes_an_empty_page_from_a_form(self):
+        for category in ("blank", "unknown", "page", "verify", "code", "notice"):
+            self.assertNotIn("Use your email", account.page_message(account.HOST, 200, category))
+        self.assertIn("Use your email", account.page_message(account.HOST, 200, "form"))
+        self.assertIn("Local models", account.page_message(account.DASH, 200, "form"))
+        for status in (400, 401, 403, 429, 503):
+            self.assertNotIn("Use your email", account.page_message(account.HOST, status, "form"))
+        self.assertIn("verification", account.page_message(account.HOST, 403, "verify"))
+        self.assertNotIn(".value", account.PAGE_STATE)
+        self.assertNotIn("cookie", account.PAGE_STATE)
+
     def test_simple_account_view_only_restricts_styles(self):
         def policy(host, simple):
             return dict(rule.strip().split(" ", 1) for rule in

@@ -28,6 +28,13 @@ def probe(provider, url):
     real = web.make_view
     handlers = []
     seen = set()
+    paint = []
+    original_message = account.page_message
+
+    def observe(host, status, kind):
+        if kind in ("form", "blank", "page", "notice", "verify", "unknown"):
+            mark("display-" + kind)
+        return original_message(host, status, kind)
     started = time.monotonic()
 
     def mark(name):
@@ -41,6 +48,11 @@ def probe(provider, url):
         def ready(v, result):
             try:
                 label = v.evaluate_javascript_finish(result).to_string()
+                if label == "onscreen":
+                    mark("onscreen")
+                    label = "form"
+                    if not paint:
+                        paint.append(time.monotonic())
                 if label in ("form", "verification", "incompatible", "denied", "request-error", "other",
                              "blank", "hidden", "waiting"):
                     mark(label)
@@ -63,12 +75,15 @@ def probe(provider, url):
                     const b = field.getBoundingClientRect();
                     if (field.disabled || b.width < 10 || b.height < 10 ||
                         (field.checkVisibility && !field.checkVisibility({opacityProperty:true,visibilityProperty:true}))) return 'hidden';
-                    field.scrollIntoView({block:'center'});
+                    if (b.top < 0 || b.bottom > innerHeight) {
+                        field.scrollIntoView({block:'center'});
+                        return 'waiting';
+                    }
                     const rect = field.getBoundingClientRect();
                     if (document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2) !== field)
                         return 'hidden';
                     field.focus();
-                    return document.activeElement === field ? 'form' : 'hidden';
+                    return document.activeElement === field ? 'onscreen' : 'hidden';
                 }
                 if (/security verification|verifying|human|just a moment/i.test(text)) return 'verification';
                 return text.trim() ? 'other' : 'blank';
@@ -91,7 +106,7 @@ def probe(provider, url):
         return view
 
     def stop():
-        if ("form" not in seen and time.monotonic() - started < 52
+        if ((not paint or time.monotonic() - paint[0] < 3) and time.monotonic() - started < 52
                 and not seen.intersection({"denied", "incompatible", "request-error", "terminated"})):
             return True
         for h in handlers:
@@ -103,14 +118,15 @@ def probe(provider, url):
         return False
 
     web.make_view = wrap
+    account.page_message = observe
     try:
         web.GLib.timeout_add(500, stop)
-        simple = provider == "garrett" and Path("/sys/class/dmi/id/product_name").read_text().strip().endswith("-2")
-        if simple:
-            mark("simple")
-        account.launch(url, simple=simple)
+        full = provider == "garrett" and Path("/sys/class/dmi/id/product_name").read_text().strip().endswith("-2")
+        mark("full" if full else "default")
+        account.launch(url, simple=False if full else None)
     finally:
         web.make_view = real
+        account.page_message = original_message
     mark("end")
     return "form" in seen and not seen.intersection({"denied", "incompatible", "request-error", "terminated"})
 
@@ -182,6 +198,42 @@ def return_fixture(provider, scope, dest, url, expected):
             pair[0].close()
             pair[1].close()
             server.shutdown()
+
+
+def blank_fixture():
+    """No real account or network. Ensure an empty response cannot look ready."""
+    import socket
+    from unittest.mock import patch
+    real = web.make_view
+    states = []
+    original = account.page_message
+
+    def fixture(*args, **kwargs):
+        view = real(*args, **kwargs)
+        view.load_uri = lambda url: view.load_html("<!doctype html><body></body>", url)
+        return view
+
+    def observed(host, status, kind):
+        states.append(kind)
+        return original(host, status, kind)
+
+    def done():
+        if states or time.monotonic() - start > 10:
+            for window in web.Gtk.Window.list_toplevels():
+                if window.get_title() and "Sign in" in window.get_title():
+                    window.destroy()
+            return False
+        return True
+
+    owner, peer = socket.socketpair()
+    with owner, peer, patch.object(web, "make_view", fixture), patch.object(account, "page_message", observed), \
+            patch.object(Indicator, "gate", return_value=dict(generation="b"*24, web=True)), \
+            patch.object(account, "site_route", return_value=(owner, "socks5://127.0.0.1:1")):
+        start = time.monotonic()
+        web.GLib.timeout_add(150, done)
+        account.launch(account.JOIN)
+    report("empty-response", int(states == ["blank"]))
+    assert states == ["blank"]
 
 
 def test_returns():
@@ -256,6 +308,7 @@ def run(env):
 
 os.umask(0o077)
 test_returns()
+blank_fixture()
 with tempfile.TemporaryDirectory(dir=os.environ["XDG_RUNTIME_DIR"]) as td:
     root = Path(td)
     prepare(root / "data")

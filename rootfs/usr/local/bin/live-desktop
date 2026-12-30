@@ -10,6 +10,7 @@ import time
 sys.path.insert(0, "/usr/local/lib/meshtor")
 import appearance
 import wallpaper
+import rendering
 
 def virtual_display():
     # QEMU GTK can advertise the boot console's 640x480 or 720x400 as
@@ -42,6 +43,9 @@ def virtual_display():
 
 virtual_display()
 backing_display = wallpaper.retain_windows()
+# Check the session once, before spawning the panel, WM or launcher. Keep
+# adapter names out of the environment and off the browser startup path.
+os.environ["MESHTOR_ACCELERATED"] = "1" if rendering.detect() else "0"
 os.environ["GTK_THEME"] = "Adwaita:dark"
 subprocess.run(["xset", "-dpms"])
 if Path("/etc/meshtor-installed").exists():

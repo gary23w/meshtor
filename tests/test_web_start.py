@@ -31,6 +31,50 @@ class WebStart(unittest.TestCase):
         b.allow_scripts = b.third_party = True
         b.network("a" * 24, False, True)
 
+    def test_window_polls_once_and_never_reuses_a_late_permission(self):
+        with patch.object(self.module, "ThreadPoolExecutor") as pool:
+            gate = self.module.WindowGate()
+        self.glib.get_monotonic_time.return_value = 1000
+        page, second, fresh = MagicMock(), MagicMock(), MagicMock()
+        submit = pool.return_value.submit
+        future = submit.return_value
+        data = {"web": True, "generation": "f"*24, "waiting": False}
+        future.cancelled.return_value = False
+        future.exception.return_value = None
+        future.result.return_value = data
+        gate.attach(page)
+        gate.attach(second)
+        gate.detach(page)
+        self.assertEqual(submit.call_count, 1)
+        with patch("appearance.read", return_value="Standard"):
+            gate.result(future, (page,))
+            page.gate_result.assert_not_called()
+            second.gate_result.assert_not_called()
+            self.assertEqual(submit.call_count, 2)
+            gate.attach(fresh)
+            gate.result(future, (second,))
+            self.assertEqual(submit.call_count, 3)
+            gate.result(future, (second, fresh))
+            self.assertEqual(submit.call_count, 3)
+            fresh.gate_result.assert_called_once_with(data, "Standard")
+            self.glib.timeout_add.assert_called_once_with(1800, gate.refresh)
+            gate.detach(fresh)
+            gate.detach(second)
+            self.glib.source_remove.assert_called_once()
+            gate.close()
+            gate.result(future, (second,))
+            self.assertEqual(submit.call_count, 3)
+
+    def test_failed_control_read_closes_all_live_tabs(self):
+        b = self.b
+        b.portal = None
+        b.site = MagicMock()
+        b.home = MagicMock()
+        b.route_badge = MagicMock()
+        b.gate_result(None, "0rcus")
+        b.home.assert_called_once()
+        self.assertFalse(b.enabled)
+
     def test_search_needs_a_separate_explicit_action(self):
         b = self.b
         b.search_button = MagicMock()

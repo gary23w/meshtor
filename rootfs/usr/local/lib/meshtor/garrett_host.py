@@ -73,7 +73,12 @@ def start(profile):
         #actions {{border-top:1px solid {edge};padding:14px 20px;}}
         button {{background:{panel};border:1px solid {edge};padding:9px;color:#faf4ef;}}
         button:focus, button:hover {{border-color:{accent};}}
-        #start {{background:{accent};color:#110f13;font-weight:bold;}}
+        #actions button, #actions button label {{font-weight:normal;transition:none;}}
+        #start {{background:{accent};border-color:{accent};color:#110f13;}}
+        #start:hover {{background:#fff1e3;}}
+        #stop-control {{border-color:{accent};color:{accent};}}
+        #stop-control:hover {{background:{accent};color:#110f13;}}
+        #stop-control:disabled {{background:{panel};border-color:{edge};color:#a19a9d;}}
         checkbutton {{color:#faf4ef;padding:4px;}}
         checkbutton:disabled {{color:#a19a9d;}}
         checkbutton check:checked {{color:{bg};background:{accent};border-color:{accent};}}
@@ -166,6 +171,7 @@ def start(profile):
             edit.set_sensitive(access.get_active())
             local.set_sensitive(True)
             join.set_sensitive(True)
+            begin.set_name("start")
             begin.set_label("Try again")
             begin.set_sensitive(True)
         return False
@@ -198,6 +204,7 @@ def start(profile):
         join.set_sensitive(False)
         access.set_sensitive(False)
         edit.set_sensitive(False)
+        begin.set_name("stop-control")
         begin.set_label("Stop control" if channel else "Control off")
         begin.set_sensitive(bool(channel))
         GLib.timeout_add(700, watch)

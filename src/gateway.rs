@@ -330,19 +330,41 @@ fn retryable(kind: arti_client::ErrorKind, initial_onion: bool) -> bool {
 }
 
 // Both attempts share one deadline, isolation group and exact destination.
-// This function has no browser socket and cannot read or replay request data.
+// No browser data is available here. Reserve time for recovery if the first
+// onion rendezvous hangs without ever producing an error.
 async fn bounded_dial<T, F>(
     retry: &AtomicBool,
     initial_onion: bool,
+    connect: impl FnMut() -> F,
+) -> Option<T>
+where
+    F: std::future::Future<Output = std::result::Result<T, arti_client::ErrorKind>>,
+{
+    let first = initial_onion.then_some(Duration::from_secs(20));
+    timed_dial(retry, first, LIMIT, connect).await
+}
+
+async fn timed_dial<T, F>(
+    retry: &AtomicBool,
+    first: Option<Duration>,
+    budget: Duration,
     mut connect: impl FnMut() -> F,
 ) -> Option<T>
 where
     F: std::future::Future<Output = std::result::Result<T, arti_client::ErrorKind>>,
 {
-    timeout(LIMIT, async {
-        match connect().await {
+    timeout(budget, async {
+        let result = match first {
+            Some(limit) => timeout(limit, connect())
+                .await
+                .unwrap_or(Err(arti_client::ErrorKind::TorNetworkTimeout)),
+            None => connect().await,
+        };
+        match result {
             Ok(stream) => Some(stream),
-            Err(kind) if retryable(kind, initial_onion) && retry.swap(false, Ordering::Relaxed) => {
+            Err(kind)
+                if retryable(kind, first.is_some()) && retry.swap(false, Ordering::Relaxed) =>
+            {
                 connect().await.ok()
             }
             Err(_) => None,
@@ -351,6 +373,33 @@ where
     .await
     .ok()
     .flatten()
+}
+
+async fn first_dial(
+    group: &Client,
+    host: &str,
+    port: u16,
+    optimistic: bool,
+) -> Option<arti_client::DataStream> {
+    use arti_client::HasKind;
+    let mut prefs = arti_client::StreamPrefs::new();
+    if optimistic {
+        prefs.optimistic();
+    }
+    let retry = AtomicBool::new(true);
+    bounded_dial(&retry, host.ends_with(".onion"), || async {
+        group
+            .connect_with_prefs((host, port), &prefs)
+            .await
+            .map_err(|err| err.kind())
+    })
+    .await
+}
+
+async fn deliver(request: oneshot::Receiver<Delivery>, stream: Option<arti_client::DataStream>) {
+    if let Ok(Ok(sender)) = timeout(Duration::from_secs(10), request).await {
+        let _ = sender.send(stream);
+    }
 }
 
 async fn prepare_first(
@@ -368,36 +417,32 @@ async fn prepare_first(
     else {
         return Ok(None);
     };
-    use arti_client::HasKind;
-    // Retain the public site's TLS head start. Account connections and
-    // onion services must always wait for a confirmed stream.
-    let mut prefs = arti_client::StreamPrefs::new();
-    if policy.optimistic_https(host, *port) {
-        prefs.optimistic();
-    }
-    let connect = || async {
-        group
-            .connect_with_prefs((host.as_ref(), *port), &prefs)
-            .await
-            .map_err(|err| err.kind())
-    };
-    let retry = AtomicBool::new(true);
-    let stream = tokio::select! {
-        biased;
-        _ = changes.changed() => anyhow::bail!("route changed"),
-        _ = owner.read_u8() => anyhow::bail!("browser closed"),
-        result = bounded_dial(&retry, host.ends_with(".onion"), connect) => result,
-    };
-    let Some(stream) = stream else {
-        owner.write_all(b"E").await?;
-        return Ok(None);
-    };
     let (offer, wait) = oneshot::channel::<Delivery>();
-    tasks.spawn(async move {
-        if let Ok(Ok(sender)) = timeout(Duration::from_secs(10), wait).await {
-            let _ = sender.send(Some(stream));
+    if policy.optimistic_https(host, *port) {
+        // For an explicitly opened public site, let WebKit start its process
+        // and local SOCKS handshake while Arti builds this same site's route.
+        // The first matching connection still waits for its exact ticket.
+        // Dropping this lease aborts preparation and waiting sockets together.
+        let (group, host, port) = (group.clone(), host.clone(), *port);
+        tasks.spawn(async move {
+            let stream = first_dial(&group, &host, port, true).await;
+            deliver(wait, stream).await;
+        });
+    } else {
+        // Keep slow onion rendezvous and confirmed retries outside WebKit's
+        // socket timeout. No account route may claim a prepared stream.
+        let stream = tokio::select! {
+            biased;
+            _ = changes.changed() => anyhow::bail!("route changed"),
+            _ = owner.read_u8() => anyhow::bail!("browser closed"),
+            result = first_dial(group, host, *port, false) => result,
+        };
+        if stream.is_none() {
+            owner.write_all(b"E").await?;
+            return Ok(None);
         }
-    });
+        tasks.spawn(deliver(wait, stream));
+    }
     owner.write_all(b"R").await?;
     Ok(Some(FirstStream {
         host: host.clone(),
@@ -803,6 +848,62 @@ mod tests {
             .onion_budget("test.onion", 443)
             .unwrap()
             .load(Ordering::Relaxed));
+    }
+
+    #[tokio::test]
+    async fn stalled_rendezvous_releases_first_attempt_before_retry() {
+        use std::sync::atomic::AtomicUsize;
+        let active = AtomicUsize::new(0);
+        struct Attempt<'a>(&'a AtomicUsize);
+        impl Drop for Attempt<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+        let retry = AtomicBool::new(true);
+        let mut count = 0;
+        let got = timed_dial(
+            &retry,
+            Some(Duration::from_millis(5)),
+            Duration::from_secs(1),
+            || {
+                assert_eq!(active.fetch_add(1, Ordering::Relaxed), 0);
+                let guard = Attempt(&active);
+                count += 1;
+                let attempt = count;
+                async move {
+                    let _guard = guard;
+                    if attempt == 1 {
+                        std::future::pending().await
+                    } else {
+                        Ok(23)
+                    }
+                }
+            },
+        )
+        .await;
+        assert_eq!(got, Some(23));
+        assert_eq!(count, 2);
+        assert_eq!(active.load(Ordering::Relaxed), 0);
+        assert!(!retry.load(Ordering::Relaxed));
+        let expired =
+            timed_dial::<u8, _>(&retry, None, Duration::from_millis(5), std::future::pending).await;
+        assert_eq!(expired, None);
+    }
+
+    #[tokio::test]
+    async fn stalled_browser_never_receives_a_second_first_stream() {
+        let (offer, wait) = oneshot::channel::<Delivery>();
+        let ticket = FirstStream {
+            host: Arc::from("example.org"),
+            port: 443,
+            claim: Arc::new(std::sync::Mutex::new(Some(offer))),
+            onion_retry: Arc::new(AtomicBool::new(true)),
+        };
+        let receiver = ticket.take("example.org", 443).unwrap();
+        assert!(ticket.take("example.org", 443).is_none());
+        deliver(wait, None).await;
+        assert!(receiver.await.unwrap().is_none());
     }
 
     #[tokio::test]

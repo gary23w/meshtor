@@ -36,10 +36,13 @@ def boot_media(iso, *, stage=None):
         yield copy
 
 
-def command(iso, number, single=False):
+def command(iso, number, single=False, *, virgl=False):
+    # Host GL presentation and guest 3D must agree. Keep the 2D backend
+    # available for WSLg and other hosts where the GL bridge adds latency.
+    graphics = ["-vga", "none", "-device", "virtio-vga-gl"] if virgl else ["-vga", "virtio"]
     return ["qemu-system-x86_64", "-name", f"MeshTor OS - Live {number}",
-            "-machine", "q35", "-enable-kvm", "-cpu", "host", "-m", "3072", "-smp", "3", "-vga", "virtio",
-            "-display", f"gtk,zoom-to-fit={'off' if single else 'on'},gl=off,grab-on-hover=off",
+            "-machine", "q35", "-enable-kvm", "-cpu", "host", "-m", "3072", "-smp", "3", *graphics,
+            "-display", f"gtk,zoom-to-fit={'off' if single else 'on'},gl={'on' if virgl else 'off'},grab-on-hover=off",
             "-device", "virtio-keyboard-pci", "-device", "virtio-tablet-pci", "-boot", "d", "-cdrom", str(iso),
             "-nic", f"user,model=virtio-net-pci,mac=52:54:00:17:3c:0{number}",
             "-no-reboot", "-monitor", "none", "-serial", "none"]
@@ -113,6 +116,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("iso", type=Path, nargs="?")
     parser.add_argument("--single", action="store_true", help="Open one desktop at its native size")
+    parser.add_argument("--virgl", action="store_true",
+                        help="Use guest VirGL and GTK GL on hosts with working 3D acceleration")
     parser.add_argument("--arrange", nargs=2, type=int, metavar=("PID1", "PID2"),
                         help="Position an existing pair using its Linux QEMU process IDs")
     args = parser.parse_args()
@@ -127,7 +132,7 @@ def main():
         parser.error("Run as a normal user with KVM access")
     env = dict(os.environ, GDK_BACKEND="x11", GSETTINGS_BACKEND="memory")
     with boot_media(args.iso.resolve()) as media:
-        guests = [subprocess.Popen(command(media, i, args.single), env=env)
+        guests = [subprocess.Popen(command(media, i, args.single, virgl=args.virgl), env=env)
                   for i in ((1,) if args.single else (1, 2))]
         print("Linux QEMU PIDs", *(p.pid for p in guests), flush=True)
         arrange([p.pid for p in guests])

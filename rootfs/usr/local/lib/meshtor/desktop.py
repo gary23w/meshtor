@@ -200,11 +200,13 @@ class Desktop:
         minimize.get_accessible().set_name("Minimize")
         self.scroll = pack(main, Gtk.ScrolledWindow(), True)
         self.scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
-        self.content = column(12)
-        self.content.set_margin_start(16 if self.compact else 24)
-        self.content.set_margin_end(16 if self.compact else 24)
-        self.content.set_margin_bottom(16)
-        self.scroll.add(self.content)
+        self.stack = Gtk.Stack(homogeneous=False, transition_type=Gtk.StackTransitionType.NONE)
+        self.stack.set_margin_start(16 if self.compact else 24)
+        self.stack.set_margin_end(16 if self.compact else 24)
+        self.stack.set_margin_bottom(16)
+        self.scroll.add(self.stack)
+        self.cached = {}
+        self.content = None
         self.scroll.get_child().set_focus_vadjustment(self.scroll.get_vadjustment())
         self.status = pack(main, style(row(10), "footer"))
         pack(self.status, label("ENCRYPTED DISK   ·   UNLOCKED" if INSTALLED else
@@ -228,17 +230,24 @@ class Desktop:
         self.compact = self.width < 900 or self.height < 600
         self.rail.set_size_request(149 if self.compact else 182, -1)
         self.location.set_size_request(102 if self.compact else 150, -1)
-        self.content.set_margin_start(16 if self.compact else 24)
-        self.content.set_margin_end(16 if self.compact else 24)
+        self.stack.set_margin_start(16 if self.compact else 24)
+        self.stack.set_margin_end(16 if self.compact else 24)
         self.apply(self.theme)
-        if self.page == "Home":
-            self.go("Home")
+        if self.page in ("Home", "Shortcuts"):
+            self.go(self.page)
         self.window.resize(self.width, self.height)
         self.window.move((screen.get_width()-self.width)//2,
                          max(0, (screen.get_height()-self.height)//2 - 15))
 
     def apply(self, name):
         self.theme = name
+        # A layout change invalidates static screens. Preserve the active
+        # page until go() replaces it, especially any in-progress form.
+        for cached in getattr(self, "cached", {}).values():
+            if cached != self.content:
+                cached.destroy()
+        if hasattr(self, "cached"):
+            self.cached.clear()
         large, contrast = self.prefs
         if contrast:
             colors = ("#000000", "#080808", "#151515", "#f6f6f6", "#ffe151", "#ffffff", "#ffffff")
@@ -255,6 +264,7 @@ class Desktop:
             self.rail.set_size_request((170 if self.compact else 210) if large else
                                        (149 if self.compact else 182), -1)
         self.css.load_from_data(f"""
+        button, entry {{transition:none;}}
         window, viewport {{background:{bg};color:{fg};}}
         * {{font: {size}px 'DejaVu Sans'; text-shadow:none;}}
         .rail {{background:{panel}; padding:{pad}px; border-right:1px solid {edge};}}
@@ -431,11 +441,24 @@ class Desktop:
         for name, item in self.nav.items():
             ctx = item.get_style_context()
             (ctx.add_class if name == page else ctx.remove_class)("active")
-        for item in self.content.get_children():
-            item.destroy()
-        {"Home": self.home, "Applications": self.applications, "Studio": self.studio,
-         "Shortcuts": self.keyboard, "Settings": self.settings, "Privacy": self.privacy, "Software": self.software}[page]()
-        self.content.show_all()
+        # Bound retained widgets to two screens. Never cache searches,
+        # app listings, project paths, verification jobs or settings.
+        previous = self.content
+        self.content = self.cached.get(page)
+        if self.content is None:
+            self.content = column(12)
+            self.stack.add(self.content)
+            {"Home": self.home, "Applications": self.applications, "Studio": self.studio,
+             "Shortcuts": self.keyboard, "Settings": self.settings,
+             "Privacy": self.privacy, "Software": self.software}[page]()
+            if page in ("Home", "Shortcuts"):
+                self.cached[page] = self.content
+            self.content.show_all()
+        elif page == "Home":
+            self.connection()
+        self.stack.set_visible_child(self.content)
+        if previous is not None and previous not in self.cached.values():
+            previous.destroy()
         self.scroll.get_vadjustment().set_value(0)
 
     def tile(self, name, note, icon, fn, index=0):
@@ -574,7 +597,9 @@ class Desktop:
                         self.visible_results != self.result_key(self.matches())):
                     self.go("Applications", True)
                 return False
-            self.search_pending = GLib.idle_add(apply)
+            # Keep native editing immediate and coalesce expensive grid changes.
+            # Enter resolves against the live text, even before this timeout.
+            self.search_pending = GLib.timeout_add(135, apply)
 
     def open_first(self, *_):
         if self.search.get_text().strip():
@@ -647,7 +672,9 @@ class Desktop:
             return True
 
         if more():
-            self.batch = GLib.idle_add(more)
+            # At most one additional set of rows per display interval. A
+            # continuous idle source can fill the frame queue during input.
+            self.batch = GLib.timeout_add(16, more, priority=GLib.PRIORITY_DEFAULT_IDLE)
 
     def studio(self):
         pack(self.content, label("Create a local project", "heading"))

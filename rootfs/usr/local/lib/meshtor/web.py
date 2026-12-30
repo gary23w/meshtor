@@ -7,11 +7,13 @@ from urllib.parse import urlencode, urlsplit
 import sys
 import subprocess
 
-# Use software rendering on machines without accelerated graphics. Leave
-# WebKit's process sandbox enabled, including inside VMs.
-os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"
 os.environ["TZ"] = "UTC"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from rendering import accelerated
+COMPOSITE = accelerated()
+if not COMPOSITE:
+    os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"
+
 import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
@@ -107,7 +109,11 @@ def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=F
     manager.set_itp_enabled(True)
     context.get_cookie_manager().set_accept_policy(WK.CookieAcceptPolicy.NO_THIRD_PARTY)
     settings = WK.Settings()
-    settings.set_hardware_acceleration_policy(WK.HardwareAccelerationPolicy.NEVER)
+    # Compositing is separate from exposing graphics APIs to the site.
+    # Account views stay on the conservative software path.
+    settings.set_hardware_acceleration_policy(
+        WK.HardwareAccelerationPolicy.ON_DEMAND if COMPOSITE and not account
+        else WK.HardwareAccelerationPolicy.NEVER)
     settings.set_enable_webgl(False)
     settings.set_enable_webrtc(False)
     settings.set_enable_media_stream(False)
@@ -160,11 +166,71 @@ def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=F
     return view
 
 
+class WindowGate:
+    """One read-only control poll per window. Never share site routes or storage."""
+
+    def __init__(self):
+        from workbench import Indicator
+        self.read = Indicator().gate
+        self.pages = set()
+        self.timer = None
+        self.pending = False
+        self.pool = ThreadPoolExecutor(max_workers=1)
+
+    def cancel_timer(self):
+        if self.timer is not None:
+            GLib.source_remove(self.timer)
+            self.timer = None
+
+    def attach(self, page):
+        self.pages.add(page)
+        self.cancel_timer()
+        self.refresh()
+
+    def detach(self, page):
+        self.pages.discard(page)
+        if not self.pages:
+            self.cancel_timer()
+
+    def refresh(self):
+        self.timer = None
+        if not self.pending and self.pages:
+            self.pending = True
+            batch = tuple(self.pages)
+            self.pool.submit(self.read).add_done_callback(
+                lambda f: GLib.idle_add(self.result, f, batch))
+        return False
+
+    def result(self, future, batch):
+        import appearance
+        self.pending = False
+        if not self.pages:
+            return False
+        data = None if future.cancelled() or future.exception() else future.result()
+        theme = appearance.read()
+        for page in batch:
+            if page in self.pages:
+                page.gate_result(data, theme)
+        if self.pages.difference(batch):
+            # Tabs opened during a probe need a fresh decision.
+            self.refresh()
+        elif self.pages:
+            now = GLib.get_monotonic_time()
+            starting = any(not p.enabled and now - p.started < 45_000_000 for p in self.pages)
+            self.timer = GLib.timeout_add(275 if starting else 1800, self.refresh)
+        return False
+
+    def close(self):
+        self.pages.clear()
+        self.cancel_timer()
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+
 class Browser:
     def __init__(self, initial, quick=False, tabs=None):
         self.tabs = tabs
         self.closed = False
-        self.tick = self.quick_panel = self.portal = None
+        self.quick_panel = self.portal = None
         self.clock_start = self.first_document = self.page_finished = None
         self.generation = None
         self.enabled = False
@@ -184,7 +250,12 @@ class Browser:
         self.requested = None
         self.submitted_get = self.retry_route = False
         self.pool = ThreadPoolExecutor(max_workers=1)
-        self.palette = None
+        self.chrome = tabs or self
+        if not hasattr(self.chrome, "gate"):
+            self.chrome.gate = WindowGate()
+            self.chrome.palette = None
+            self.chrome.css = Gtk.CssProvider()
+            Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.chrome.css, 700)
         self.box = box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.window = tabs.window if tabs else Gtk.Window(title="MeshTor Web")
         if not tabs:
@@ -195,9 +266,9 @@ class Browser:
             self.window.add(box)
         bar = Gtk.Box(spacing=5, name="toolbar")
         box.pack_start(bar, False, False, 0)
-        self.css = Gtk.CssProvider()
-        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.css, 700)
-        self.style("0rcus")
+        if self.chrome.palette is None:
+            import appearance
+            self.style(appearance.read())
 
         def button(icon, title, action):
             b = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.SMALL_TOOLBAR)
@@ -369,8 +440,6 @@ class Browser:
     def install_quick(self):
         # No webpage or JavaScript process is needed to start typing.
         from desktop import mesh
-        from workbench import Indicator
-        self.probe = Indicator()
         self.quick_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, name="quick")
         self.views.add(self.quick_panel)
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=13,
@@ -378,7 +447,7 @@ class Browser:
         self.quick_panel.pack_start(panel, True, True, 0)
         curve = Gtk.DrawingArea()
         curve.set_size_request(380, 86)
-        curve.connect("draw", lambda a, cr: mesh(a, cr, self.accent))
+        curve.connect("draw", lambda a, cr: mesh(a, cr, self.chrome.accent))
         panel.pack_start(curve, False, False, 0)
         panel.pack_start(Gtk.Label(label="MeshTor Web", name="web-title"), False, False, 0)
         panel.pack_start(Gtk.Label(label="Ctrl+L  ·  Enter an HTTPS or onion address", name="web-tip"), False, False, 0)
@@ -400,23 +469,13 @@ class Browser:
         panel.pack_start(start, False, False, 8)
         self.views.set_visible_child(self.quick_panel)
         self.quick_panel.show_all()
-        self.tick = None
         self.started = GLib.get_monotonic_time()
-        self.refresh_gate()
+        self.chrome.gate.attach(self)
 
-    def refresh_gate(self):
-        self.tick = None
-        if not self.closed and not self.portal:
-            self.pool.submit(self.probe.gate).add_done_callback(
-                lambda f: GLib.idle_add(self.gate_result, f))
-        return False
-
-    def gate_result(self, future):
+    def gate_result(self, data, theme):
         if self.closed or self.portal:
-            return False
-        import appearance
-        data = None if future.cancelled() or future.exception() else future.result()
-        self.style(appearance.read())
+            return
+        self.style(theme)
         if data:
             self.network(data["generation"], data["web"], data["waiting"])
         elif self.generation:
@@ -424,14 +483,9 @@ class Browser:
             self.network(self.generation, False, False)
         if not self.portal and not self.closed:
             self.route_badge()
-            starting = GLib.get_monotonic_time() - self.started < 45_000_000
-            self.tick = GLib.timeout_add(275 if starting and not self.enabled else 1800, self.refresh_gate)
-        return False
 
     def install_portal(self):
-        if self.tick is not None:
-            GLib.source_remove(self.tick)
-            self.tick = None
+        self.chrome.gate.detach(self)
         if self.quick_panel is not None:
             self.quick_panel.destroy()
             self.quick_panel = None
@@ -458,16 +512,17 @@ class Browser:
         return f"{(when - self.clock_start)/1e6:.2f} s" if when else "—"
 
     def style(self, theme):
-        if self.palette == theme:
+        if self.chrome.palette == theme:
             return
-        self.palette = theme
+        self.chrome.palette = theme
         icon = "meshtor-standard" if theme == "Standard" else "meshtor"
         self.window.set_icon_from_file(f"/usr/share/pixmaps/{icon}.png")
         bg, fg, line, panel = (("#081622", "#76f2c7", "#20394a", "#112331")
                                if theme == "Standard" else
                                ("#100b0b", "#ff792e", "#442922", "#211516"))
-        self.accent = fg
-        self.css.load_from_data(f"""
+        self.chrome.accent = fg
+        self.chrome.css.load_from_data(f"""
+            #toolbar button, #toolbar entry, #pages tab {{ transition:none; }}
             #pages, #pages header, #pages tabs {{ background:{bg}; color:#eee9e7; border:0; }}
             #pages tab {{ background:{bg}; color:#c0b5b2; padding:3px 10px; border:0; box-shadow:none; }}
             #pages tab:hover {{ background:{line};color:#fff; }}
@@ -966,14 +1021,13 @@ class Browser:
         self.closed = True
         self.cancel_initial()
         self.drop_site()
-        if self.tick is not None:
-            GLib.source_remove(self.tick)
-            self.tick = None
+        self.chrome.gate.detach(self)
         if self.portal:
             self.portal.stop_loading()
         self.pool.shutdown(wait=False, cancel_futures=True)
-        Gtk.StyleContext.remove_provider_for_screen(Gdk.Screen.get_default(), self.css)
         if not self.tabs:
+            self.gate.close()
+            Gtk.StyleContext.remove_provider_for_screen(Gdk.Screen.get_default(), self.css)
             Gtk.main_quit()
 
     def home(self):
@@ -1275,6 +1329,8 @@ class WebTabs:
         for page in list(self.pages.values()):
             page.close()
         self.pages.clear()
+        self.gate.close()
+        Gtk.StyleContext.remove_provider_for_screen(Gdk.Screen.get_default(), self.css)
         if not self.managed:
             Gtk.main_quit()
 

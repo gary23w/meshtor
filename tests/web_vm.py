@@ -128,6 +128,12 @@ def bench(cls, label, onion):
                 return super().attach(False, "http://127.0.0.1:1")
             return super().attach(local, *args)
 
+        def failed(self, view, event, uri, error):
+            if view == self.site:
+                # Fixed categories only. Never report the URI or error text.
+                report("site-failure", int(event), int(error.code), int(self.interrupt))
+            return super().failed(view, event, uri, error)
+
         def changed(self, view, event):
             if view == self.site and event == WK.LoadEvent.COMMITTED:
                 self.commit = clock()

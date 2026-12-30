@@ -1,5 +1,11 @@
 #!/bin/sh
 printf '\nGraphics and game support\n\n'
+if [ "${MESHTOR_ACCELERATED:-0}" = 1 ] && [ "${MESHTOR_SOFTWARE_RENDERING:-0}" != 1 ]; then
+    printf 'Session detected accelerated OpenGL. Web can composite on demand.\n'
+    printf 'For display problems try MESHTOR_SOFTWARE_RENDERING=1 web\n\n'
+else
+    printf 'Web is using software rendering in this session.\n\n'
+fi
 glxinfo -B 2>/dev/null || printf 'OpenGL unavailable.\n'
 printf '\nVulkan devices\n'
 vulkaninfo --summary 2>/dev/null | grep -E 'deviceType|deviceName|driverName'
