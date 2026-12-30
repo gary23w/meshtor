@@ -95,6 +95,10 @@ function symbol(category) {
 function allowed() {
   return state && state.mode !== "offline" && state.web && state.connected;
 }
+function canWait() {
+  return !!window.webkit?.messageHandlers?.mesh && state && state.mode !== "offline" &&
+    state.web && !state.connected;
+}
 function syncLibrary() {
   $("library").hidden = $("toSites").hidden = state.mode === "offline" || current !== home;
   $("gate").textContent = allowed() ? "" : !state.web ?
@@ -102,8 +106,9 @@ function syncLibrary() {
     "Waiting for Tor. You can search this local list while it connects.";
   if ($("destination").open) {
     if (state.generation !== selectedGeneration) return $("destination").close();
-    $("visit").disabled = !allowed();
-    $("route").textContent = allowed() ?
+    $("visit").disabled = !allowed() && !canWait();
+    $("visit").textContent = canWait() ? "Open when Tor connects" : "Open via Tor ↗";
+    $("route").textContent = allowed() || canWait() ?
       "Opens through Tor with scripts off. Signing in can identify you. MeshTor Web offers less fingerprint protection than Tor Browser." :
       $("gate").textContent;
   }
@@ -148,10 +153,10 @@ async function loadSites() {
 }
 $("dismiss").onclick = () => $("destination").close();
 $("visit").onclick = () => {
-  if (!chosen || !allowed() || selectedGeneration !== state.generation) return;
+  if (!chosen || (!allowed() && !canWait()) || selectedGeneration !== state.generation) return;
   const bridge = window.webkit?.messageHandlers?.mesh;
   if (bridge) bridge.postMessage(JSON.stringify({visit:chosen.url, generation:state.generation}));
-  else window.open(chosen.url,"_blank","noopener,noreferrer");
+  else if (allowed()) window.open(chosen.url,"_blank","noopener,noreferrer");
   $("destination").close();
 };
 $("filter").oninput = () => { expanded=false; filterSites(); };
@@ -441,7 +446,7 @@ async function poll() {
   polling = false;
   // Match the local hub's 250 ms tick briefly at startup. The gateway itself
   // revokes browser access, independently of this status refresh.
-  const starting = !state?.connected && performance.now() - started < 15000;
+  const starting = !state?.connected && performance.now() - started < 45000;
   timer = setTimeout(poll, document.hidden ? 5000 : starting ? 250 : 2200);
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });

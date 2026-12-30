@@ -5,7 +5,7 @@ set -euo pipefail
     echo "Use sudo bash assemble.sh on x86-64 Linux." >&2
     exit 1
 }
-for cmd in debootstrap unshare mksquashfs chroot sha256sum; do
+for cmd in debootstrap unshare mksquashfs chroot sha256sum tar; do
     command -v "$cmd" >/dev/null
 done
 cd "$(dirname "$0")"
@@ -78,7 +78,9 @@ test ! -e root/etc/meshtor-image-build
 test ! -e root/usr/local/lib/meshtor/live
 mkdir -p root/usr/local/lib/meshtor root/usr/local/share
 touch root/etc/meshtor-image-build
-cp -r --no-preserve=ownership,mode "$src/rootfs/." root/
+# Developer bytecode can contain build paths and stale modules.
+tar --exclude='__pycache__' --exclude='*.py[co]' -C "$src/rootfs" -cf - . |
+    tar --no-same-owner --no-same-permissions --no-overwrite-dir -C root -xf -
 cp "$src/configure.sh" root/tmp/image-config
 install -m755 "$bin/meshtor" root/usr/local/lib/meshtor/meshtor
 install -m755 "$bin/live" root/usr/local/lib/meshtor/live

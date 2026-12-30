@@ -344,6 +344,10 @@ class Hub:
                     raise Problem("Unknown action.")
                 if action != "save" and key in self.saved:
                     self.persist(key, record)
+                old_web = self.web()
                 self.records[key] = record
+                if old_web != self.web():
+                    # Revoke pending opens even if access is restored between polls.
+                    self.generation = secrets.token_hex(12)
                 self.routes()
             return {}

@@ -102,7 +102,7 @@ class Workspace(unittest.TestCase):
                                            "shellcheck installed\nluanti unpacked\n")
             self.assertEqual(installed_packs(), {"lint"})
             self.assertNotIn("shell", command.call_args.kwargs)
-        result = subprocess.run([sys.executable, "-I", LIB / "workbench.py", "--help"],
+        result = subprocess.run([sys.executable, "-I", "-B", LIB / "workbench.py", "--help"],
                                 capture_output=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(result.stdout)

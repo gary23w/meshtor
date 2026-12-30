@@ -128,9 +128,8 @@ class Browser:
     def __init__(self, initial):
         self.generation = None
         self.enabled = False
-        self.initial = initial
-        if initial:
-            GLib.timeout_add_seconds(20, self.expire_initial)
+        self.waiting = False
+        self.initial = self.initial_timer = None
         self.site = None
         self.scope = self.owner = self.watch = self.pending = None
         self.scripts = False
@@ -169,10 +168,15 @@ class Browser:
         self.entry.get_accessible().set_name("Address, Ctrl+L")
         self.entry.set_width_chars(12)
         self.entry.set_placeholder_text("Enter an HTTPS or .onion address")
-        self.entry.connect("activate", lambda e: self.open(e.get_text()))
+        self.entry.connect("activate", lambda e: self.submit(e.get_text()))
+        self.entry.connect("changed", self.cancel_initial)
         bar.pack_start(self.entry, True, True, 2)
         self.spinner = Gtk.Spinner()
         bar.pack_start(self.spinner, False, False, 0)
+        self.cancel = Gtk.Button(label="Cancel")
+        self.cancel.set_no_show_all(True)
+        self.cancel.connect("clicked", lambda _: self.home())
+        bar.pack_start(self.cancel, False, False, 0)
         self.reader = Gtk.ToggleButton(label="Text only")
         self.reader.set_tooltip_text("Use local formatting and disable site styles, images, scripts and forms. Changing mode reloads this page. Ctrl+Shift+R")
         self.reader.connect("toggled", self.reading_changed)
@@ -254,6 +258,8 @@ class Browser:
         manager.register_script_message_handler("mesh")
         self.window.show_all()
         self.update()
+        if initial and initial != HOME:
+            self.hold(initial)
         self.portal.load_uri(HOME)
 
     def style(self, theme):
@@ -366,27 +372,64 @@ class Browser:
             return
         data = json.loads(result.get_js_value().to_string())
         if "visit" in data:
-            if self.enabled and data.get("generation") == self.generation:
-                self.open(data["visit"])
+            if self.generation and data.get("generation") == self.generation:
+                self.submit(data["visit"])
             return
         self.style(data["theme"])
-        self.enabled = data["web"] is True
-        if (self.site or self.pending) and (not self.enabled or self.generation != data["generation"]):
+        self.network(data["generation"], data["web"] is True, data.get("waiting") is True)
+
+    def network(self, generation, enabled, waiting):
+        changed = self.generation is not None and self.generation != generation
+        self.generation = generation
+        self.enabled, self.waiting = enabled, waiting and not enabled
+        if (self.site or self.pending) and (changed or not enabled):
             self.home()
             self.tell("Site closed because the Internet or its web access changed.")
-        if self.generation is not None and self.generation != data["generation"]:
-            self.initial = None
-        self.generation = data["generation"]
-        if self.initial and data.get("waiting"):
-            self.tell("Waiting for Tor… Press Esc to cancel.")
         elif self.initial:
-            url, self.initial = self.initial, None
-            self.open(url)
+            if changed or not (enabled or waiting):
+                self.home()
+                self.tell("Request canceled. Check this Internet’s web access.")
+            elif enabled:
+                self.open(self.initial)
+
+    def submit(self, text):
+        # Only explicit submissions can wait. Never repeat a redirect, form or retry.
+        if self.waiting and self.generation and not (self.site or self.pending) and text != HOME:
+            self.hold(text)
+        else:
+            self.open(text)
+
+    def hold(self, text):
+        self.cancel_initial()
+        try:
+            target = address(text, typed=True)
+        except ValueError as error:
+            self.tell(str(error))
+            return
+        self.entry.set_text(target)
+        self.entry.set_position(0)
+        self.initial = target
+        self.initial_timer = GLib.timeout_add(45000, self.expire_initial)
+        self.cancel.show()
+        self.spinner.start()
+        self.tell("Waiting for Tor. This page will open once connected. Press Esc to cancel.")
+
+    def cancel_initial(self, *_):
+        if self.initial is None:
+            return
+        self.initial = None
+        if self.initial_timer is not None:
+            GLib.source_remove(self.initial_timer)
+            self.initial_timer = None
+        self.cancel.hide()
+        self.spinner.stop()
+        self.tell()
 
     def expire_initial(self):
+        self.initial_timer = None
         if self.initial:
-            self.initial = None
-            self.tell("Tor is still connecting. Enter the address again when ready.")
+            self.cancel_initial()
+            self.tell("Tor is still connecting. Press Enter in the address bar to try again.")
         return False
 
     def decide(self, view, decision, kind, local):
@@ -436,7 +479,7 @@ class Browser:
         return False
 
     def open(self, text, *, reset=False, scripts=False, hops=0):
-        self.initial = None
+        self.cancel_initial()
         if text == HOME:
             return self.home()
         try:
@@ -550,12 +593,13 @@ class Browser:
         self.scripts, self.scope, self.requested = False, None, None
 
     def close(self, *_):
+        self.cancel_initial()
         self.drop_site()
         self.pool.shutdown(wait=False, cancel_futures=True)
         Gtk.main_quit()
 
     def home(self):
-        self.initial = None
+        self.cancel_initial()
         self.drop_site()
         self.views.set_visible_child(self.portal)
         self.tell()
@@ -578,17 +622,18 @@ class Browser:
         self.pictures.set_label("Images on" if self.images else "Load images")
         self.pictures.set_sensitive(not self.images)
         self.badge.set_text("TOR" if external else "INTERNETS")
-        if self.pending or (self.site and self.site.is_loading()):
+        if self.initial or self.pending or (self.site and self.site.is_loading()):
             self.spinner.start()
         else:
             self.spinner.stop()
-        if not self.pending and not self.entry.is_focus():
+        if not self.initial and not self.pending and not self.entry.is_focus():
             shown = (view.get_uri() or self.requested or "") if self.site else ""
             if self.entry.get_text() != shown:
                 self.entry.set_text(shown)
                 self.entry.set_position(0)
 
     def reload(self):
+        self.cancel_initial()
         self.tell()
         if self.site:
             # WebKit can clear the URI when an onion connection fails before
@@ -608,7 +653,7 @@ class Browser:
 
     def changed(self, view, event):
         if view == self.current():
-            if event in (WK.LoadEvent.STARTED, WK.LoadEvent.COMMITTED):
+            if not self.initial and event in (WK.LoadEvent.STARTED, WK.LoadEvent.COMMITTED):
                 self.tell()
             if view == self.site:
                 self.clear_wait()
@@ -632,7 +677,7 @@ class Browser:
 
     def crashed(self, view, reason):
         if view == self.portal:
-            self.enabled = False
+            self.enabled = self.waiting = False
             self.home()
         elif view != self.site:
             return

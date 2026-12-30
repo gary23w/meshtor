@@ -13,7 +13,7 @@ elif grep -qw meshtor.owner /proc/cmdline; then
     admin() { su --login root --command "$(printf '%q ' "$@")"; }
 else
     printf 'To install software, restart in Owner session and set a temporary root password.\n'
-    printf 'Then open Tools > Software > 5. Use an encrypted installation to keep apps.\n'
+    printf 'Then open Software and select an app. Use an encrypted installation to keep apps.\n'
     printf 'Python, editor, file manager and games are already available.\n'
     read -r -p 'Press Enter to close. ' _
     exit

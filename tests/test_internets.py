@@ -27,6 +27,18 @@ class Internets(unittest.TestCase):
         self.addCleanup(self.h.close)
         self.a = pages.create("Lab", "sky", True, False, "")
 
+    def test_web_access_changes_invalidate_pending_requests(self):
+        before = self.h.generation
+        change(self.h, "preferences", color="amber", web=True)
+        self.assertEqual(before, self.h.generation)
+        change(self.h, "preferences", color="amber", web=False)
+        closed = self.h.generation
+        self.assertNotEqual(before, closed)
+        change(self.h, "preferences", color="amber", web=True)
+        self.assertNotIn(self.h.generation, (before, closed))
+        with self.assertRaises(pages.Problem):
+            self.h.change(dict(action="preferences", color="amber", generation=before, web=False))
+
     def test_listing_signature_and_expiration(self):
         announcement = pages.listing(self.a, 500)
         key, ad = pages.read_listing(announcement, 510)
