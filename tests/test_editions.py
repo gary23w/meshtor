@@ -295,3 +295,13 @@ class Copies(unittest.TestCase):
         self.assertEqual(post("/publish", server.token, **data), 200)
         self.assertTrue(hub.edition.complete)
         self.assertNotIn(self.text, json.dumps(hub.state(), ensure_ascii=False))
+        self.assertEqual(post("/collection", "guess", action="library-publish"), 403)
+        self.assertEqual(post("/collection", server.token, action="state"), 400)
+        self.assertEqual(post("/api", server.token, action="library-publish"), 400)
+        self.assertEqual(post("/publish", server.token, action="library-publish"), 400)
+        files = [dict(name="doc.txt", data=base64.b64encode(self.text.encode()).decode())]
+        bundle = dict(action="library-publish", title="Manual", files=files, public=True)
+        self.assertEqual(post("/api", server.token, **bundle), 413)
+        self.assertEqual(post("/collection", server.token, **bundle), 200)
+        self.assertTrue(hub.collection.complete)
+        self.assertNotIn(files[0]["data"], json.dumps(hub.state()))

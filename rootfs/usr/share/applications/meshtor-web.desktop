@@ -2,7 +2,7 @@
 Type=Application
 Name=MeshTor Web
 Comment=Browse private Internets, onion sites and HTTPS
-Icon=meshtor
+Icon=web-browser
 Exec=/usr/local/bin/web %u
 Terminal=false
 Categories=Network;WebBrowser;

@@ -18,6 +18,12 @@ else
     read -r -p 'Press Enter to close. ' _
     exit
 fi
+if [[ $# == 1 && $1 == --shared ]]; then
+    /usr/bin/python3 -I -B /usr/local/lib/meshtor/shared_apps.py
+    result=$?
+    read -r -p 'Press Enter to close. ' _
+    exit "$result"
+fi
 if [[ $# == 2 && $1 == --install ]]; then
     selected=$(/usr/bin/python3 -I -B /usr/local/lib/meshtor/workbench.py "$2") || exit 2
     mapfile -t packages <<< "$selected"

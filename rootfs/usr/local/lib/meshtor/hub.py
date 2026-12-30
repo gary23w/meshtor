@@ -9,6 +9,7 @@ import time
 from contextlib import suppress
 
 import editions
+import library
 import networks
 import pages
 from pages import Problem, require, wire
@@ -84,6 +85,7 @@ class Hub:
         self.challenges = {}
         self.requests = {}
         self.edition = editions.Edition()
+        self.collection = library.Library()
 
     @property
     def record(self):
@@ -132,6 +134,7 @@ class Hub:
             self.requests.clear()
             self.challenges.clear()
             self.edition = editions.Edition()
+            self.collection = library.Library()
 
     def close(self):
         with self.lock:
@@ -175,18 +178,24 @@ class Hub:
         self.room = Stream(self.control, "ROOM\n" + command)
 
     def receive(self, peer, payload, now):
+        if not self.offline and payload.startswith(library.PREFIX):
+            self.collection.receive(self.record, self.room, peer, payload, now)
+            return
         if not self.offline and payload.startswith(editions.PREFIX):
             self.edition.receive(self.record, self.room, peer, payload, now)
             return
         if self.owner:
-            require(len(payload) <= 80 and now - self.requests.get(peer, 0) >= 1)
-            kind, nonce = json.loads(payload)
+            require(len(payload) <= 120 and now - self.requests.get(peer, 0) >= 1)
+            kind, nonce, *known = json.loads(payload)
+            require(not known or (not self.offline and len(known) == 1 and type(known[0]) is str
+                                  and re.fullmatch("[0-9a-f]{64}", known[0])))
             require(kind == "get" and isinstance(nonce, str) and re.fullmatch("[0-9a-f]{32}", nonce))
             self.requests[peer] = now
             response = pages.signed(self.record, "front-v1", [nonce, self.record["doc"]])
             self.room.post(peer, response)
             if not self.offline:
                 self.edition.announce(self.record, self.room, peer, nonce)
+                self.collection.announce(self.record, self.room, peer, nonce, *known)
         else:
             body, signature = json.loads(payload)
             nonce, doc = body
@@ -214,16 +223,25 @@ class Hub:
         self.requests = {p: t for p, t in self.requests.items() if p in peers}
         if not self.offline:
             self.edition.tick(self.room, now)
+            self.collection.tick(self.room, now)
         if self.owner:
             return
         if not peers or now - self.received > 45:
             self.view = None
-        if peers and (now - self.last_ask >= 10 or peers - old):
-            self.challenges = {p: secrets.token_hex(16) for p in peers}
-            self.edition.challenges = self.challenges.copy()
-            for peer, nonce in self.challenges.items():
-                self.room.post(peer, wire(["get", nonce]))
+        # A new member should not restart every in-flight request.
+        due = now - self.last_ask >= 10
+        targets = peers if due else peers - old
+        if due and peers:
             self.last_ask = now
+        ledgers = (self.challenges, self.edition.challenges, self.collection.challenges)
+        for pending in ledgers:
+            for p in pending.keys() - peers:
+                del pending[p]
+        for peer in targets:
+            nonce = secrets.token_hex(16)
+            for pending in ledgers:
+                pending[peer] = nonce
+            self.room.post(peer, wire(["get", nonce, *self.collection.known(peer)]))
 
     def tick(self):
         with self.lock:
@@ -280,7 +298,8 @@ class Hub:
                         connected=bool(self.zone), ready=bool(self.room and self.room.ready),
                         peers=len(self.room.peers) if self.room else 0,
                         globalPeers=len(self.public.peers) if self.public else 0,
-                        records=owned, directory=listings, edition=self.edition.status())
+                        records=owned, directory=listings, edition=self.edition.status(),
+                        collection=self.collection.status())
 
     def persist(self, key, record):
         require(self.storage, "Saving requires an encrypted installation.")
@@ -295,6 +314,13 @@ class Hub:
             require(data.get("generation") == self.generation, "Another window switched Internets. Refresh first.")
             key = self.active
             record = self.record.copy()
+            if isinstance(action, str) and action.startswith("library-"):
+                require(key != "global" and not self.offline, "Choose a Tor Internet first.")
+                op = action.removeprefix("library-")
+                result = self.collection.change(key, self.owner, dict(data, action=op))
+                if op not in ("view", "package"):
+                    self.wake.set()
+                return result
             if action in editions.ACTIONS:
                 require(key != "global" and not self.offline, "Choose a Tor Internet first.")
                 result = self.edition.change(key, self.owner, data)
@@ -376,5 +402,6 @@ class Hub:
                     # Revoke pending opens even if access is restored between polls.
                     self.generation = secrets.token_hex(12)
                     self.edition = editions.Edition()
+                    self.collection = library.Library()
                 self.routes()
             return {}

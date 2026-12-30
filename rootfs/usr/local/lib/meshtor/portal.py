@@ -15,6 +15,7 @@ from hub import BAD_DATA, Hub
 
 STATIC = Path(__file__).resolve().parent / "browser"
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+         "/collection.js": ("collection.js", "text/javascript"),
          "/display.ttf": ("../../../share/fonts/meshtor/ChakraPetch-Bold.ttf", "font/ttf"),
          "/labels.ttf": ("../../../share/fonts/meshtor/Rajdhani-SemiBold.ttf", "font/ttf"),
          "/globe.js": ("globe.js", "text/javascript"), "/sites.json": ("sites.json", "application/json"),
@@ -71,7 +72,7 @@ class Handler(BaseHTTPRequestHandler):
             "Referrer-Policy": "same-origin", "Cross-Origin-Resource-Policy": "same-origin",
             "Cross-Origin-Opener-Policy": "same-origin", "X-Frame-Options": "DENY",
             "Content-Security-Policy": "default-src 'none'; connect-src 'self'; "
-            "font-src 'self'; img-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; "
+            "font-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; frame-ancestors 'none'; "
             "base-uri 'none'; form-action 'none'; object-src 'none'"
         }.items():
             self.send_header(k, v)
@@ -95,7 +96,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, data, mime)
 
     def do_POST(self):
-        if not (self.valid() and self.path in ("/api", "/publish")
+        if not (self.valid() and self.path in ("/api", "/publish", "/collection")
                 and self.headers.get_all("Origin") == ["http://" + self.server.host]
                 and self.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
                 and self.headers.get_all("Content-Type") == ["application/json"]
@@ -104,11 +105,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403)
         try:
             size = int(self.headers["Content-Length"])
-            publishing = self.path == "/publish"
-            if not 1 <= size <= (1600000 if publishing else 8192):
+            limit = {"/publish": 1600000, "/collection": 2850000}.get(self.path, 8192)
+            if not 1 <= size <= limit:
                 return self.reply(413)
             data = json.loads(self.rfile.read(size))
-            if publishing != (data["action"] == "publish"):
+            if self.path != {"publish": "/publish", "library-publish": "/collection"}.get(data["action"], "/api"):
                 return self.reply(400)
             if data["action"] == "browser-gate":
                 return self.json(self.server.hub.browser_gate())
@@ -143,7 +144,7 @@ def main():
                 # Block on incoming pieces while transferring, instead of
                 # continuously polling the desktop during an idle publication.
                 room = hub.room
-                if room and (hub.edition.fetching or hub.edition.sharing):
+                if room and any(s.fetching or s.sharing for s in (hub.edition, hub.collection)):
                     try:
                         select.select([room.sock], [], [], .25)
                     except (OSError, ValueError):

@@ -51,12 +51,16 @@ def validate(meta, network):
     require(all(type(h) is str and re.fullmatch("[a-f0-9]{64}", h) for h in hashes))
 
 
-def post(room, peer, *fields):
-    room.post(peer, wire(["reading1", *fields]))
-
-
 class Edition:
     """One object per room lifetime. Bind the index to the owner's fresh front-page challenge."""
+    protocol, domain = "reading1", DOMAIN
+    block_size, window, quota = BLOCK, 16, 48
+    max_frame = 12000
+    validate = staticmethod(validate)
+
+    def post(self, room, peer, *fields):
+        room.post(peer, wire([self.protocol, *fields]))
+
     def __init__(self):
         self.challenges = {}
         self.revision = 0
@@ -166,17 +170,17 @@ class Edition:
         self.expire()
         if self.revision:
             body = [nonce, self.revision, self.meta]
-            post(room, peer, "index", json.loads(pages.signed(record, DOMAIN, body)))
+            self.post(room, peer, "index", json.loads(pages.signed(record, self.domain, body)))
 
     def index(self, record, peer, message, now):
         body, sig = message
         nonce, revision, meta = body
         require(peer in self.challenges and nonce == self.challenges[peer])
         identity = pages.details(record["token"])
-        pages.verify(identity["pub"], DOMAIN, body, sig)
+        pages.verify(identity["pub"], self.domain, body, sig)
         require(type(revision) is int and self.revision <= revision < 2**64)
         if meta is not None:
-            validate(meta, identity["id"])
+            self.validate(meta, identity["id"])
         del self.challenges[peer]
         if revision == self.revision:
             require(meta == self.meta)
@@ -196,10 +200,10 @@ class Edition:
         since, sent = self.budget.get(peer, (now, 0))
         if now - since >= 10:
             since, sent = now, 0
-        require(sent + len(indexes) <= 48)
+        require(sent + len(indexes) <= self.quota)
         self.budget[peer] = (since, sent + len(indexes))
         for i in indexes:
-            post(room, peer, "piece", self.key, tag, i, base64.b64encode(self.blocks[i]).decode())
+            self.post(room, peer, "piece", self.key, tag, i, base64.b64encode(self.blocks[i]).decode())
 
     def cancel(self, peer, until):
         self.failed[peer] = until
@@ -214,9 +218,9 @@ class Edition:
             task = self.late[i]
         started = task[2]
         try:
-            require(type(payload) is str and len(payload) <= 4 * math.ceil(BLOCK / 3))
+            require(type(payload) is str and len(payload) <= 4 * math.ceil(self.block_size / 3))
             part = base64.b64decode(payload, validate=True)
-            require(len(part) == min(BLOCK, self.meta["size"] - BLOCK*i)
+            require(len(part) == min(self.block_size, self.meta["size"] - self.block_size*i)
                     and digest(part) == self.meta["hashes"][i])
         except ValueError:
             self.cancel(peer, float("inf"))
@@ -230,6 +234,9 @@ class Edition:
         self.speeds[peer] = .75 * self.speeds.get(peer, elapsed) + .25 * elapsed
         if i != self.cursor:
             return
+        self.advance()
+
+    def advance(self):
         # An incomplete multibyte character at the block boundary waits for its tail.
         try:
             while self.cursor in self.blocks:
@@ -242,8 +249,9 @@ class Edition:
 
     def receive(self, record, room, peer, payload, now):
         self.expire()
-        require(peer in room.peers and len(payload) <= 12000)
-        _, kind, key, *fields = json.loads(payload)
+        require(peer in room.peers and len(payload) <= self.max_frame)
+        protocol, kind, key, *fields = json.loads(payload)
+        require(protocol == self.protocol)
         if kind == "index":
             require("owner" not in record and not fields)
             self.index(record, peer, key, now)
@@ -291,7 +299,7 @@ class Edition:
         if self.sharing:
             for peer in room.peers:
                 if now >= self.advertised.get(peer, 0):
-                    post(room, peer, "have", self.key)
+                    self.post(room, peer, "have", self.key)
                     self.advertised[peer] = now + 6
         self.offers = {p: end for p, end in self.offers.items() if p in room.peers and now < end}
         if not self.fetching:
@@ -313,11 +321,11 @@ class Edition:
             self.sync = False
             self.pending.clear()
             return
-        # Fill up to 128 KiB without one round trip per four blocks. Avoid
+        # Fill the window without one round trip per four blocks. Avoid
         # splitting tiny copies. Give the fastest source the contiguous head
         # and refill its window as soon as it proves it can deliver.
         providers = available[:1 if len(self.meta["hashes"]) <= 4 else 3]
-        space = 16 - len(self.pending)
+        space = self.window - len(self.pending)
         for turn in range(4):
             for peer in providers:
                 if not missing or space <= 0:
@@ -328,7 +336,7 @@ class Edition:
                 count = min(space, 4)
                 batch, missing = missing[:count], missing[count:]
                 tag = secrets.token_hex(8)
-                post(room, peer, "get", self.key, tag, batch)
+                self.post(room, peer, "get", self.key, tag, batch)
                 space -= len(batch)
                 for i in batch:
                     self.attempts[i] = self.attempts.get(i, 0) + 1

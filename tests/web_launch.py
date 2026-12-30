@@ -13,6 +13,13 @@ sys.path.insert(0, "/usr/local/lib/meshtor")
 from web_vm import GLib, Browser, LIB, WK, memory, report, wait, settle, verified, resource
 
 
+def traffic():
+    # Temporary guest-wide interface counters, including Tor overhead. No packet capture.
+    rows = [list(map(int, line.split(":")[1].split())) for line in
+            Path("/proc/net/dev").read_text().splitlines()[2:] if line.split(":")[0].strip() != "lo"]
+    return sum(row[0] for row in rows), sum(row[8] for row in rows)
+
+
 def ms(start):
     return round(1000 * (time.monotonic() - start))
 
@@ -54,6 +61,7 @@ class Launch(Browser):
             try:
                 if sender.evaluate_javascript_finish(result).to_boolean():
                     self.readable = time.monotonic()
+                    self.visible_bytes = traffic()
                 elif time.monotonic() - commit < 35:
                     GLib.timeout_add(95, self.measure_text, sender, commit)
             except GLib.Error:
@@ -89,7 +97,12 @@ def main():
     failures = 0
     targets = [("debian", "https://www.debian.org/"),
                ("tor", "https://check.torproject.org/api/ip"), ("onion", onion)]
-    if "--cross" in sys.argv:
+    if "--meter" in sys.argv:
+        mirror = next(i["url"] for i in sites if i["name"] == "Debian")
+        targets = [targets[0], targets[2], targets[1], ("torweb", "https://www.torproject.org/"), ("debonion", mirror)]
+        if "--reverse" in sys.argv:
+            targets.reverse()
+    elif "--cross" in sys.argv:
         mirror = next(i["url"] for i in sites if i["name"] == "Debian")
         targets = [("torweb", "https://www.torproject.org/"), targets[1], ("debonion", mirror)]
         if "--reverse" in sys.argv:
@@ -98,11 +111,14 @@ def main():
         b.commit = b.readable = None
         b.read_text = label != "tor"
         b.entry.set_text(url)
+        b.visible_bytes = None
+        initial = traffic()
         start = time.monotonic()
         b.entry.emit("activate")
         loaded = wait(lambda: b.site and not b.pending and not b.site.is_loading() and
                       (b.commit or b.notice.get_visible()), 52)
         elapsed = ms(start)
+        end_bytes = traffic()
         valid = bool(loaded and b.commit and b.site.get_uri())
         if valid and label in ("debian", "torweb", "debonion"):
             marker = b"Tor Project" if label == "torweb" else b"Debian"
@@ -116,6 +132,9 @@ def main():
         if valid and b.read_text:
             wait(lambda: b.readable, .5)
             report("text-" + label, round((b.readable - start) * 1000) if b.readable else -1)
+        if "--meter" in sys.argv:
+            visible = b.visible_bytes or initial
+            report("net-" + label, *(a - b for a, b in zip(visible + end_bytes, initial + initial)))
         failures += int(not (valid and safeguards))
         if not valid and b.site:
             b.site.stop_loading()

@@ -9,10 +9,10 @@ lib=root/usr/local/lib/meshtor
 test ! -e "$lib/peer_web_vm.py"
 test ! -e "$lib/test-Speed-0"
 grep -q '^    hub = Hub(mode)$' "$lib/portal.py"
-for prog in peer_web_vm books_vm web_vm web_launch; do
+for prog in peer_web_vm books_vm atlas_vm web_vm web_launch; do
     install -m644 "$src/tests/$prog.py" "$lib/$prog.py"
 done
-for group in Speed Cross Books Slow; do
+for group in Speed Cross Books Slow Meter Atlas Package; do
     for count in 0 1 2 3; do
         head -c48 /dev/urandom > "$lib/test-$group-$count"
         chmod 644 "$lib/test-$group-$count"

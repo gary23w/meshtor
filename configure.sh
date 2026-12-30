@@ -78,4 +78,5 @@ sed -e 's/#000000 60/#140a0d 100/g' -e 's/#ffffff 40/#ff6a1f 100/g' \
     -e 's/#aaaaaa 22/#ff6a1f 25/g' -e 's/#777777 20/#391810 75/g' \
     -e 's/^rounded = 4/rounded = 0/' -e 's/^task_font_color = .*/task_font_color = #ece4da 100/' \
     /etc/xdg/tint2/tint2rc >/usr/local/share/meshtor/ember.panel
+/usr/bin/python3 -I -B /usr/local/lib/meshtor/layout.py
 fc-cache -f >/dev/null

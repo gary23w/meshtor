@@ -11,6 +11,27 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Liberation Sa
 body[data-theme="Standard"] #home img{filter:hue-rotate(142deg)}
 .wrap{max-width:1160px;padding:0 clamp(18px,5vw,52px);margin:auto}
 h1,h2,p{margin:0}
+#bundle{margin:24px 0}
+#bundleContent{border:1px solid var(--line);padding:20px;border-radius:10px;background:var(--panel)}
+#bundleTitle{font:700 22px var(--heading);margin:0 0 6px}
+#bundleContent>p,#bundleView small{color:var(--mut);max-width:70ch}
+#bundleProgress{display:block;width:100%;height:6px;margin:14px 0 6px;accent-color:var(--ember)}
+#bundleButtons{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+#bundleStatus{color:var(--light);font:600 17px var(--label)}
+#bundleReader{display:grid;grid-template-columns:minmax(180px,26%) minmax(0,1fr);gap:18px;margin-top:18px}
+#bundleFind{width:100%}
+#bundleFiles{display:flex;flex-direction:column;align-items:stretch;margin-top:10px;gap:4px;max-height:44vh;overflow:auto}
+#bundleFiles button{text-align:left;overflow-wrap:anywhere;white-space:normal;background:transparent;border-color:transparent}
+#bundleFiles button[aria-pressed=true],#bundleFiles button:hover{background:var(--halo);border-color:var(--line);color:var(--light)}
+#bundleView{line-height:1.6;padding:20px;min-height:240px;max-height:54vh;overflow:auto;background:var(--bg);border-radius:6px}
+#bundleView h3{margin:0;color:var(--ink)}
+#bundleView img{max-width:100%;height:auto;display:block;margin:12px 0}
+#bundleView p,#bundleView h4,#bundleView h2,#bundleView details{margin-top:14px}
+#bundleView small{display:block}
+#bundleView pre,#bundleView code{white-space:pre-wrap;overflow-wrap:anywhere}
+#bundleView h2{font:700 21px var(--heading)}
+#bundleView summary{cursor:pointer;color:var(--mut)}
+@media(max-width:700px){#bundleReader{grid-template-columns:minmax(0,1fr)}#bundleFiles{max-height:130px}}
 #reading{margin:24px 0;border-block:1px solid var(--line);padding:12px 0 18px}
 #copyDetails{background:var(--panel);border-radius:10px;padding:clamp(14px,3vw,24px)}
 #copyDetails h3{font:700 22px var(--heading);margin:0 0 6px}

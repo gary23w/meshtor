@@ -7,7 +7,7 @@ let state, current = home, last = "", busy = false, serial = 0;
 let submit, editGeneration;
 
 async function api(action, fields = {}, generation = state?.generation) {
-  const response = await fetch(action === "publish" ? "/publish" : "/api", {
+  const response = await fetch(action === "library-publish" ? "/collection" : action === "publish" ? "/publish" : "/api", {
     method:"POST", cache:"no-store", credentials:"omit",
     headers:{"Content-Type":"application/json","X-MeshTor":token},
     body:JSON.stringify({...fields,action,generation})
@@ -317,6 +317,7 @@ function render() {
   }
   if (!base) tools.append(button("Leave",() => change("switch",{id:"global"})));
   renderCopy(!base && !offline && !page);
+  renderCollection(!base && !offline && !page);
   if (!base && !page && s.doc) {
     pages.append(section("Pages & devices",s.owner ? button("+ Add page",() => editPage()) : null));
     if (!Object.keys(s.doc.pages).length) pages.append(row("◇","No device pages yet",
@@ -525,7 +526,7 @@ async function poll() {
   if (!busy) {
     try { await refresh(); }
     catch (err) {
-      if (state) state.edition = null;
+      if (state) { state.edition = state.collection = null; renderCollection(false); }
       if (state) renderCopy(false);
       if (state?.connected) {
         state.connected = false;
@@ -539,7 +540,7 @@ async function poll() {
   // Match the local hub's 250 ms tick briefly at startup. The gateway itself
   // revokes browser access, independently of this status refresh.
   const starting = !state?.connected && performance.now() - started < 45000;
-  timer = setTimeout(poll, document.hidden ? 5000 : state?.edition?.sync && !state.edition.complete ? 90 : starting ? 250 : 2200);
+  timer = setTimeout(poll, document.hidden ? 5000 : [state?.edition,state?.collection].some(item => item?.sync && !item.complete) ? 90 : starting ? 250 : 2200);
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
 poll();

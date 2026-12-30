@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=MeshTor Home
+Comment=Show Home and search your applications
+Icon=meshtor
+Exec=wmctrl -x -a MeshHome
+Terminal=false
+NoDisplay=true

@@ -33,7 +33,7 @@ async fn link(node: Arc<Network>, stream: TcpStream, dial: bool) -> Result<()> {
         AsyncLink::handshake(stream.compat(), &node.id, dial, node.id.network()),
     )
     .await??;
-    node.attach(enc, None).await
+    node.attach(enc, None, dial).await
 }
 
 pub(super) async fn room(mut sock: UnixStream) -> Result<()> {

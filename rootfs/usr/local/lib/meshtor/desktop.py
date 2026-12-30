@@ -12,6 +12,7 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
 import appearance
+from layout import DESKS
 from workbench import PACKS, TEMPLATES, Indicator, create_project, digest, installed_packs
 
 HOME = Path.home()
@@ -127,10 +128,11 @@ class Desktop:
     def __init__(self):
         self.window = Gtk.Window(title="MeshTor")
         self.window.set_role("MeshHome")
+        self.window.stick()
         self.window.set_decorated(False)
         screen = self.window.get_screen()
         self.width = min(1030, screen.get_width()-18)
-        self.height = min(620, screen.get_height()-60)
+        self.height = min(697, screen.get_height()-60)
         self.compact = self.width < 900 or self.height < 600
         self.window.set_default_size(self.width, self.height)
         self.window.set_position(Gtk.WindowPosition.CENTER)
@@ -142,7 +144,6 @@ class Desktop:
         self.indicator_pending = False
         self.theme = None
         self.page = ""
-        self.first = None
         self.prefs = appearance.access()
         self.css = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_screen(screen, self.css, 700)
@@ -172,7 +173,10 @@ class Desktop:
         self.search.set_width_chars(13)
         self.search.set_placeholder_text("Search apps     Ctrl+K")
         self.search.get_accessible().set_name("Search applications")
-        self.search.connect("search-changed", self.filter)
+        self.search.connect("changed", self.filter)
+        self.search_pending = self.batch = None
+        self.index_version = 0
+        self.pending_open = None
         self.search.connect("activate", self.open_first)
         self.search.connect("stop-search", lambda *_: self.go("Home"))
         minimize = pack(bar, button("", self.minimize, "window-minimize-symbolic", "nav"))
@@ -193,6 +197,7 @@ class Desktop:
         self.apps = None
         self.monitor = Gio.AppInfoMonitor.get()
         self.monitor.connect("changed", self.refresh)
+        self.index_apps()
         self.go("Home")
         screen.connect("size-changed", self.resolution)
         self.window.show_all()
@@ -203,7 +208,7 @@ class Desktop:
     def resolution(self, screen):
         # Keep in-progress forms, verification jobs and selections intact.
         self.width = min(1030, screen.get_width() - 18)
-        self.height = min(620, screen.get_height() - 60)
+        self.height = min(697, screen.get_height() - 60)
         self.compact = self.width < 900 or self.height < 600
         self.rail.set_size_request(149 if self.compact else 182, -1)
         self.location.set_size_request(102 if self.compact else 150, -1)
@@ -263,7 +268,10 @@ class Desktop:
         button.primary:focus {{outline-color:#101010;}}
         button.primary:hover {{background:{fg};}}
         button.primary label {{font-weight:bold;}}
-        button.tile {{padding:{pad+4}px;}}
+        button.tile {{padding:{pad+2}px;}}
+        button.desk {{padding:7px {pad}px; background:{panel}; border-radius:6px;}}
+        button.desk:hover {{background:{raised};border-color:{accent};}}
+        button.desk image {{color:{accent};}}
         """.encode())
         if hasattr(self, "logo"):
             self.icon()
@@ -376,11 +384,17 @@ class Desktop:
         return True
 
     def go(self, page, searching=False):
+        if self.batch:
+            GLib.source_remove(self.batch)
+            self.batch = None
         self.page = page
-        self.first = None
         self.location.set_text(page)
         if not searching:
             self.search.set_text("")
+            self.pending_open = None
+        if self.search_pending:
+            GLib.source_remove(self.search_pending)
+            self.search_pending = None
         for name, item in self.nav.items():
             ctx = item.get_style_context()
             (ctx.add_class if name == page else ctx.remove_class)("active")
@@ -438,21 +452,77 @@ class Desktop:
                                button("Editor", lambda: self.run("geany"), "document-edit-symbolic"),
                                button("New project", lambda: self.go("Studio"), "list-add-symbolic", "primary")])
 
+        desks_head = pack(self.content, row())
+        pack(desks_head, label("WORKSPACES", "key"), True)
+        pack(desks_head, label("Super+← or →  Tile     ·     Super+Space  Home" if not self.compact else
+                               "Super+Space  Home", "fine"))
+        desks = []
+        for idx, (name, icon) in enumerate(zip(DESKS, ("web-browser-symbolic", "applications-engineering-symbolic",
+                                                       "applications-games-symbolic"))):
+            item = button(name, lambda i=idx: self.switch_desk(i), icon, "desk")
+            pack(item.get_child(), label(f"Super+F{idx+1}", "fine"))
+            item.set_tooltip_text(f"Switch to {name}    ·    Super+F{idx+1}")
+            item.get_accessible().set_name(item.get_tooltip_text())
+            desks.append(item)
+        grid(self.content, 3, desks)
+
+    def switch_desk(self, index):
+        self.minimize()
+        self.run("wmctrl", "-s", str(index))
+
     def refresh(self, *_):
-        self.apps = None
-        if self.page in ("Applications", "Software"):
+        self.index_apps()
+        if self.page == "Software":
             self.go(self.page, True)
 
+    def index_apps(self):
+        # Read the desktop directory off the input thread, once per change.
+        self.index_version += 1
+        version = self.index_version
+
+        def load():
+            index = []
+            for app in Gio.AppInfo.get_all():
+                ident = app.get_id() or ""
+                if not app.should_show() or ident in ("meshtor.desktop", "tint2.desktop", "openbox.desktop",
+                                                       "meshtor-web.desktop", "xfce4-terminal.desktop"):
+                    continue
+                title = app.get_display_name()
+                index.append((title, app, ident.startswith("sgt-"),
+                              f"{title} {app.get_executable()} {app.get_description() or ''}".casefold()))
+            return sorted(index, key=lambda row: row[0].casefold())
+
+        def ready(index):
+            if version != self.index_version:
+                return
+            self.apps = index
+            if self.pending_open is not None and self.pending_open == self.search.get_text():
+                self.pending_open = None
+                self.open_first()
+            if self.page == "Applications" or self.search.get_text():
+                self.go("Applications", True)
+        self.later(load, ready)
+
     def filter(self, entry):
+        self.pending_open = None
+        if self.search_pending:
+            GLib.source_remove(self.search_pending)
+            self.search_pending = None
         if entry.get_text() or self.page == "Applications":
-            self.go("Applications", True)
+            def apply():
+                self.search_pending = None
+                self.go("Applications", True)
+                return False
+            self.search_pending = GLib.timeout_add(48, apply)
 
     def open_first(self, *_):
-        # A key press can precede SearchEntry's delayed search-changed event.
-        if self.search.get_text():
-            self.go("Applications", True)
-            if self.first:
-                self.first()
+        if self.search.get_text().strip():
+            if self.apps is None:
+                self.pending_open = self.search.get_text()
+                return
+            matches = self.matches()
+            if matches:
+                matches[0][1]()
 
     def launch_app(self, app):
         try:
@@ -460,13 +530,8 @@ class Desktop:
         except GLib.Error:
             self.message("Could not launch", "Check the application and its installed packages.")
 
-    def applications(self):
-        if self.apps is None:
-            self.apps = sorted([a for a in Gio.AppInfo.get_all() if a.should_show()
-                                and a.get_id() not in ("meshtor.desktop", "tint2.desktop", "openbox.desktop")],
-                               key=lambda a: a.get_display_name().casefold())
+    def matches(self):
         q = self.search.get_text().strip().casefold()
-        pack(self.content, label("Installed apps     ·     Enter opens the first result", "fine", True))
         items = []
         for title, command, icon in [
             ("MeshTor Web", ["web"], "web-browser-symbolic"),
@@ -479,26 +544,45 @@ class Desktop:
                ("Friends", ["friends"], "system-users-symbolic")) if not OFFLINE else ())]:
             if q in title.casefold():
                 items.append((title, lambda c=command: self.run(*c), icon))
-        for app in self.apps:
-            name = app.get_display_name()
-            app_id = app.get_id() or ""
-            if app_id.startswith("sgt-") and not q:
-                continue
-            if app_id in ("meshtor-web.desktop", "xfce4-terminal.desktop"):
-                continue
-            if q in f"{name} {app.get_executable()} {app.get_description() or ''}".casefold():
+        if q:
+            for title, icon in NAV:
+                if q in title.casefold() and title != "Applications":
+                    items.append((title, lambda n=title: self.go(n), icon))
+            for idx, name in enumerate(DESKS):
+                if q in f"{name} workspace".casefold():
+                    items.append((name + " workspace", lambda i=idx: self.switch_desk(i), "view-grid-symbolic"))
+        for name, app, puzzle, keywords in self.apps or ():
+            if (q or not puzzle) and q in keywords:
                 items.append((name, lambda a=app: self.launch_app(a), None))
         items.sort(key=lambda item: not item[0].casefold().startswith(q))
+        return items
+
+    def applications(self):
+        items = self.matches()
+        pack(self.content, label("Installed apps     ·     Enter opens the first result", "fine", True))
         if not items:
-            pack(self.content, label("No matching apps. Open Software to add more."))
+            message = "Loading applications…" if self.apps is None else "No matching apps. Open Software to add more."
+            pack(self.content, label(message))
             return
-        self.first = items[0][1]
-        buttons = []
-        for name, fn, icon in items:
-            b = button(name, fn, icon or "application-x-executable-symbolic")
-            b.set_tooltip_text(name)
-            buttons.append(b)
-        grid(self.content, 2 if self.compact else 3, buttons)
+        columns = 2 if self.compact else 3
+        results = grid(self.content, columns, [])
+        start = 0
+
+        def more():
+            nonlocal start
+            for name, fn, icon in items[start:start+12]:
+                b = button(name, fn, icon or "application-x-executable-symbolic")
+                b.set_tooltip_text(name)
+                results.attach(b, start % columns, start // columns, 1, 1)
+                b.show_all()
+                start += 1
+            if start == len(items):
+                self.batch = None
+                return False
+            return True
+
+        if more():
+            self.batch = GLib.idle_add(more)
 
     def studio(self):
         pack(self.content, label("Create a local project", "heading"))
@@ -579,6 +663,7 @@ class Desktop:
         pack(self.content, label(tip, wrap=True))
         pack(self.content, label("Downloads use Debian’s signed catalog over Tor. Review dependencies and space before approving. External app connections can still be blocked.", "fine", True))
         controls = pack(self.content, row())
+        pack(controls, button("Shared apps", lambda: self.term("apps", "--shared"), "folder-download-symbolic"))
         pack(controls, button("Debian packages", lambda: self.term("apps"), "system-software-install-symbolic"))
         pack(controls, button("Refresh", lambda: self.go("Software"), "view-refresh-symbolic"))
         listing = pack(self.content, column(8))

@@ -27,6 +27,9 @@ mod local;
 mod social;
 type Client = Arc<TorClient<tor_rtcompat::PreferredRuntime>>;
 const MAX: usize = 8;
+// Stop seeking more Global neighbors early. Keep room for inbound joins.
+const TARGET: usize = 4;
+const HANDOFF: usize = 3;
 const WAIT: Duration = Duration::from_secs(40);
 const GREETING: &[u8] = b"mt-live-1\n";
 const PORT: u16 = 9002;
@@ -34,6 +37,7 @@ struct Peer {
     onion: String,
     tx: mpsc::Sender<(bool, String)>,
     modern: bool,
+    degree: usize,
 }
 type Peers = HashMap<Addr, Peer>;
 struct Network {
@@ -80,25 +84,87 @@ impl Network {
         );
         entries
     }
+    fn seeking(&self) -> bool {
+        self.count() < if self.private { MAX } else { TARGET }
+    }
+    // Only a Noise-authenticated Global link can receive this shortlist.
+    // Never give a public discovery slot a neighbor list or a room address.
+    fn handoff(&self, recipient: Addr) -> Option<Vec<u8>> {
+        if self.private {
+            return None;
+        }
+        let peers = self.peers.lock().unwrap();
+        if peers.len() < MAX || peers.contains_key(&recipient) {
+            return None;
+        }
+        let mut candidates: Vec<_> = peers.iter().filter(|(_, p)| p.degree < MAX).collect();
+        if candidates.is_empty() {
+            return None;
+        }
+        let pivot = OsRng.next_u32() as usize % candidates.len();
+        candidates.rotate_left(pivot);
+        candidates.sort_by_key(|(_, p)| p.degree);
+        let mut entries = vec![(self.id.addr(), self.onion.clone())];
+        entries.extend(
+            candidates
+                .into_iter()
+                .take(HANDOFF)
+                .map(|(a, p)| (*a, p.onion.clone())),
+        );
+        Some(packet::encode_directory(&entries))
+    }
+    fn follow_handoff(&self, peer: Addr, payload: &[u8]) -> Result<()> {
+        ensure!(!self.private && self.seeking());
+        let intro = packet::decode_directory(payload);
+        ensure!(
+            (2..=HANDOFF + 1).contains(&intro.len())
+                && intro[0].0 == peer
+                && packet::encode_directory(&intro) == payload
+                && intro.iter().all(|(_, o)| onion(o))
+        );
+        for (a, o) in intro.into_iter().skip(1) {
+            if a != self.id.addr()
+                && a != peer
+                && o != self.onion
+                && !self.peers.lock().unwrap().contains_key(&a)
+            {
+                let _ = self.hints.try_send((Some(a), o));
+            }
+        }
+        Ok(())
+    }
     async fn attach<S: futures::AsyncRead + futures::AsyncWrite + Unpin + Send + 'static>(
         self: Arc<Self>,
         mut link: AsyncLink<S>,
         expected: Option<Addr>,
+        outbound: bool,
     ) -> Result<()> {
         let peer = link.peer_addr();
         ensure!(peer != self.id.addr() && expected.is_none_or(|a| a == peer));
+        if !outbound {
+            if let Some(contacts) = self.handoff(peer) {
+                timeout(WAIT, link.send(FrameType::PeerDirectory, &contacts)).await??;
+                return Ok(());
+            }
+        }
         let entries = packet::encode_directory(&[(self.id.addr(), self.onion.clone())]);
-        // For Global, the lower address selects exactly one of any crossed
+        // The lower address selects exactly one of any crossed
         // dials. It withholds its introduction until the remote introduction
         // checks out and the link owns the peer entry. The other endpoint
         // never exposes a losing link to a local sender. Old clients already
         // send their introduction immediately in either direction.
-        let acknowledge = !self.private && self.id.addr() < peer;
+        let acknowledge = self.id.addr() < peer;
         if !acknowledge {
             timeout(WAIT, link.send(FrameType::PeerDirectory, &entries)).await??;
         }
         let (t, payload) = timeout(WAIT, link.recv()).await??;
-        ensure!(t == FrameType::PeerDirectory && payload.len() < 140);
+        ensure!(t == FrameType::PeerDirectory && payload.len() <= 320);
+        if payload.len() >= 140 {
+            // One hop only, in response to our own public discovery dial.
+            // The ordinary bounded dialing queue checks each expected address.
+            ensure!(outbound && expected.is_none());
+            return self.follow_handoff(peer, &payload);
+        }
         let intro = packet::decode_directory(&payload);
         ensure!(
             intro.len() == 1
@@ -120,6 +186,7 @@ impl Network {
                     onion: intro[0].1.clone(),
                     tx,
                     modern: self.private,
+                    degree: TARGET,
                 },
             );
             self.changes.send_replace(peers.len());
@@ -145,16 +212,16 @@ impl Network {
                     return;
                 }
             }
-            let mut tick =
-                tokio::time::interval(Duration::from_secs(if me.private { 12 } else { 45 }));
+            let mut tick = tokio::time::interval(Duration::from_secs(45));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             // Coalesce bursts of new peers. A fresh authenticated directory
             // reaches existing neighbors without delaying chat or the heartbeat.
             let mut update = None;
             let mut followup = false;
             loop {
                 let (t, data) = tokio::select! {
-                    _=changed.changed(), if !me.private && update.is_none() => {
-                        update = Some(tokio::time::Instant::now()+Duration::from_millis(550));
+                    _=changed.changed(), if me.c.is_some() && update.is_none() => {
+                        update = Some(tokio::time::Instant::now()+Duration::from_millis(250));
                         followup = false;
                         continue
                     }
@@ -163,15 +230,15 @@ impl Network {
                         if me.count()>=2 {
                             // A just-started peer may still be publishing its
                             // service. Give a failed hint one early retry.
-                            tick.reset_after(Duration::from_secs(10));
+                            tick.reset_after(Duration::from_secs(7));
                             followup=true;
                         }
                         changed.borrow_and_update();
                         (FrameType::PeerDirectory,packet::encode_directory(&me.list()))
                     }
                     _=tick.tick()=>{
-                        if !me.private && !followup && me.count()>=2 {
-                            tick.reset_after(Duration::from_secs(10));
+                        if me.c.is_some() && !followup && me.count()>=2 {
+                            tick.reset_after(Duration::from_secs(7));
                             followup=true;
                         }
                         (FrameType::PeerDirectory,packet::encode_directory(&me.list()))
@@ -208,15 +275,23 @@ impl Network {
                 budget -= 1;
                 match t {
                     FrameType::PeerDirectory if b.len() <= 1024 => {
-                        for (a, o) in packet::decode_directory(&b).into_iter().take(MAX + 1) {
+                        let directory = packet::decode_directory(&b);
+                        if !self.private {
+                            if let Some(p) = self.peers.lock().unwrap().get_mut(&peer) {
+                                p.degree = directory.len().saturating_sub(1).min(MAX);
+                            }
+                        }
+                        if !self.seeking() {
+                            continue;
+                        }
+                        for (a, o) in directory.into_iter().take(MAX + 1) {
                             if self.c.is_some()
                                 && onion(&o)
                                 && a != self.id.addr()
                                 && o != self.onion
                                 && a != peer
                                 && (self.id.addr() < a
-                                    || (!self.private
-                                        && joined.elapsed() >= Duration::from_secs(8)))
+                                    || joined.elapsed() >= Duration::from_secs(6))
                                 && !self.peers.lock().unwrap().contains_key(&a)
                             {
                                 let _ = self.hints.try_send((Some(a), o));
@@ -293,7 +368,7 @@ impl Network {
         )
         .await??;
         let _permit = permit;
-        self.attach(link, expected).await
+        self.attach(link, expected, true).await
     }
 }
 async fn control(n: Arc<Network>, socket: &str) -> Result<()> {
@@ -407,7 +482,36 @@ async fn hint(c: &Client, slot: &str) -> Result<String> {
     ensure!(onion(&out));
     Ok(out)
 }
-async fn volunteer(c: &Client, seed: [u8; 32], epoch: u64, own: String) -> Result<()> {
+const SLOT_WAIT: Duration = Duration::from_secs(18);
+
+async fn volunteer(c: &Client, seed: [u8; 32], mut epoch: u64, own: String) -> Result<()> {
+    loop {
+        serve_slot(c, seed, epoch, &own).await?;
+        // A healthy neighborhood stops looking up public slots. Let only
+        // the outgoing volunteer check the next day, so that connected
+        // participants remain reachable without waking the whole mesh.
+        let next = rotate::epoch_now(&seed);
+        if next <= epoch {
+            return Ok(());
+        }
+        sleep(Duration::from_millis(
+            200 + u64::from(OsRng.next_u32() % 3800),
+        ))
+        .await;
+        let name = rotate::epoch_address(&seed, next);
+        let occupied = matches!(timeout(SLOT_WAIT, hint(c, &name)).await, Ok(Ok(_)));
+        if !renew_slot(epoch, next, rotate::epoch_now(&seed), occupied) {
+            return Ok(());
+        }
+        epoch = next;
+    }
+}
+
+fn renew_slot(previous: u64, next: u64, now: u64, occupied: bool) -> bool {
+    next > previous && next == now && !occupied
+}
+
+async fn serve_slot(c: &Client, seed: [u8; 32], epoch: u64, own: &str) -> Result<()> {
     let nick = format!("intro{}{}", seed[0], epoch);
     let cfg = tor_hsservice::config::OnionServiceConfigBuilder::default()
         .nickname(nick.parse()?)
@@ -428,7 +532,7 @@ async fn volunteer(c: &Client, seed: [u8; 32], epoch: u64, own: String) -> Resul
         let Ok(permit) = slots.clone().try_acquire_owned() else {
             continue;
         };
-        let own = own.clone();
+        let own = own.to_owned();
         tokio::spawn(async move {
             let _permit = permit;
             let _ = timeout(Duration::from_secs(12), async {
@@ -456,7 +560,7 @@ fn retry_delay(peers: usize, rounds: u8, jitter: u32) -> Duration {
         (0, 0..=2) => (4, 5),
         (0, 3..=5) => (10, 7),
         (0, _) => (18, 16),
-        (1, 0..=3) => (12, 9),
+        (1, 0..=3) => (8, 8),
         (1, _) => (60, 21),
         _ => (210, 16),
     };
@@ -482,14 +586,23 @@ impl Drop for Volunteer {
 async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &Mutex<Volunteer>) {
     let Some(client) = &n.c else { return };
     let mut changes = n.changes.subscribe();
-    let fallback = Duration::from_secs(35 + u64::from(OsRng.next_u32() % 18));
+    let fallback = Duration::from_secs(20 + u64::from(OsRng.next_u32() % 16));
     let mut alone_since = tokio::time::Instant::now();
     let mut rounds = 0u8;
-    sleep(Duration::from_millis(250 + OsRng.next_u32() as u64 % 1750)).await;
+    sleep(Duration::from_millis(100 + OsRng.next_u32() as u64 % 850)).await;
     loop {
+        // A healthy mesh needs no recurring public lookups. Retain any
+        // existing volunteer until it expires and wake on membership loss.
+        while *changes.borrow_and_update() >= TARGET {
+            if changes.changed().await.is_err() {
+                return;
+            }
+        }
         let epoch = rotate::epoch_now(&seed);
         let name = rotate::epoch_address(&seed, epoch);
-        let lookup = timeout(WAIT, hint(client, &name));
+        // Bound an unanswered discovery slot without cutting the budget
+        // for an authenticated peer connection or a user's web request.
+        let lookup = timeout(SLOT_WAIT, hint(client, &name));
         tokio::pin!(lookup);
         let publish = |switch: bool| {
             let mut host = role.lock().unwrap();
@@ -515,7 +628,7 @@ async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &
         // consume its result even if another volunteer answers meanwhile.
         let result = tokio::select! {
             r=&mut lookup => r,
-            _=sleep(Duration::from_secs(7 + u64::from(OsRng.next_u32() % 6))),
+            _=sleep(Duration::from_secs(3 + u64::from(OsRng.next_u32() % 4))),
                 if !alternate && rounds == 0 && n.count() == 0 => {
                     if n.count() == 0 {publish(false);}
                     lookup.await
@@ -523,15 +636,19 @@ async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &
         };
         if let Ok(Ok(o)) = result {
             if o != n.onion
-                && n.count() < MAX
+                && n.seeking()
                 && !n.peers.lock().unwrap().values().any(|p| p.onion == o)
             {
                 let _ = n.hints.try_send((None, o));
             }
-        } else {
+        } else if n.count() < 2 {
             publish(alone_since.elapsed() >= fallback);
         }
         let peers = *changes.borrow_and_update();
+        if peers >= TARGET {
+            rounds = 0;
+            continue;
+        }
         if peers > 0 {
             alone_since = tokio::time::Instant::now();
         }
@@ -544,6 +661,7 @@ async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &
                 _=&mut wake => break,
                 _=changes.changed() => {
                     let now = *changes.borrow_and_update();
+                    if now >= TARGET { break; }
                     if now < peers && now < 2 {
                         alone_since=tokio::time::Instant::now();
                         rounds = 0;
@@ -648,10 +766,15 @@ mod discovery_tests {
 
     #[tokio::test]
     async fn crossing_dials_keep_one_link_and_first_chat_lines() {
+        for private in [false, true] {
+            crossed_links(private).await;
+        }
+    }
+    async fn crossed_links(private: bool) {
         use tokio_util::compat::TokioAsyncReadCompatExt;
         let make = || {
             let mut n = local::network(Identity::generate());
-            Arc::get_mut(&mut n).unwrap().private = false;
+            Arc::get_mut(&mut n).unwrap().private = private;
             n
         };
         let a = make();
@@ -672,11 +795,11 @@ mod discovery_tests {
         }
         let (x1, y1) = pairs.pop().unwrap();
         let (x2, y2) = pairs.pop().unwrap();
-        jobs.spawn(a.clone().attach(x1, None));
-        jobs.spawn(b.clone().attach(y2, None));
+        jobs.spawn(a.clone().attach(x1, None, true));
+        jobs.spawn(b.clone().attach(y2, None, false));
         tokio::task::yield_now().await;
-        jobs.spawn(a.clone().attach(x2, None));
-        jobs.spawn(b.clone().attach(y1, None));
+        jobs.spawn(a.clone().attach(x2, None, true));
+        jobs.spawn(b.clone().attach(y1, None, false));
         timeout(Duration::from_secs(3), async {
             while a.count() != 1 || b.count() != 1 {
                 tokio::task::yield_now().await;
@@ -693,6 +816,71 @@ mod discovery_tests {
         })
         .await
         .unwrap();
+    }
+
+    #[test]
+    fn full_global_node_offers_only_a_bounded_public_shortlist() {
+        let mut node = local::network(Identity::generate());
+        let n = Arc::get_mut(&mut node).unwrap();
+        n.onion = format!("{}.onion", "z".repeat(56));
+        for i in 0..MAX {
+            let (tx, _) = mpsc::channel(1);
+            n.peers.lock().unwrap().insert(
+                [i as u8; 16],
+                Peer {
+                    onion: format!(
+                        "{}.onion",
+                        ((b'a' + i as u8) as char).to_string().repeat(56)
+                    ),
+                    tx,
+                    modern: true,
+                    degree: i + 1,
+                },
+            );
+        }
+        assert!(n.handoff([255; 16]).is_none());
+        n.private = false;
+        assert!(!n.seeking());
+        let packet = n.handoff([255; 16]).unwrap();
+        assert!(n.handoff([1; 16]).is_none());
+        let mut joining = local::network(Identity::generate());
+        let j = Arc::get_mut(&mut joining).unwrap();
+        let (tx, mut rx) = mpsc::channel(20);
+        j.hints = tx;
+        assert!(j.follow_handoff(n.id.addr(), &packet).is_err());
+        j.private = false;
+        assert!(j.follow_handoff([255; 16], &packet).is_err());
+        assert!(j
+            .follow_handoff(n.id.addr(), &packet[..packet.len() - 1])
+            .is_err());
+        j.follow_handoff(n.id.addr(), &packet).unwrap();
+        for i in 0..HANDOFF {
+            assert_eq!(rx.try_recv().unwrap().0, Some([i as u8; 16]));
+        }
+        assert!(rx.try_recv().is_err());
+        // Saturate the recipient's queue without draining a single entry.
+        // Untrusted arrivals cannot allocate peers or grow retained work.
+        for i in 1..=10_000u128 {
+            let response = n.handoff(i.to_be_bytes()).unwrap();
+            assert!(response.len() <= 320);
+            j.follow_handoff(n.id.addr(), &response).unwrap();
+        }
+        assert_eq!(rx.len(), 20);
+        for p in n.peers.lock().unwrap().values_mut() {
+            p.degree = MAX;
+        }
+        assert!(n.handoff([255; 16]).is_none());
+        assert_eq!(j.count(), 0);
+        assert_eq!(n.count(), MAX);
+    }
+
+    #[test]
+    fn volunteer_only_renews_a_vacant_current_epoch() {
+        assert!(renew_slot(9, 10, 10, false));
+        assert!(!renew_slot(9, 10, 10, true));
+        assert!(!renew_slot(9, 9, 9, false));
+        assert!(!renew_slot(9, 8, 8, false));
+        assert!(!renew_slot(9, 10, 11, false));
     }
 
     #[test]

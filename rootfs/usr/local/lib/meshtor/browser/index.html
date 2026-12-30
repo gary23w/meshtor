@@ -8,6 +8,7 @@
 <link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/theme.css">
 <script defer src="/globe.js"></script>
+<script defer src="/collection.js"></script>
 <script defer src="/app.js"></script>
 </head>
 <body>
@@ -57,6 +58,20 @@
         <button aria-label="Open page">Go →</button>
       </form>
     </div>
+    <section id="bundle" hidden aria-label="Shared collection">
+      <div class="heading"><h2>Shared collection</h2><button id="publishBundle" hidden>Publish files</button></div>
+      <div id="bundleContent" hidden>
+        <h3 id="bundleTitle"></h3>
+        <p>Signed by this Internet’s owner. A request downloads the whole collection. Providers see that request. Searching and reading stay local.</p>
+        <progress id="bundleProgress" aria-label="Collection download"></progress>
+        <div id="bundleStatus" role="status"></div><div id="bundleButtons"></div>
+        <div id="bundleReader" hidden>
+          <aside><input id="bundleFind" type="search" spellcheck="false" autocomplete="off" placeholder="Search files and text" aria-label="Search collection">
+            <nav id="bundleFiles" aria-label="Collection files"></nav></aside>
+          <article id="bundleView" tabindex="0" aria-label="File preview"></article>
+        </div>
+      </div>
+    </section>
     <section id="reading" hidden aria-label="Reading copy">
       <div class="heading"><h2>Reading copy</h2><button id="publishCopy" hidden>Publish public text</button></div>
       <div id="copyDetails" hidden>

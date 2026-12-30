@@ -63,7 +63,7 @@ pub(super) async fn connections(
             }, if jobs.len().saturating_sub(n.count())<3 => {
                 let now=tokio::time::Instant::now();
                 recent.retain(|_,until| *until>now);
-                if n.count()>=MAX || !onion(&o) || o==n.onion || recent.contains_key(&o)
+                if !n.seeking() || !onion(&o) || o==n.onion || recent.contains_key(&o)
                     || n.peers.lock().unwrap().values().any(|p|p.onion==o)
                     || !dialing.insert(o.clone()){continue}
                 // Untrusted suggestions are bounded by the queue, the shared
@@ -81,7 +81,7 @@ pub(super) async fn connections(
                     let _permit=permit;
                     let s=timeout(WAIT,req.accept(tor_cell::relaycell::msg::Connected::new_empty())).await.ok()?.ok()?;
                     let l=timeout(WAIT,AsyncLink::handshake(s,&node.id,false,node.id.network())).await.ok()?.ok()?;
-                    let _=node.attach(l,None).await;
+                    let _=node.attach(l,None,false).await;
                     None
                 });
             }
@@ -195,6 +195,17 @@ pub(super) async fn command(sock: &mut UnixStream) -> Result<Zeroizing<Vec<u8>>>
     Ok(command)
 }
 
+// The hint queue already deduplicates in-flight dials and enforces a
+// six-second per-address cooldown. Back off once the cold start has passed.
+fn host_delay(round: u8, jitter: u32) -> Duration {
+    let (base, spread) = match round {
+        0..=2 => (6500, 1600),
+        3..=5 => (12000, 3500),
+        _ => (20000, 8000),
+    };
+    Duration::from_millis(u64::from(base + jitter % spread))
+}
+
 pub(super) async fn room(c: Client, mut sock: UnixStream) -> Result<()> {
     let command = command(&mut sock).await?;
     let input = std::str::from_utf8(&command)?;
@@ -273,14 +284,21 @@ pub(super) async fn room(c: Client, mut sock: UnixStream) -> Result<()> {
     });
     let invitation = Zeroizing::new(code(&key));
     let connect = async {
+        let mut events = n.changes.subscribe();
+        let mut round = 0u8;
         loop {
-            if !host
-                && n.count() < MAX
-                && !n.peers.lock().unwrap().values().any(|p| p.onion == target)
+            events.borrow_and_update();
+            if host
+                || n.count() >= MAX
+                || n.peers.lock().unwrap().values().any(|p| p.onion == target)
             {
-                let _ = n.hints.try_send((None, target.clone()));
+                round = 0;
+                let _ = events.changed().await;
+                continue;
             }
-            sleep(Duration::from_secs(20)).await;
+            let _ = n.hints.try_send((None, target.clone()));
+            sleep(host_delay(round, OsRng.next_u32())).await;
+            round = round.saturating_add(1);
         }
     };
     let _keep = service;
@@ -293,6 +311,15 @@ pub(super) async fn room(c: Client, mut sock: UnixStream) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn host_retry_respects_cooldown_and_backs_off() {
+        for jitter in [0, 1, u32::MAX] {
+            assert!(host_delay(0, jitter) > Duration::from_secs(6));
+            assert!(host_delay(0, jitter) < Duration::from_secs(9));
+            assert!(host_delay(1, jitter) < host_delay(4, jitter));
+            assert!(host_delay(4, jitter) < host_delay(u8::MAX, jitter));
+        }
+    }
     #[test]
     fn membership_code_rejects_typos() {
         let raw = [0x6a; 16];
