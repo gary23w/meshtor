@@ -136,6 +136,7 @@ class Browser:
         self.initial = self.initial_timer = None
         self.site = None
         self.scope = self.owner = self.watch = self.pending = None
+        self.preparing = None
         self.scripts = False
         # Normal sites start in compatibility mode. The assistant's read-only
         # browsing tools have no way to opt into scripts or third parties.
@@ -482,6 +483,11 @@ class Browser:
 
     def settings(self):
         active = bool(self.site)
+        state = (active, self.scope, self.reading, self.images, self.allow_scripts, self.third_party,
+                 bool(self.pending), bool(self.tabs and self.tabs.managed))
+        if getattr(self, "_settings_state", None) == state:
+            return
+        self._settings_state = state
         self.syncing = True
         try:
             self.mode.set_text("Text" if self.reading else "Page" if self.allow_scripts else "Scripts off")
@@ -670,7 +676,7 @@ class Browser:
             return
         self.hops = hops
         self.tell()
-        if self.site and self.scope == scope and not reset:
+        if self.site and self.scope == scope and not reset and not self.pending and self.site.get_uri():
             self.load(target)
             return
         self.drop_site()
@@ -692,9 +698,9 @@ class Browser:
             if not result.cancelled() and not result.exception():
                 result.result()[0].close()
             return False
-        self.pending = None
         try:
             self.owner, proxy = result.result()
+            self.preparing = target
             self.watch = GLib.io_add_watch(
                 self.owner.fileno(), GLib.PRIORITY_DEFAULT,
                 GLib.IO_IN | GLib.IO_ERR | GLib.IO_HUP, self.revoked)
@@ -704,7 +710,12 @@ class Browser:
             self.home()
             self.tell("A private Tor connection is unavailable. Check Internets and try again.")
             return False
-        self.load(target)
+        # Renderer creation runs alongside Tor. Start the browser's SOCKS
+        # deadline only when the same site's first stream is available.
+        if not self.excerpt.get_visible():
+            self.wait_text.set_text("Connecting to the onion service…" if scope[1].endswith(".onion")
+                                    else "Connecting through Tor…")
+            self.wait_box.show()
         return False
 
     def load(self, target):
@@ -712,10 +723,15 @@ class Browser:
             self.clock_start = GLib.get_monotonic_time()
             self.first_document = self.page_finished = None
         self.requested = target
-        if not self.tabs or self.tabs.current() == self:
-            self.site.grab_focus()
-        self.entry.set_text(target)
-        self.entry.set_position(0)
+        # Tor may take seconds. Leave a newly edited address and its cursor
+        # alone when an earlier submission is finally ready to load.
+        editing = self.entry.is_focus() and self.entry.get_text() != target
+        if not editing:
+            if not self.tabs or self.tabs.current() == self:
+                self.site.grab_focus()
+            if self.entry.get_text() != target:
+                self.entry.set_text(target)
+            self.entry.set_position(0)
         self.site.load_uri(target)
         self.update()
 
@@ -725,6 +741,24 @@ class Browser:
             self.open(self.site.get_uri() or self.requested, reset=True, scripts=scripts)
 
     def revoked(self, *_):
+        if self.preparing:
+            try:
+                reply = self.owner.recv(1)
+            except BlockingIOError:
+                return True
+            except OSError:
+                reply = b""
+            target, self.preparing, self.pending = self.preparing, None, None
+            if reply == b"R" and self.enabled and self.site:
+                self.clear_wait()
+                self.load(target)
+                return True
+            if reply == b"E" and self.site:
+                self.clear_wait()
+                self.requested = target
+                self.tell("Tor could not reach this site. Press Ctrl+R to try again.")
+                self.update()
+                return True
         self.watch = None
         self.home()
         self.tell("Site closed. The Internet or its Tor connection changed.")
@@ -756,6 +790,7 @@ class Browser:
             self.tell("Stopped. Press Ctrl+R to retry or Alt+Home for Internets.")
 
     def drop_site(self):
+        self.preparing = None
         self.hide_find()
         self.clock_start = self.first_document = self.page_finished = None
         self.link_list = (None, None, [])
@@ -815,7 +850,9 @@ class Browser:
         self.back.set_sensitive(external)
         self.forward.set_sensitive(bool(view and not self.pending and view.can_go_forward()))
         self.settings()
-        self.badge.set_label("TOR" if external else "INTERNETS" if self.portal else "LOCAL")
+        badge = "TOR" if external else "INTERNETS" if self.portal else "LOCAL"
+        if self.badge.get_label() != badge:
+            self.badge.set_label(badge)
         if self.tabs:
             self.tabs.title(self)
         if self.initial or self.pending or (self.site and self.site.is_loading()):
@@ -829,13 +866,15 @@ class Browser:
                 self.entry.set_position(0)
 
     def reload(self):
+        if self.pending:
+            return
         self.cancel_initial()
         self.tell()
         if self.site:
             # WebKit can clear the URI when an onion connection fails before
             # commit. Retry only the address explicitly opened in this group.
             if not self.site.get_uri() and self.requested:
-                self.load(self.requested)
+                self.open(self.requested, reset=True)
             else:
                 self.site.reload()
         elif not self.pending and self.portal:
@@ -1035,7 +1074,9 @@ class WebTabs:
     def title(self, p):
         if p.box in self.pages:
             host = p.scope[1] if p.site and p.scope else ("Internets" if p.portal else "New tab")
-            p.caption.set_text(str(p.number) + "   " + host)
+            title = str(p.number) + "   " + host
+            if p.caption.get_text() != title:
+                p.caption.set_text(title)
 
     def switched(self, book, box, index):
         previous = self.current()

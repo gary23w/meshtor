@@ -20,7 +20,8 @@ def handle(s):
         with s:
             s.settimeout(5)
             _,uid,_=struct.unpack("3i",s.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
-            if uid!=1000:return
+            # The kernel has also checked membership on the 0660 meshdesk socket.
+            if uid < 1000 or (uid != 1000 and not os.path.isfile("/etc/meshtor-installed")):return
             data,anc,flags,_=s.recvmsg(8192,socket.CMSG_SPACE(3*fds.itemsize))
             for level,kind,blob in anc:
                 if (level,kind)==(socket.SOL_SOCKET,socket.SCM_RIGHTS):fds.frombytes(blob)

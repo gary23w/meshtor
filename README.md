@@ -18,12 +18,13 @@ MeshTor OS 0.5.0 · Debian 13 · MeshTor engine 0.5.0 · Live session or encrypt
 
 ## Working tree preview
 
-The [Atlas preview](docs/atlas-preview.md) adds three workspaces, keyboard tiling, faster peer discovery and signed collections. It is a local, unsigned build. The download above is still 0.5.0.
+The [Pulse preview](docs/pulse-preview.md) adds installed Linux accounts, changes how the first browser connection starts and supports signed collection updates. It includes Agent Garrett 1.1.78 and the [Atlas desktop](docs/atlas-preview.md). This is a local, unsigned build. The download above is still 0.5.0.
 
+- On an installed Pulse system, unlock the disk and sign in as `user`. Open **Settings → Accounts** or run `accounts` to change your password or create a standard Linux account. Choose **Settings → Sign out** to switch users. Save your work first. Live sessions still open automatically.
 - **Browse, Build and Play** share the same login and network. Use **Super+F1**, **Super+F2** or **Super+F3** to switch and **Super+Space** for Home. **Ctrl+K** searches local apps from Home. **Super+Left** or **Super+Right** tiles a window.
 - In a user-created Tor Internet, select **Publish files** to share a small static site, guides or a Debian package for one hour. Recipients select **Get verified files** and can separately enable **Share verified files**. Websites open in a restricted local reader. The Internet owner signs the collection. A signature says who published it and cannot establish that a file is safe.
 - Use **Software → Shared apps** or `apps --shared` to review a package. The installer requires owner privileges and checks the exact file against a freshly authenticated Debian catalog over Tor. Installation can bring in dependencies and run privileged code.
-- [Live browser results](docs/atlas-preview.md#live-tor-results) include incomplete loads and network usage. More peers can supply shared material. Regular site requests continue through each machine’s own Tor connection.
+- [Live browser results](docs/pulse-preview.md#live-tor-results) include incomplete loads and network usage. More peers can supply shared material. Regular site requests continue through each machine’s own Tor connection.
 
 The [0.6.0 daily build](docs/daily-desktop.md) adds tabbed MeshTor Web, Agent Garrett, and live coding in Neovim to the [earlier desktop preview](docs/frontier-preview.md). The published 0.5.0 image linked above is unchanged. The [reading preview](docs/reading-preview.md) adds verified public text sharing inside an Internet and starts connecting to the requested site as WebKit opens. See the [live measurements](docs/reading-preview.md#live-tor-measurements) for the cost of discovery, first readable text and full loads at different peer counts.
 
@@ -333,6 +334,8 @@ An installed system retains user files, app data, system settings, passwords for
 
 The normal live desktop logs into `user`, with root locked. For software installation, choose **Owner session** in the boot menu. Set a temporary root password directly on the VM or computer's console. It stays off the command line. The desktop still runs as `user`. There is no built-in administrator password or automatic passwordless elevation. The person controlling the boot media and console controls this live system.
 
+In Pulse, each installed account has its own home directory, desktop settings and saved Internets. Only the administrator can add accounts or install system packages through Software. Sign-out closes applications and the active account’s local portal. Screen lock keeps applications running. All users share the same unlocked disk, boot settings and installed packages. Administrators can access other users’ files. Power off to lock the disk.
+
 On an installed system, root starts locked and the `user` account can use `sudo` with its login password. Run `sudo passwd root` only if you want to enable a separate root password. Changing a login or root password does not change the disk passphrase.
 
 **To add Firefox ESR in 0.5.0**, connect to Global or another Internet with web access. Open **Tools → Software → 5**. The installer refreshes Debian’s catalog and asks you to approve the package installation. Run `firefox-esr` from Terminal afterward. MeshTor Web remains the default. The standard live session keeps administrator access locked. Use the **Owner session** for a temporary install or install MeshTor OS on an encrypted disk to keep the browser and updates. Installing any browser alone does not grant it network access. It must support MeshTor's local proxy.
@@ -394,7 +397,7 @@ sudo bash assemble.sh
 
 [build.sh](build.sh) stages the Rust sources, runs the release tests with Tor enabled and places three programs in `out/bin/`. [assemble.sh](assemble.sh) uses root for debootstrap, chroots, temporary mounts and image assembly. Review it and [configure.sh](configure.sh) first. Run `configure.sh` only through the assembler inside the image. Move any previous image, checksums and package list out of `out/` before rebuilding.
 
-- `out/meshtor-os-0.6.0-atlas-amd64.iso` includes the live desktop and offline installer.
+- `out/meshtor-os-0.6.0-pulse-amd64.iso` includes the live desktop and offline installer.
 - `out/SHA256SUMS` contains its checksum and `out/packages.txt` records the installed package versions.
 - Debian mirrors change over time. Rebuilds may produce a different hash. The published image is unsigned.
 
@@ -403,10 +406,12 @@ To try a build with QEMU and KVM, install `qemu-system-x86` on the build host an
 ```bash
 qemu-system-x86_64 -enable-kvm -cpu host -m 3072 -smp 3 -vga virtio \
   -nic user,model=virtio-net-pci -boot d \
-  -cdrom out/meshtor-os-0.6.0-atlas-amd64.iso
+  -cdrom out/meshtor-os-0.6.0-pulse-amd64.iso
 ```
 
-For two side-by-side live VMs on Linux or WSLg, install QEMU with GTK support, `x11-utils` and `x11-xserver-utils` on the host. From an X11 session with access to KVM, run `python3 tools/live_pair.py out/meshtor-os-0.6.0-atlas-amd64.iso`. Each guest gets 3 GiB, three virtual CPUs, a VirtIO display, its own network and no disk. The helper sizes both GTK surfaces via X11. On WSLg, keep layout changes on that side to avoid a stale Windows mirror. If needed, run `python3 tools/live_pair.py --arrange PID1 PID2` with the two printed Linux process IDs to restore their layout without rebooting.
+For one desktop at native size, use `python3 tools/live_pair.py --single out/meshtor-os-0.6.0-pulse-amd64.iso`. When the ISO lives on a Windows drive under `/mnt`, the helper makes a temporary Linux copy and verifies the copy against the original. Allow space for one ISO in `/tmp`. The copy is removed at normal exit. This check cannot authenticate the original.
+
+For two side-by-side live VMs on Linux or WSLg, install QEMU with GTK support, `x11-utils` and `x11-xserver-utils` on the host. From an X11 session with access to KVM, run `python3 tools/live_pair.py out/meshtor-os-0.6.0-pulse-amd64.iso`. Each guest gets 3 GiB, three virtual CPUs, a VirtIO display, its own network and no disk. The helper sizes both GTK surfaces via X11. On WSLg, keep layout changes on that side to avoid a stale Windows mirror. If needed, run `python3 tools/live_pair.py --arrange PID1 PID2` with the two printed Linux process IDs to restore their layout without rebooting.
 
 Use `-nic none` in place of the networking option for an offline trial. To try the installer, add a **new, empty** virtual disk to this example. Run `qemu-img create -f qcow2 meshtor-test.qcow2 24G` in a fresh directory and add `-drive file=meshtor-test.qcow2,format=qcow2,if=virtio` to QEMU. Select the installer from the ISO. After setup powers off, remove the `-cdrom` argument and change `-boot d` to `-boot c`. Keep the same virtual disk. Physical storage and Wi-Fi hardware remain untested.
 

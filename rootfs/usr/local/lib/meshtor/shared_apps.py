@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 LIB = Path(__file__).resolve().parent
-MAX = 2 * 1024 * 1024
+MAX = 8 * 1024 * 1024
 NAME = r"[a-z0-9][a-z0-9+.-]{1,80}"
 # Use only the distribution archive key and fixed repositories. Do not
 # prune unrelated list files when refreshing this restricted view.
@@ -86,7 +86,7 @@ def request(token, op, **fields):
                      {"Origin": "http://127.0.0.1:9173", "X-MeshTor": token, "Content-Type": "application/json"})
         resp = conn.getresponse()
         require(resp.status == 200, "Refresh the collection in Internets and try again.")
-        return json.loads(resp.read(3000000))
+        return json.loads(resp.read(11500000))
     finally:
         conn.close()
 

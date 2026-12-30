@@ -31,6 +31,41 @@ class WebStart(unittest.TestCase):
         b.allow_scripts = b.third_party = True
         b.network("a" * 24, False, True)
 
+    def test_only_start_request_on_ready_for_current_group(self):
+        b = self.b
+        b.home, b.load, b.clear_wait = MagicMock(), MagicMock(), MagicMock()
+        b.owner, b.site, b.enabled, b.pending = MagicMock(), MagicMock(), True, MagicMock()
+        b.preparing = "https://example.org/"
+        b.owner.recv.side_effect = [BlockingIOError(), b"R", b""]
+        self.assertTrue(b.revoked())
+        b.load.assert_not_called()
+        self.assertTrue(b.revoked())
+        b.load.assert_called_once_with("https://example.org/")
+        self.assertIsNone(b.pending)
+        self.assertFalse(b.revoked())
+        b.home.assert_called_once()
+
+    def test_ready_stream_does_not_steal_new_input(self):
+        b = self.b
+        b.site, b.requested = MagicMock(), None
+        b.entry.is_focus.return_value = True
+        b.entry.get_text.return_value = "second.examp"
+        b.load("https://first.example/")
+        b.site.load_uri.assert_called_once_with("https://first.example/")
+        b.entry.set_text.assert_not_called()
+        b.site.grab_focus.assert_not_called()
+
+    def test_closed_or_failed_stream_does_not_navigate(self):
+        b = self.b
+        b.home, b.load, b.clear_wait = MagicMock(), MagicMock(), MagicMock()
+        for enabled, code in ((False, b"R"), (True, b"E"), (True, b"")):
+            b.owner, b.site, b.enabled, b.pending = MagicMock(), MagicMock(), enabled, MagicMock()
+            b.preparing = "https://example.org/"
+            b.owner.recv.return_value = code
+            b.revoked()
+            self.assertIsNone(b.pending)
+            b.load.assert_not_called()
+
     def test_one_explicit_request_only_on_readiness(self):
         b = self.b
         b.submit("example.org")

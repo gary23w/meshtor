@@ -192,10 +192,11 @@ printf 'Enter your disk passphrase to start. US keyboard.\n\n' >/dev/console
           'GRUB_DISTRIBUTOR="MeshTor OS"\nGRUB_TIMEOUT=3\nGRUB_DISABLE_RECOVERY=true\n'
           'GRUB_DISABLE_OS_PROBER=true\nGRUB_CMDLINE_LINUX_DEFAULT="quiet"\n'
           f'GRUB_CMDLINE_LINUX="{cmdline}"\n')
-    write(root, "etc/issue", "MeshTor OS - Sign in as user with your login password.\n")
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from accounts import install_profiles
+    install_profiles(root, mode)
     write(root, "etc/meshtor-installed", "encrypted-root\n")
     write(root, "etc/sudoers.d/meshtor", "Defaults timestamp_timeout=0\n", 0o440)
-    (root / "home/user").chmod(0o700)
     (root / "boot").chmod(0o700)
     units = root / "etc/systemd/system"
     for path in ("getty@tty1.service.d/live.conf", "getty.target.wants/meshtor-owner.service",

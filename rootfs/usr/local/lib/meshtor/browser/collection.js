@@ -8,7 +8,7 @@ function chooseFiles() {
   modal("Publish a collection","Share for one hour",async data => {
     const gen = editGeneration, files = Array.from(input.files);
     if (!data.public || !files.length) throw new Error("Choose public files and confirm sharing.");
-    if (files.length > 24 || files.reduce((s,f) => s + f.size,0) > 2097152) throw new Error("Choose up to 24 files totalling 2 MiB.");
+    if (files.length > 64 || files.reduce((s,f) => s + f.size,0) > 8388608) throw new Error("Choose up to 64 files totalling 8 MiB.");
     const contents = [];
     for (const file of files) {
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -20,7 +20,7 @@ function chooseFiles() {
     await change("library-publish",{...data,files:contents},gen);
   });
   field("Collection title","title","text","",80).required = true;
-  note("Choose up to 24 public files, 2 MiB total. Use simple filenames. Static pages can refer to images and other documents by filename.");
+  note("Choose up to 24 public files, 8 MiB total. Use simple filenames. Static pages can refer to images and other documents by filename.");
   const wrapper = tag("label","HTML, CSS, PNG, Markdown, plain text or Debian packages");
   input = tag("input");
   input.type = "file";
@@ -120,17 +120,19 @@ function renderCollection(visible) {
   $("bundleStatus").textContent = c.count + (c.count === 1 ? " file · " : " files · ") + size + " · " +
     (c.invalid ? "Invalid collection" : c.complete ? (c.sharing ? "Verified · Sharing" : "Verified in memory") :
     c.paused ? "Paused" : (c.sync ? Math.floor(c.received*100/c.total) + "% · " : "") + c.sources + (c.sources === 1 ? " provider" : " providers"));
-  const signature = JSON.stringify([key,c.complete,c.sync,c.paused,c.invalid,c.sharing,owner]);
+  if (c.reusable || c.reused) $("bundleStatus").textContent += " · " +
+    Math.floor((c.reusable || c.reused)/1024) + (c.reusable ? " KiB ready to reuse" : " KiB reused");
+  const signature = JSON.stringify([key,!!c.reusable,c.complete,c.sync,c.paused,c.invalid,c.sharing,owner]);
   if (signature !== bookControls) {
     bookControls = signature;
     const buttons = $("bundleButtons");
     buttons.replaceChildren();
     if (owner) buttons.append(button("Withdraw",() => act("withdraw")));
     else {
-      if (!c.sync && !c.invalid && !c.complete) buttons.append(button(c.paused ? "Resume" : "Get verified files",
+      if (!c.sync && !c.invalid && !c.complete) buttons.append(button(c.paused ? "Resume" : c.reusable ? "Update changed blocks" : "Get verified files",
         async () => { await act("sync"); poll(); },"primary"));
       if (c.complete) buttons.append(button(c.sharing ? "Stop sharing" : "Share verified files",() => act("share",{enabled:!c.sharing})));
-      if (c.sync || c.complete || c.paused) buttons.append(button(c.complete ? "Clear files" : "Stop and clear",() => act("discard")));
+      if (c.sync || c.complete || c.paused || c.reusable) buttons.append(button(c.complete ? "Clear files" : "Stop and clear",() => act("discard")));
     }
   }
   if (c.complete && !bookFiles.length) {

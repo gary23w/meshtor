@@ -51,6 +51,12 @@ TEXT_READY = r"""(() => {
 class Launch(Browser):
     commit = readable = None
 
+    def failed(self, view, event, uri, error):
+        if self.site == view and not error.matches(WK.network_error_quark(), WK.NetworkError.CANCELLED):
+            # Numeric codes only. Never record URIs, errors containing hostnames or page text.
+            self.fault = (int(event), int(error.code))
+        return super().failed(view, event, uri, error)
+
     def measure_text(self, view, commit):
         if self.site != view or commit != self.commit or self.readable:
             return False
@@ -108,7 +114,7 @@ def main():
         if "--reverse" in sys.argv:
             targets.reverse()
     for label, url in targets:
-        b.commit = b.readable = None
+        b.commit = b.readable = b.fault = None
         b.read_text = label != "tor"
         b.entry.set_text(url)
         b.visible_bytes = None
@@ -133,6 +139,9 @@ def main():
             wait(lambda: b.readable, .5)
             report("text-" + label, round((b.readable - start) * 1000) if b.readable else -1)
         if "--meter" in sys.argv:
+            report("result-" + label, int(loaded), int(bool(b.commit)),
+                   round((b.readable-start)*1000) if b.readable else -1,
+                   *(b.fault or (-1, -1)), round(100*b.site.get_estimated_load_progress()) if b.site else -1)
             visible = b.visible_bytes or initial
             report("net-" + label, *(a - b for a, b in zip(visible + end_bytes, initial + initial)))
         failures += int(not (valid and safeguards))

@@ -105,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403)
         try:
             size = int(self.headers["Content-Length"])
-            limit = {"/publish": 1600000, "/collection": 2850000}.get(self.path, 8192)
+            limit = {"/publish": 1600000, "/collection": 11500000}.get(self.path, 8192)
             if not 1 <= size <= limit:
                 return self.reply(413)
             data = json.loads(self.rfile.read(size))

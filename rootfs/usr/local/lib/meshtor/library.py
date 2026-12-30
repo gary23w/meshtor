@@ -19,12 +19,15 @@ from pages import require, text, wire
 
 PREFIX = '["library1",'
 BLOCK = 24 * 1024
-MAX = 2 * 1024 * 1024
-MAX_FILES = 24
-MAX_TEXT = 256 * 1024
+MAX = 8 * 1024 * 1024
+MAX_FILES = 64
+MAX_TEXT = 512 * 1024
+HEADER = 12 * 1024
+PACKED_LIMIT = MAX + HEADER + 65536
 ACTIONS = ("publish", "withdraw", "sync", "share", "discard", "view", "package", "catalog")
 TYPES = {"html", "css", "png", "md", "txt", "deb"}
 FORMAT = b"MTLIB1\n"
+TAIL = b"MTLIB2\n"
 
 
 def kind(name):
@@ -72,7 +75,7 @@ def check(name, data):
 
 
 def pack(files):
-    require(type(files) is list and 1 <= len(files) <= MAX_FILES, "Choose 1 to 24 files.")
+    require(type(files) is list and 1 <= len(files) <= MAX_FILES, "Choose 1 to 64 files.")
     items, parts, seen = [], [], set()
     total = 0
     for item in files:
@@ -83,19 +86,32 @@ def pack(files):
         require(name.lower() not in seen, "Use unique filenames.")
         seen.add(name.lower())
         total += len(raw)
-        require(total <= MAX, "A collection can contain up to 2 MiB.")
+        require(total <= MAX, "A collection can contain up to 8 MiB.")
         part = raw if suffix in ("deb", "png") else zlib.compress(raw, 4)
         items.append([name, len(raw), len(part)])
         parts.append(part)
-    raw = FORMAT + wire(items).encode() + b"\n" + b"".join(parts)
-    require(len(raw) <= MAX + 8192, "Reduce the collection size.")
+    # Put the manifest after larger files. A change to a small document
+    # or the manifest length cannot shift every block of a larger package.
+    if total > 2 * 1024 * 1024 or (total >= 256 * 1024 and len(parts) > 1):
+        ordered = sorted(zip(items, parts), key=lambda p: (-len(p[1]), p[0][0]))
+        header = wire([item for item, _ in ordered]).encode()
+        raw = TAIL + b"".join(part for _, part in ordered) + header + struct.pack(">I", len(header))
+    else:
+        raw = FORMAT + wire(items).encode() + b"\n" + b"".join(parts)
+    require(len(raw) <= PACKED_LIMIT, "Reduce the collection size.")
     return raw, total
 
 
 def unpack(raw, count, total):
-    require(raw.startswith(FORMAT) and 1 <= count <= MAX_FILES and 0 < total <= MAX)
-    header, sep, body = raw[len(FORMAT):].partition(b"\n")
-    require(sep and len(header) <= 4096)
+    require(len(raw) <= PACKED_LIMIT and 1 <= count <= MAX_FILES and 0 < total <= MAX)
+    if raw.startswith(TAIL):
+        length = int.from_bytes(raw[-4:], "big")
+        require(0 < length <= HEADER and length + len(TAIL) + 4 < len(raw))
+        header, body = raw[-length-4:-4], raw[len(TAIL):-length-4]
+    else:
+        require(raw.startswith(FORMAT))
+        header, sep, body = raw[len(FORMAT):].partition(b"\n")
+        require(sep and len(header) <= HEADER)
     index = json.loads(header)
     require(type(index) is list and len(index) == count)
     files, seen = {}, set()
@@ -193,6 +209,7 @@ class Library(Edition):
     protocol, domain = "library1", "library-v1"
     block_size, window, quota = BLOCK, 8, 96
     max_frame = 36000
+    duration = 240
 
     @staticmethod
     def validate(meta, network):
@@ -205,13 +222,30 @@ class Library(Edition):
         require(type(meta["count"]) is int and 1 <= meta["count"] <= MAX_FILES)
         require(type(meta["total"]) is int and 0 < meta["total"] <= MAX)
         size, hashes = meta["size"], meta["hashes"]
-        require(type(size) is int and 1 <= size <= MAX + 8192 and type(hashes) is list
+        require(type(size) is int and 1 <= size <= PACKED_LIMIT and type(hashes) is list
                 and len(hashes) == math.ceil(size / BLOCK))
         require(all(type(h) is str and re.fullmatch("[a-f0-9]{64}", h) for h in hashes))
 
     def reset(self, meta=None):
+        # Only the last complete revision of this exact Internet is eligible.
+        # Keep matching blocks by reference until consent, expiry or clear.
+        reuse, limit = {}, 0
+        if (meta and self.meta and meta["network"] == self.meta["network"] and self.complete
+                and self.until > time.monotonic() and self.meta["expires"] > time.time()):
+            existing = {h: self.blocks[i] for i, h in enumerate(self.meta["hashes"])}
+            for i, h in enumerate(meta["hashes"]):
+                block = existing.get(h)
+                if block and len(block) == min(BLOCK, meta["size"] - i*BLOCK):
+                    reuse[i] = block
+            limit = min(self.until, time.monotonic() + self.meta["expires"] - time.time())
         self.publisher = None
         super().reset(meta)
+        self.reusable, self.reuse_until = reuse, limit
+
+    def expire(self):
+        super().expire()
+        if self.reusable and time.monotonic() >= self.reuse_until:
+            self.reusable.clear()
 
     def known(self, peer):
         # Acknowledge the index only to its authenticated sender, regardless
@@ -245,11 +279,61 @@ class Library(Edition):
     def discard(self):
         super().discard()
         self.files = {}
+        self.reusable, self.reuse_until = {}, 0
+        self.reused = 0
+        self.sent_requests = {}
+        self.rate = {}
+
+    def piece(self, peer, tag, i, payload, now):
+        flight = self.pending.get(i)
+        super().piece(peer, tag, i, payload, now)
+        if not flight or i not in self.blocks or flight[:2] != (peer, tag):
+            return
+        # Time to verified data includes the provider's upload queue.
+        rate = len(self.blocks[i]) / max(.05, now-flight[2])
+        self.rate[peer] = .65*self.rate.get(peer, rate) + .35*rate
+
+    def schedule(self, available, missing, now):
+        # One source for a small remainder. For long transfers assign the
+        # next window to proven fast suppliers while leaving room to probe.
+        available = [p for p in available if self.remaining(p, now)]
+        if len(missing) <= self.window:
+            return available[:1]
+        busy = {p: 0 for p in available}
+        for p, _, _ in self.pending.values():
+            if p in busy:
+                busy[p] += 1
+        live = [p for p in available if p in self.rate]
+        typical = max((self.rate[p] for p in live), default=1)
+        def score(peer):
+            return self.rate.get(peer, typical*.75) / (1 + busy[peer])
+        ranked = sorted(available, key=score, reverse=True)
+        return [p for p in ranked if self.rate.get(p, typical) >= typical*.25][:3]
+
+    def remaining(self, peer, now):
+        # Keep headroom in the remote's ten-second quota and allow for jitter.
+        start, sent = self.sent_requests.get(peer, (now, 0))
+        return self.quota - 8 - (sent if now - start < 11 else 0)
+
+    def allowance(self, peer, now, requested):
+        count = min(requested, self.remaining(peer, now))
+        start, sent = self.sent_requests.get(peer, (now, 0))
+        if now - start >= 11:
+            start, sent = now, 0
+        self.sent_requests[peer] = (start, sent+count)
+        return count
+
+    def tick(self, room, now):
+        for table in (self.rate, self.sent_requests):
+            for peer in table.keys() - room.peers:
+                del table[peer]
+        super().tick(room, now)
 
     def status(self):
         state = super().status()
         if state:
-            state.update(count=self.meta["count"], unpacked=self.meta["total"])
+            state.update(count=self.meta["count"], unpacked=self.meta["total"],
+                         reusable=sum(map(len, self.reusable.values())), reused=self.reused)
         return state
 
     def advance(self):
@@ -283,6 +367,7 @@ class Library(Edition):
                         count=len(files), total=total)
             self.revision = max(self.revision + 1, int(time.time()*1000))
             self.reset(meta)
+            self.reusable.clear()
             self.until = time.monotonic() + LIFETIME
             self.blocks = dict(enumerate(parts))
             self.files, self.cursor, self.sharing = files, len(parts), True
@@ -298,4 +383,12 @@ class Library(Edition):
             raw = self.files[name]
             return dict(id=self.key, name=package_name(name), sha256=digest(raw),
                         data=base64.b64encode(raw).decode())
-        return super().change(network, owner, data)
+        result = super().change(network, owner, data)
+        if action == "sync" and self.reusable:
+            for i, block in self.reusable.items():
+                if digest(block) == self.meta["hashes"][i]:
+                    self.blocks[i] = block
+                    self.reused += len(block)
+            self.reusable.clear()
+            self.advance()
+        return result

@@ -11,7 +11,7 @@ done
 cd "$(dirname "$0")"
 export src=$PWD bin="$PWD/out/bin"
 out="$PWD/out"
-iso=meshtor-os-0.6.0-atlas-amd64.iso
+iso=meshtor-os-0.6.0-pulse-amd64.iso
 for file in live games meshtor; do test -f "$bin/$file"; done
 for file in "$iso" SHA256SUMS packages.txt; do
     if [[ -e "$out/$file" || -L "$out/$file" ]]; then

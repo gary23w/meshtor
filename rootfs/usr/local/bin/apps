@@ -6,6 +6,11 @@ printf 'MeshTor Web is included. Open Internets for HTTPS and onion sites.\n'
 printf 'Debian packages use MeshTor and signed catalogs. Choose a Tor Internet with web access.\n'
 printf 'Firefox ESR is optional. Neither browser provides all Tor Browser protections.\n'
 if [[ -f /etc/meshtor-installed ]]; then
+    if ! id -nG | grep -qw sudo && (( EUID != 0 )); then
+        printf 'Only administrators can install packages. Open Applications to browse installed apps.\n'
+        read -r -p 'Press Enter to close. ' _
+        exit 1
+    fi
     printf 'Apps stay on this disk. Use your login password. Only install trusted packages.\n\n'
     admin() { sudo -- "$@"; }
 elif grep -qw meshtor.owner /proc/cmdline; then

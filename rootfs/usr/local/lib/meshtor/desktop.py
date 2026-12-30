@@ -11,6 +11,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
+import accounts
 import appearance
 from layout import DESKS
 from workbench import PACKS, TEMPLATES, Indicator, create_project, digest, installed_packs
@@ -21,7 +22,7 @@ INSTALLED = Path("/etc/meshtor-installed").is_file()
 BOOT = Path("/proc/cmdline").read_text().split()
 OFFLINE = "meshtor.offline" in BOOT
 PRIVATE = "meshtor.private" in BOOT
-OWNER = INSTALLED or "meshtor.owner" in BOOT
+OWNER = accounts.administrator() if INSTALLED else "meshtor.owner" in BOOT
 ORBIT = ["/usr/bin/python3", "-I", "/usr/local/lib/meshtor/orbit.py"]
 NAV = (("Home", "go-home-symbolic"), ("Applications", "view-grid-symbolic"),
        ("Studio", "applications-engineering-symbolic"), ("Software", "system-software-install-symbolic"),
@@ -85,9 +86,23 @@ def grid(box, columns, items):
     return pack(box, g)
 
 
-def mesh(_, cr, accent):
-    """A static wireframe drawn in device pixels only on expose."""
-    w, h = _.get_allocated_width(), _.get_allocated_height()
+def mesh(area, cr, accent):
+    """Rasterize once per widget size and colour, even while typing."""
+    import cairo
+    w, h = area.get_allocated_width(), area.get_allocated_height()
+    if not (0 < w*h <= 2_000_000):
+        draw_mesh(cr, accent, w, h)
+        return
+    key = (w, h, accent)
+    if getattr(area, "_mesh_key", None) != key:
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+        draw_mesh(cairo.Context(surface), accent, w, h)
+        area._mesh_pixels, area._mesh_key = surface, key
+    cr.set_source_surface(area._mesh_pixels, 0, 0)
+    cr.paint()
+
+
+def draw_mesh(cr, accent, w, h):
     color = Gdk.RGBA()
     color.parse(accent)
     def ink(alpha):
@@ -249,7 +264,7 @@ class Desktop:
         entry:focus {{border-color:{accent};box-shadow:none;}}
         .footer {{padding:10px 22px;border-top:1px solid {edge};}}
         button {{background:{panel};color:{fg};border:1px solid {edge};padding:{pad}px;
-                 border-radius:7px; box-shadow:none; transition:background 80ms ease-out;}}
+                 border-radius:7px; box-shadow:none; transition:none;}}
         button.nav {{border-color:transparent; background:transparent;color:{soft};}}
         button.nav.active {{color:{accent};background:{raised};border-color:{edge};}}
         button.nav.active label {{font-weight:bold;}}
@@ -343,6 +358,10 @@ class Desktop:
         if self.message("Shut down?", "Shut down to lock the encrypted disk." if INSTALLED else
                         "Files, apps and settings in this live session will be lost.", True):
             self.run("systemctl", "poweroff")
+
+    def logout(self):
+        if self.message("Sign out?", "Save your work first. All apps will close. The disk stays unlocked.", True):
+            self.run("loginctl", "terminate-session", "self")
 
     def minimize(self, *_):
         self.window.iconify()
@@ -511,9 +530,11 @@ class Desktop:
         if entry.get_text() or self.page == "Applications":
             def apply():
                 self.search_pending = None
-                self.go("Applications", True)
+                if (self.page != "Applications" or
+                        self.visible_results != self.result_key(self.matches())):
+                    self.go("Applications", True)
                 return False
-            self.search_pending = GLib.timeout_add(48, apply)
+            self.search_pending = GLib.idle_add(apply)
 
     def open_first(self, *_):
         if self.search.get_text().strip():
@@ -557,8 +578,12 @@ class Desktop:
         items.sort(key=lambda item: not item[0].casefold().startswith(q))
         return items
 
+    def result_key(self, items):
+        return self.index_version, self.compact, tuple((title, icon) for title, _, icon in items)
+
     def applications(self):
         items = self.matches()
+        self.visible_results = self.result_key(items)
         pack(self.content, label("Installed apps     ·     Enter opens the first result", "fine", True))
         if not items:
             message = "Loading applications…" if self.apps is None else "No matching apps. Open Software to add more."
@@ -657,7 +682,8 @@ class Desktop:
             self.message("Projects unavailable", "Check your home directory.")
 
     def software(self):
-        tip = ("Use your login password to install apps on this encrypted disk." if INSTALLED else
+        tip = ("Use your login password to install apps on this encrypted disk." if INSTALLED and OWNER else
+               "Only an administrator can install system packages. Use Applications to browse installed software." if INSTALLED else
                "Use the temporary root password. Live apps are lost at shutdown." if OWNER else
                "To install packages, boot an Owner session or use an encrypted installation. Browse included apps in Applications.")
         pack(self.content, label(tip, wrap=True))
@@ -783,6 +809,11 @@ class Desktop:
         grid(self.content, 2, [button(t, lambda n=t: theme(n),
                                      "object-select-symbolic" if self.theme == t else "preferences-color-symbolic",
                                      "primary" if self.theme == t else "action") for t in appearance.THEMES])
+        if INSTALLED:
+            pack(self.content, label("LOCAL LOGIN", "key"))
+            grid(self.content, 2, [
+                button("Accounts", lambda: self.term("/usr/local/bin/accounts"), "system-users-symbolic"),
+                button("Sign out", self.logout, "system-log-out-symbolic")])
         pack(self.content, label("ACCESSIBILITY", "key"))
         controls = pack(self.content, row())
 

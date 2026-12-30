@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "rootfs/usr/local/lib/meshtor"))
 sys.path.insert(0, str(ROOT / "tests"))
 import pages
-from library import MAX
+MAX = 2 * 1024 * 1024  # Historical Atlas fixture
 from test_library import Collections, file
 
 

@@ -269,50 +269,78 @@ async fn dial(c: &Client, proxy: &Proxy, name: &str, port: u16) -> Option<arti_c
     .ok()
 }
 
-// Overlap Tor setup with renderer startup inside the same revocable
-// isolation group. One ticket, one exact host and port, no request replay.
-fn prepare_first(
+// Obtain the first stream before starting WebKit's shorter SOCKS timer.
+// A single retry is restricted to transport timeouts, before a browser has
+// submitted any request bytes. No race, application replay or change of exit
+// policy. The outer session select cancels both attempts on any revocation.
+fn retryable(kind: arti_client::ErrorKind) -> bool {
+    use arti_client::ErrorKind::*;
+    matches!(kind, TorNetworkTimeout | RemoteNetworkTimeout | ExitTimeout)
+}
+
+async fn first_dial(
+    group: &Client,
+    policy: &Proxy,
+    host: &str,
+    port: u16,
+) -> Option<arti_client::DataStream> {
+    use arti_client::HasKind;
+    let mut prefs = arti_client::StreamPrefs::new();
+    // Retain the existing same-origin TLS head start on the public web.
+    // Onion services still need a confirmed stream before starting WebKit.
+    if policy.optimistic_https(host, port) {
+        prefs.optimistic();
+    }
+    timeout(LIMIT, async {
+        let attempt = || group.connect_with_prefs((host, port), &prefs);
+        match attempt().await {
+            Ok(stream) => Some(stream),
+            Err(e) if retryable(e.kind()) => attempt().await.ok(),
+            Err(_) => None,
+        }
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+async fn prepare_first(
     tasks: &mut tokio::task::JoinSet<()>,
-    group: Client,
-    policy: Proxy,
-) -> Option<FirstStream> {
+    group: &Client,
+    policy: &Proxy,
+    owner: &mut tokio::net::UnixStream,
+    changes: &mut watch::Receiver<Arc<Zone>>,
+) -> Result<Option<FirstStream>> {
     let Proxy::Browser {
         host,
         first_port: Some(port),
         ..
-    } = &policy
+    } = policy
     else {
-        return None;
+        return Ok(None);
+    };
+    let stream = tokio::select! {
+        biased;
+        _ = changes.changed() => anyhow::bail!("route changed"),
+        _ = owner.read_u8() => anyhow::bail!("browser closed"),
+        result = first_dial(group, policy, host, *port) => result,
+    };
+    let Some(stream) = stream else {
+        owner.write_all(b"E").await?;
+        return Ok(None);
     };
     let (offer, wait) = oneshot::channel::<Delivery>();
-    let ticket = FirstStream {
+    tasks.spawn(async move {
+        if let Ok(Ok(sender)) = timeout(Duration::from_secs(10), wait).await {
+            let _ = sender.send(Some(stream));
+        }
+    });
+    owner.write_all(b"R").await?;
+    Ok(Some(FirstStream {
         host: host.clone(),
         port: *port,
         claim: Arc::new(std::sync::Mutex::new(Some(offer))),
-    };
-    let first = ticket.clone();
-    tasks.spawn(async move {
-        let remote = dial(&group, &policy, &first.host, first.port);
-        tokio::pin!(remote);
-        let claim = timeout(Duration::from_secs(8), wait);
-        tokio::pin!(claim);
-        tokio::select! {
-            delivery = &mut claim => {
-                if let Ok(Ok(mut sender)) = delivery {
-                    tokio::select! {
-                        value = &mut remote => { let _ = sender.send(value); },
-                        _ = sender.closed() => {}
-                    }
-                }
-            }
-            value = &mut remote => {
-                if let Ok(Ok(sender)) = claim.await {
-                    let _ = sender.send(value);
-                }
-            }
-        }
-    });
-    Some(ticket)
+    }))
 }
 
 pub(super) async fn browser(mut owner: tokio::net::UnixStream) -> Result<()> {
@@ -340,7 +368,7 @@ pub(super) async fn browser(mut owner: tokio::net::UnixStream) -> Result<()> {
     let port = listener.local_addr()?.port();
     owner.write_all(format!("{port}\n").as_bytes()).await?;
     let mut streams = tokio::task::JoinSet::new();
-    let first = prepare_first(&mut streams, group.clone(), policy.clone());
+    let first = prepare_first(&mut streams, &group, &policy, &mut owner, &mut changes).await?;
     loop {
         tokio::select! {
             biased;
@@ -370,6 +398,7 @@ async fn connect(
     proxy: Proxy,
     first: Option<FirstStream>,
 ) -> Result<()> {
+    s.set_nodelay(true)?;
     let http = matches!(proxy, Proxy::Connect);
     let (name, port) = timeout(Duration::from_secs(8), async {
         if http {
@@ -657,6 +686,16 @@ mod tests {
         assert!(ticket.take("test.org", 80).is_none());
         assert!(ticket.take("TEST.org", 443).is_some());
         assert!(ticket.clone().take("test.org", 443).is_none());
+    }
+
+    #[test]
+    fn retry_only_transport_timeouts() {
+        use arti_client::ErrorKind::*;
+        assert!(retryable(ExitTimeout));
+        assert!(retryable(TorNetworkTimeout));
+        assert!(retryable(RemoteNetworkTimeout));
+        assert!(!retryable(RemoteHostResolutionFailed));
+        assert!(!retryable(OnionServiceConnectionFailed));
     }
 
     #[tokio::test]

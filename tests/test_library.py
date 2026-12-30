@@ -56,12 +56,12 @@ class Collections(unittest.TestCase):
     def test_consent_and_safe_names(self):
         for override in (dict(public=1), dict(public=False), dict(source="https://example.org/?key=x"),
                          dict(files=[file("a.txt", b"X"), file("A.txt", b"x")]),
-                         dict(files=[file(f"{n}.txt", b"a") for n in range(25)])):
+                         dict(files=[file(f"{n}.txt", b"a") for n in range(65)])):
             self.assertRaises(ValueError, self.tx.change, self.key, True, dict(self.publication, **override))
         self.assertRaises(ValueError, self.tx.change, self.key, False, self.publication)
         for name in ("../../a.md", "a/b.md", ".ssh", "thing.js", "--help.deb", "x.svg", "a\u202e.txt"):
             self.assertRaises(ValueError, pack, [file(name, self.raw)])
-        self.assertRaises(ValueError, pack, [file("a.md", b"z"*262145)])
+        self.assertRaises(ValueError, pack, [file("a.md", b"z"*524289)])
         self.assertRaises(ValueError, pack, [file("a.txt", b"\x00")])
         self.assertRaises(ValueError, pack, [file("x.png", b"arbitrary data")])
 
@@ -191,6 +191,74 @@ class Collections(unittest.TestCase):
         self.rx.until = self.now - 1
         self.assertIsNone(self.rx.status())
         self.assertFalse(self.rx.files or self.rx.blocks or self.rx.sharing)
+
+    def test_incremental_consent_and_expiry(self):
+        self.receive(self.index())
+        self.act("sync")
+        self.rx.blocks = self.tx.blocks.copy()
+        self.rx.advance()
+        self.act("share", enabled=True)
+        self.publication["files"][1] = file("guide.md", b"Changed"*600)
+        self.tx.change(self.key, True, self.publication)
+        self.receive(self.index("c"*32))
+        status = self.rx.status()
+        self.assertGreater(status["reusable"], len(self.raw)-BLOCK)
+        self.assertEqual(status["received"], 0)
+        self.assertFalse(status["sharing"] or status["sync"])
+        self.assertRaises(ValueError, self.act, "view")
+        self.rx.tick(self.down, self.now)
+        self.assertFalse(self.down.sent)
+        self.act("sync")
+        self.assertEqual(self.rx.status()["reused"], status["reusable"])
+        self.rx.tick(self.down, self.now)
+        self.assertEqual(len(self.rx.pending), 1)
+        self.tx.receive(self.owner, self.up, "reader", self.down.sent.pop()[1], self.now)
+        self.receive(self.up.sent.pop()[1])
+        self.assertTrue(self.rx.complete)
+        self.assertEqual(self.rx.files["guide.md"], b"Changed"*600)
+        self.tx.change(self.key, True, self.publication)
+        self.receive(self.index("d"*32))
+        self.assertTrue(self.rx.reusable)
+        self.rx.reuse_until = self.now-1
+        self.assertEqual(self.rx.status()["reusable"], 0)
+        self.act("sync")
+        self.assertEqual(self.rx.blocks, {})
+
+    def test_adaptive_window_and_pacing(self):
+        self.rx.rate = {"slow": 500, "fast": 20000}
+        options = ["slow", "fast", "new"]
+        self.assertEqual(self.rx.schedule(options, range(20), self.now), ["fast", "new"])
+        self.assertEqual(self.rx.allowance("fast", self.now, 96), 88)
+        self.assertEqual(self.rx.allowance("fast", self.now+10, 8), 0)
+        self.assertEqual(self.rx.schedule(["fast", "new"], [0], self.now+10), ["new"])
+        self.assertEqual(self.rx.allowance("fast", self.now+11, 4), 4)
+
+    def test_maximum_signed_collection(self):
+        body = self.raw + bytes(MAX - len(self.raw))
+        self.publication["files"] = [file("example.deb", body)]
+        self.tx.change(self.key, True, self.publication)
+        packet = self.index()
+        self.assertLess(len(packet), self.rx.max_frame)
+        self.receive(packet)
+        self.act("sync")
+        for step in range(180):
+            if step % 12 == 0:
+                self.receive(pages.wire(["library1", "have", self.rx.key]))
+            self.rx.tick(self.down, self.now)
+            self.assertLessEqual(len(self.rx.pending), 8)
+            for peer, req in self.down.sent:
+                self.tx.receive(self.owner, self.up, "reader", req, self.now)
+                for _, response in self.up.sent:
+                    self.receive(response, peer)
+                self.up.sent.clear()
+            self.down.sent.clear()
+            if self.rx.complete:
+                break
+            self.now += .5
+        self.assertTrue(self.rx.complete)
+        self.assertEqual(self.rx.files["example.deb"], body)
+        self.assertFalse(self.rx.sharing)
+        self.assertRaises(ValueError, pack, [file("example.deb", body+b"!")])
 
     def test_bad_piece_and_upload_budget(self):
         self.receive(self.index())

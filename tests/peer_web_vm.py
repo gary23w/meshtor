@@ -18,7 +18,7 @@ def role():
     boot = Path("/proc/cmdline").read_text().split()
     assert not Path("/etc/meshtor-installed").exists()
     label = Path("/sys/class/dmi/id/product_name").read_text().strip()
-    match = re.fullmatch(r"(Speed|Books|Cross|Guard|Slow|Meter|Atlas|Rally|Package)([0-3])-([1-4])", label)
+    match = re.fullmatch(r"(Speed|Books|Cross|Guard|Slow|Meter|Atlas|Delta|Rally|Package)([0-3])-([1-4])", label)
     assert match and ("meshtor.discoverytest" if match[1] == "Rally" else "meshtor.private") in boot
     return match[1], int(match[2]), int(match[3])
 
@@ -48,13 +48,13 @@ def api(action, **params):
     from workbench import Indicator
     probe = Indicator()
     assert probe.gate()
-    c = http.client.HTTPConnection("127.0.0.1", 9173, timeout=4)
+    c = http.client.HTTPConnection("127.0.0.1", 9173, timeout=15 if action == 'library-publish' else 4)
     try:
         c.request("POST", {"publish": "/publish", "library-publish": "/collection"}.get(action, "/api"), json.dumps(dict(action=action, **params)),
                   {"Origin": "http://127.0.0.1:9173", "Content-Type": "application/json", "X-MeshTor": probe.token})
         r = c.getresponse()
         assert r.status == 200
-        return json.loads(r.read(3000000))
+        return json.loads(r.read(11500000))
     finally:
         c.close()
 
@@ -89,6 +89,9 @@ def main():
         time.sleep(8)
         report("held", probe.read().get("peers", -1))
         return 0
+    if mode == "Delta":
+        from delta_vm import exercise
+        return exercise(count, index)
     if mode == "Atlas":
         from atlas_vm import exercise
         return exercise(count, index)

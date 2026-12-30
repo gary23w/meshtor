@@ -1,0 +1,11 @@
+#!/usr/bin/python3 -I
+import sys
+sys.path.insert(0, "/usr/local/lib/meshtor")
+import accounts
+result = accounts.main()
+if not sys.argv[1:] and sys.stdin.isatty():
+    try:
+        input("\nPress Enter to close. ")
+    except (KeyboardInterrupt, EOFError):
+        pass
+sys.exit(result)

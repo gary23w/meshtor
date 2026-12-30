@@ -25,6 +25,10 @@ def windows(config):
             actions = f'<action name="{action}"/>'
         config = re.sub(fr' *<keybind key="W-{key}">.*?</keybind>\n?', "", config, flags=re.S)
         config = config.replace("</keyboard>", f'  <keybind key="W-{key}">{actions}</keybind>\n</keyboard>')
+    config = config.replace("<animateIconify>yes", "<animateIconify>no")
+    config = config.replace("<drawContents>yes", "<drawContents>no")
+    config = config.replace("<popupTime>875", "<popupTime>200")
+    config = config.replace("pcmanfm /home/user", "pcmanfm")
     ElementTree.fromstring(config)
     return config
 

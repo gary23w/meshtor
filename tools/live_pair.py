@@ -1,20 +1,46 @@
 #!/usr/bin/env python3
-"""Start two diskless QEMU desktops. Size the GTK windows on their native X display."""
+"""Start one or two diskless QEMU desktops on their native X display."""
 import argparse
+from contextlib import contextmanager
+import hashlib
 import ctypes as c
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 
 
-def command(iso, number):
+@contextmanager
+def boot_media(iso, *, stage=None):
+    """On WSL, replace repeated DrvFs reads with one verified local copy."""
+    if stage is None:
+        stage = bool(re.match(r"^/mnt/[a-zA-Z]/", str(iso)))
+    if not stage:
+        yield iso
+        return
+    # Never cache the user's home, guest RAM, writes or a persistent disk.
+    with tempfile.TemporaryDirectory(prefix="meshtor-media-", dir="/tmp") as directory:
+        copy = Path(directory) / "live.iso"
+        checksum = hashlib.sha256()
+        with iso.open("rb") as src, copy.open("xb") as dst:
+            while block := src.read(1024*1024):
+                checksum.update(block)
+                dst.write(block)
+        copy.chmod(0o400)
+        with copy.open("rb") as verify:
+            if hashlib.file_digest(verify, "sha256").digest() != checksum.digest():
+                raise OSError("VM media copy failed verification")
+        yield copy
+
+
+def command(iso, number, single=False):
     return ["qemu-system-x86_64", "-name", f"MeshTor OS - Live {number}",
             "-machine", "q35", "-enable-kvm", "-cpu", "host", "-m", "3072", "-smp", "3", "-vga", "virtio",
-            "-display", "gtk,zoom-to-fit=on,gl=off,grab-on-hover=off",
-            "-device", "qemu-xhci", "-device", "usb-tablet", "-boot", "d", "-cdrom", str(iso),
+            "-display", f"gtk,zoom-to-fit={'off' if single else 'on'},gl=off,grab-on-hover=off",
+            "-device", "virtio-keyboard-pci", "-device", "virtio-tablet-pci", "-boot", "d", "-cdrom", str(iso),
             "-nic", f"user,model=virtio-net-pci,mac=52:54:00:17:3c:0{number}",
             "-no-reboot", "-monitor", "none", "-serial", "none"]
 
@@ -69,12 +95,16 @@ def arrange(pids):
             for i, pid in list(remaining.items()):
                 xid = window(i + 1, pid)
                 if xid:
-                    resize(display, xid, *viewport(x, y, width, height, i))
+                    if len(pids) == 1:
+                        w, h = min(1280, width-32), min(854, height-80)
+                        resize(display, xid, x + (width-w)//2, y + (height-h)//2, w, h)
+                    else:
+                        resize(display, xid, *viewport(x, y, width, height, i))
                     sync(display, 0)
                     del remaining[i]
             time.sleep(.25)
         if remaining:
-            raise RuntimeError("Cannot identify both GTK windows. Check for another live pair.")
+            raise RuntimeError("Cannot identify the GTK windows. Check for another live guest.")
     finally:
         function("XCloseDisplay", integer, pointer)(display)
 
@@ -82,6 +112,7 @@ def arrange(pids):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("iso", type=Path, nargs="?")
+    parser.add_argument("--single", action="store_true", help="Open one desktop at its native size")
     parser.add_argument("--arrange", nargs=2, type=int, metavar=("PID1", "PID2"),
                         help="Position an existing pair using its Linux QEMU process IDs")
     args = parser.parse_args()
@@ -95,11 +126,13 @@ def main():
     if os.geteuid() == 0 or not os.access("/dev/kvm", os.R_OK | os.W_OK):
         parser.error("Run as a normal user with KVM access")
     env = dict(os.environ, GDK_BACKEND="x11", GSETTINGS_BACKEND="memory")
-    guests = [subprocess.Popen(command(args.iso.resolve(), i), env=env) for i in (1, 2)]
-    print("Linux QEMU PIDs", *(p.pid for p in guests), flush=True)
-    arrange([p.pid for p in guests])
-    for guest in guests:
-        guest.wait()
+    with boot_media(args.iso.resolve()) as media:
+        guests = [subprocess.Popen(command(media, i, args.single), env=env)
+                  for i in ((1,) if args.single else (1, 2))]
+        print("Linux QEMU PIDs", *(p.pid for p in guests), flush=True)
+        arrange([p.pid for p in guests])
+        for guest in guests:
+            guest.wait()
 
 
 if __name__ == "__main__":

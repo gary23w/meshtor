@@ -14,7 +14,7 @@ FILES = {
     "handbook.md": b"# Compass\nEach guest must choose whether to share.",
     "pixel.png": base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFAAH/VscvDQAAAABJRU5ErkJggg=="),
     "color.css": b"body { color: blue }",
-    "example.deb": b"!<arch>\ndebian-binary " + b"".join(sha256(str(i).encode()).digest() for i in range(4096)),
+    "example.deb": b"!<arch>\ndebian-binary " + b"".join(sha256(str(i).encode()).digest() for i in range(12288)),
 }
 
 

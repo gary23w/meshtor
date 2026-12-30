@@ -56,6 +56,7 @@ class Edition:
     protocol, domain = "reading1", DOMAIN
     block_size, window, quota = BLOCK, 16, 48
     max_frame = 12000
+    duration = 60
     validate = staticmethod(validate)
 
     def post(self, room, peer, *fields):
@@ -151,7 +152,7 @@ class Edition:
             require(not self.bad_text)
             if not self.sync:
                 self.sync = True
-                self.deadline = time.monotonic() + 60
+                self.deadline = time.monotonic() + self.duration
                 self.failed.clear()
                 self.attempts.clear()
                 self.late.clear()
@@ -289,6 +290,12 @@ class Edition:
             self.cancel(peer, now + 6)
             return
 
+    def schedule(self, available, missing, now):
+        return available[:1 if len(self.meta["hashes"]) <= 4 else 3]
+
+    def allowance(self, peer, now, requested):
+        return requested
+
     def tick(self, room, now):
         self.expire()
         if not self.meta:
@@ -324,7 +331,7 @@ class Edition:
         # Fill the window without one round trip per four blocks. Avoid
         # splitting tiny copies. Give the fastest source the contiguous head
         # and refill its window as soon as it proves it can deliver.
-        providers = available[:1 if len(self.meta["hashes"]) <= 4 else 3]
+        providers = self.schedule(available, missing, now)
         space = self.window - len(self.pending)
         for turn in range(4):
             for peer in providers:
@@ -333,7 +340,9 @@ class Edition:
                 if (turn and peer != providers[0]
                         and self.speeds.get(peer, 1.5) > 2 * self.speeds.get(providers[0], 1.5)):
                     continue
-                count = min(space, 4)
+                count = self.allowance(peer, now, min(space, 4, len(missing)))
+                if not count:
+                    continue
                 batch, missing = missing[:count], missing[count:]
                 tag = secrets.token_hex(8)
                 self.post(room, peer, "get", self.key, tag, batch)
