@@ -1,6 +1,6 @@
 # MeshTor OS 0.6.0 Edge
 
-Edge is a local, unsigned amd64 preview built from [Swift](swift-preview.md). Boot the new ISO in a fresh VM to try it. A running live session keeps its original desktop and browser. Keep a copy of anything you need from a live session before shutting down.
+Edge was the final test build for MeshTor OS 0.6.0. It builds on [Swift](swift-preview.md). The [unsigned release ISO](https://github.com/gary23w/meshtor/releases/download/v0.6.0/meshtor-os-0.6.0-amd64.iso) contains exactly the same bytes. Boot the new ISO in a fresh VM to try it. A running live session keeps its original desktop and browser. Keep a copy of anything you need from a live session before shutting down.
 
 ## How the desktop draws
 
@@ -126,6 +126,6 @@ The clean ISO was assembled locally by applying the updated release binary and d
 - In a separate live privacy run, one guest completed the checks. Its partner failed to load the initial Tor check before document commit. Another live guest with zero peers passed the privacy suite, including a deliberately broken proxy followed by manual Reload, a fresh isolated site context, an HTTPS redirect, denied off-scope routes and closure of the old stream on a network change. A separate pair did not establish a peer link within 190 seconds and exited before those controls ran. Peer discovery remains intermittent in these private test networks.
 - All 376 Rust and 115 Python tests passed locally. The final ISO booted without a network adapter, showed the launcher and opened Garrett’s local dashboard with Cloudflare disconnected. The sampled background region during a terminal drag matched the settled frame both at the stop and 100 ms later. Physical devices and a new encrypted-disk installation were outside this pass.
 
-### Local image
+### Release image
 
-`meshtor-os-0.6.0-edge-amd64.iso` is 1,088,464,896 bytes. Its SHA-256 is `fb594001fa4d8105e5ff2db6ce7e8d57378c73abdb90931a20b40bd5c60b538d`. Verify it against `SHA256SUMS` in the same directory. A checksum detects a different file. It is not a publisher signature.
+The test image `meshtor-os-0.6.0-edge-amd64.iso` was published as `meshtor-os-0.6.0-amd64.iso`. It is 1,088,464,896 bytes. Its SHA-256 is `fb594001fa4d8105e5ff2db6ce7e8d57378c73abdb90931a20b40bd5c60b538d`. Verify it against `SHA256SUMS` in the same directory. A checksum detects a different file. It is not a publisher signature.

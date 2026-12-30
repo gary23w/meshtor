@@ -2,12 +2,12 @@
 
 MeshTor OS is a Linux desktop for x86-64 PCs. Open **Internets** to explore the Global mesh or create an Internet for your household, friends or devices. Each Internet has its own signed front page and private names. You can publish a directory listing, share a private invitation or connect two computers without an Internet connection. No MeshTor account or subscription is required.
 
-**[Download MeshTor OS 0.5.0 for x86-64](https://github.com/gary23w/meshtor/releases/download/v0.5.0/meshtor-os-0.5.0-amd64.iso)** · [SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.5.0/SHA256SUMS) · [Release notes and source files](https://github.com/gary23w/meshtor/releases/tag/v0.5.0)
+**[Download MeshTor OS 0.6.0 for x86-64](https://github.com/gary23w/meshtor/releases/download/v0.6.0/meshtor-os-0.6.0-amd64.iso)** · [SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.6.0/SHA256SUMS) · [Release notes and source files](https://github.com/gary23w/meshtor/releases/tag/v0.6.0)
 
-MeshTor OS 0.5.0 · Debian 13 · MeshTor engine 0.5.0 · Live session or encrypted installation
+MeshTor OS 0.6.0 · Debian 13 · MeshTor engine 0.5.0 · Live session or encrypted installation
 
 ```text
-71249c777c133821ed60f96e6384d86eb8d01f0f148ff6428f3d46c99a005295  meshtor-os-0.5.0-amd64.iso
+fb594001fa4d8105e5ff2db6ce7e8d57378c73abdb90931a20b40bd5c60b538d  meshtor-os-0.6.0-amd64.iso
 ```
 
 > **Privacy depends on the mode you choose.** The default boot joins Global. Switching Internets leaves Global discovery running. For private participation only, select **Private networks only** at boot. For local cable or LAN use, select **Offline peers on a local network**. LAN peers see your local address. No mode guarantees anonymity.
@@ -16,12 +16,11 @@ MeshTor OS 0.5.0 · Debian 13 · MeshTor engine 0.5.0 · Live session or encrypt
 >
 > **This release has no independent security audit.** The ISO is unsigned. MeshTor Web uses WebKitGTK and a separate Tor isolation group for each site session. For high-risk browsing, read the [Tor Project's warning about other browsers](https://support.torproject.org/tor-browser/security/using-tor-with-other-browsers/) before relying on this system.
 
-## Working tree preview
+## What’s new in 0.6.0
 
-The [Edge preview](docs/edge-preview.md) builds on [Swift](docs/swift-preview.md) with faster desktop navigation, session graphics detection, a lighter Agent Garrett sign-in view and overlapping HTTPS connection setup. It includes Agent Garrett 1.1.78 and the installed Linux accounts and signed collection updates from [Pulse](docs/pulse-preview.md). This local image is unsigned. The public download above is still 0.5.0.
+The desktop adds tabbed browsing, faster launcher navigation, graphics detection, Linux accounts and signed file collections. The browser overlaps Tor connection setup with page startup when you submit a public HTTPS address. See the [release notes](docs/release-0.6.0.md) and [upgrade instructions](#updating-a-system) before switching.
 
 - Live mode opens automatically as `user`. Choose **MeshTor OS live → Sign in as user** at boot for a login prompt. The live password is `meshtor`. Anyone with the image knows it. Use **Owner session** to set a temporary root password, then run `su -` in Terminal.
-
 - On an installed system, unlock the disk and sign in as `user`. Open **Settings → Accounts** or run `accounts` to change your password or create a standard Linux account. Choose **Settings → Sign out** to switch users. Save your work first. The live password does not unlock an encrypted install.
 - The taskbar shows a single row of apps. Click the silhouette to open **Agent Garrett**. **Browse, Build and Play** are still available through Home and share the same login and network. Press **Super+Space** and open **Shortcuts** for a guide to window controls, workspaces, the launcher and Web.
 - In a user-created Tor Internet, select **Publish files** to share a small static site, guides or a Debian package for one hour. Recipients select **Get verified files** and can separately enable **Share verified files**. Websites open in a restricted local reader. The Internet owner signs the collection. A signature says who published it and cannot establish that a file is safe.
@@ -29,17 +28,13 @@ The [Edge preview](docs/edge-preview.md) builds on [Swift](docs/swift-preview.md
 - In MeshTor Web, type search words and press Enter, then choose **Search DuckDuckGo**. The query goes to DuckDuckGo Lite on its onion service. To use its own search form, open the DuckDuckGo shortcut on a new tab. Search suggestions stay off. DuckDuckGo sees searches you send.
 - [Live browser results](docs/edge-preview.md#live-tor-results) include incomplete loads and network usage. More peers can supply shared material. Regular site requests continue through each machine’s own Tor connection.
 
-The [0.6.0 daily build](docs/daily-desktop.md) adds tabbed MeshTor Web, Agent Garrett, and live coding in Neovim to the [earlier desktop preview](docs/frontier-preview.md). The published 0.5.0 image linked above is unchanged. The [reading preview](docs/reading-preview.md) adds verified public text sharing inside an Internet and starts connecting to the requested site as WebKit opens. See the [live measurements](docs/reading-preview.md#live-tor-measurements) for the cost of discovery, first readable text and full loads at different peer counts.
+**Agent Garrett 1.1.78 is optional.** Open it from the taskbar. Desktop control and access to dedicated browser tabs are off by default. Enabling them lets the agent read and operate those tabs and manage windows. Editing in Neovim requires a second choice. The app also has local tools with your Linux account’s permissions. Keep personal logins separate. Hosted chat sends prompts and tool results to Garrett and can use credits. Signing in identifies you to the service. [Sign-in, provider restrictions and local mode](docs/edge-preview.md#agent-garrett)
 
-To try it, create a Tor Internet and select **Publish public text**. Another member can choose **Read from peers**, then **Share verified copy** to help other readers. Providers can see that someone requested this copy. Anyone receiving the text and optional link can save them. An owner signature identifies the Internet’s publisher. It does not establish that a linked website wrote the text. Ordinary web visits use the local Tor gateway even with zero peers.
+**Share public text** inside a Tor Internet by choosing **Publish public text**. Other members can choose **Read from peers**, then **Share verified copy**. Providers can see that someone requested a copy. Recipients can keep the text and link. The owner signature identifies the publisher within this Internet. It cannot prove the linked website wrote the text.
 
-**Browser defaults changed in the daily build.** Regular tabs allow images, JavaScript, user-initiated media and third-party HTTPS requests. This improves compatibility and increases exposure to tracking. Press **F10** for the Page menu, then uncheck JavaScript or select **Text only** before visiting a site. The scripts-off instructions under 0.5.0 describe that release. Hosted Garrett access is optional and identifies you to the service.
+**Browser defaults changed since 0.5.0.** Regular tabs allow images, JavaScript, user-initiated media and third-party HTTPS resources. This helps sites load and increases exposure to tracking. Press **F10** and turn off **JavaScript and media** or select **Text only** before visiting a site.
 
-## What’s new in 0.5.0
-
-MeshTor Web replaces Firefox ESR as the default browser. Websites start with scripts off. The new desktop includes two themes, a local onion library and faster status updates. Global discovery checks two introductions independently and handles simultaneous connections between peers.
-
-[Upgrading from 0.4.0](#updating-a-system) · [Two-VM privacy and speed tests](docs/web-privacy-preview.md) · [Interactive layout and test instructions](docs/preview.md)
+[Getting started](#first-boot) · [Browser privacy](#privacy-in-meshtor-web) · [Live tests](docs/edge-preview.md) · [Build the ISO](#build-the-iso)
 
 ![Global front page with the 0rcus palette, peer count and local onion library](docs/preview-global.png)
 
@@ -51,22 +46,23 @@ The choice stays in `~/.config/meshtor/appearance`. A live session discards it a
 
 ### Browse onion sites
 
-MeshTor OS 0.5.0 opens **MeshTor Web** from **Internets**, the `web` command and desktop HTTP/HTTPS links. The [small browser](rootfs/usr/local/lib/meshtor/web.py) uses Debian’s WebKitGTK engine. It opens your selected local page without contacting a search provider. Use **Ctrl+L** to enter a full v3 onion address or an HTTPS hostname. Use the field **inside** the page for private `.mesh` names. **Alt+Home** closes the site and returns to Internets. **Ctrl+R** retries a page and **Esc** stops a slow connection.
+MeshTor OS opens **MeshTor Web** from **Internets**, the `web` command and desktop HTTP/HTTPS links. The [small browser](rootfs/usr/local/lib/meshtor/web.py) uses Debian’s WebKitGTK engine. It opens your selected local page without contacting a search provider. Use **Ctrl+L** to enter a full v3 onion address or an HTTPS hostname. Use the field **inside** the page for private `.mesh` names. **Alt+Home** closes the site and returns to Internets. **Ctrl+R** retries a page and **Esc** stops a slow connection.
 
 ### Privacy in MeshTor Web
 
-**Scripts off** is the default for websites, including onion services. The toolbar shows the current mode. The bundled Internets page runs its own local code in a separate sandboxed view. It never gives its desktop controls to a website.
+Press **F10** to open the **Page** menu. Checkmarks show the permissions in the active tab. Web pages run separately from the local Internets view. The dedicated Garrett tool tabs keep scripts and third-party resources off.
 
 | What you do | What MeshTor Web does |
 | --- | --- |
-| Open a site | Create a [disposable WebKit session](https://webkitgtk.org/reference/webkit2gtk/2.42.3/ctor.WebsiteDataManager.new_ephemeral.html) and a dedicated local SOCKS5 listener with a new [Arti isolation group](https://docs.rs/arti-client/0.44.0/arti_client/struct.TorClient.html#method.isolated_client). Only that hostname can load resources by default. |
-| Navigate within the same scheme and hostname | Reuse the session, in-memory data and eligible Tor connections. Cookies can identify you within this session. Back and Forward work within the site. |
-| Need a site that requires JavaScript | Select **Scripts off → Allow scripts for this site**. The browser clears the session and reloads. JavaScript, third-party HTTPS resources, local storage and user-initiated media become available. Scripts and third parties can identify you. Some sites, embedded content and sign-in flows still won't work. |
-| Change scheme, hostname or subdomain | Close the previous group and start with scripts off again. Cross-site GET links open without replaying the referring page's headers. Cross-site form submissions and unsolicited pop-ups are blocked. |
-| Select **Scripts on** or **Scripts off** → **New private session** | Close this site's connections, discard its session and reopen the current address with scripts off. A fresh group can use the same exit IP and guard. URLs, account logins and behavior can still link sessions. |
-| Return home, close the window or change Internets | Release the site session. The gateway closes its listener and streams directly when the active network or gateway configuration changes. Downloads saved to disk, clipboard contents and other applications remain. |
+| Open a site | Creates a [disposable WebKit session](https://webkitgtk.org/reference/webkit2gtk/2.42.3/ctor.WebsiteDataManager.new_ephemeral.html) and a temporary local SOCKS5 listener with a separate [Arti isolation group](https://docs.rs/arti-client/0.44.0/arti_client/struct.TorClient.html#method.isolated_client). |
+| Navigate within the same scheme and hostname | Reuses the session, in-memory data and eligible Tor connections. Cookies can identify you during this session. |
+| Turn off **Third-party HTTPS resources** | Restricts the site to its own resources. Some styles, images and sign-ins may stop working. |
+| Turn off **JavaScript and media** or use **Text only** | Disables scripts and third-party requests. Text only also removes images and forms. **Ctrl+I** toggles images separately in ordinary browsing. Save unfinished forms before changing settings that reload the page. |
+| Change scheme or hostname | Starts a new site session with the tab’s permission settings. Cross-site form submissions and unsolicited pop-ups are restricted. |
+| Select **New private session** | Reopens the address with a fresh session. The new route can share a guard or exit IP with the old route. URLs, accounts and behavior can still link sessions. |
+| Return home, close the tab or change Internets | Releases the site session. Saved files and clipboard contents can remain. |
 
-The [browser](rootfs/usr/local/lib/meshtor/web.py) uses UTC, English language preferences and a centered viewport in 200 × 100 pixel steps at normal zoom. Small windows keep their available space. It disables user-installed fonts through WebKit settings and blocks downloadable fonts, WebRTC, WebGL, Web Audio, service workers, embedded frames and device permission requests. It rejects third-party cookies and certificate exceptions. Both modes use [an additional content security policy](https://webkitgtk.org/reference/webkit2gtk/stable/property.WebView.default-content-security-policy.html). The [gateway](src/gateway.rs) accepts hostnames and limits plain HTTP to the selected onion host. Losing the private route does not start a direct or shared-proxy connection.
+The [browser](rootfs/usr/local/lib/meshtor/web.py) uses UTC and English language preferences. It disables WebRTC, WebGL and Web Audio, rejects third-party cookies and refuses certificate exceptions. Its [content policy](rootfs/usr/local/lib/meshtor/destinations.py) blocks downloadable fonts and restricts frames, with a narrow exception for verification widgets. The [gateway](src/gateway.rs) limits plain HTTP in Web to the selected onion host. Losing the private route stops browsing.
 
 **MeshTor Web does not match Tor Browser’s fingerprinting protection.** WebKitGTK has a distinct fingerprint. The viewport margins do not hide every screen or hardware attribute. With scripts allowed, canvas readback and other device signals can still identify you. Even without scripts, servers can observe request headers, TLS characteristics and behavior. The [Tor Project describes its own protections](https://support.torproject.org/tor-browser/features/fingerprinting-protections/) and [recommends Tor Browser for anonymity](https://support.torproject.org/tor-browser/security/using-tor-with-other-browsers/). This release has no independent security audit.
 
@@ -251,7 +247,7 @@ A **direct peer** is one MeshTor link away. In the two Tor modes, Tor still carr
 1. The service starts the embedded Arti Tor client. It creates an onion service for this session, generates a MeshTor key pair and opens the local gateway. No remote user has to be online for this step.
 2. Every standard boot uses the same public network label, `official-v1`. It derives two daily onion addresses for introductions. Lookups run independently. In 0.5.0 a participant can start volunteering for one randomly chosen address while a slow first lookup finishes. Each isolated node draws a delay of 35 to 52 seconds. After that delay it can move its volunteer role to the other address once if that lookup fails. No central directory, IP discovery or persistent contact cache is involved.
 3. An introduction returns **one onion address**. The caller opens a separate onion connection to that address and completes a Noise handshake. The introduction service handles no chat lines, browser requests or private room passwords.
-4. In 0.5.0 the endpoint with the lower mesh address confirms just one authenticated link if both ends dial at once. A neighbor change can trigger a contact update after 550 milliseconds, with a further update after about 10 seconds when multiple neighbors are present. The usual interval is 45 seconds. A suggested address has to match the identity learned in the new handshake when an expected mesh address is supplied. Each node keeps at most eight direct neighbors. Lost links time out. Discovery retries more often when alone.
+4. The endpoint with the lower mesh address confirms just one authenticated link if both ends dial at once. A neighbor change can trigger a contact update after 550 milliseconds, with a further update after about 10 seconds when multiple neighbors are present. The usual interval is 45 seconds. A suggested address has to match the identity learned in the new handshake when an expected mesh address is supplied. Each node keeps at most eight direct neighbors. Lost links time out. Discovery retries more often when alone.
 
 There is no permanent MeshTor hub or official operator approving members. There **are** shared starting points, and Tor itself has its own network infrastructure. The discovery keys are deliberately derivable by anyone. A stranger can answer first, supply their own address, crowd out honest peers, record contacts or divide the network into separate groups. Simultaneous volunteers can collide. Daily rotation changes the introduction addresses. It gives no proof of who answered.
 
@@ -335,15 +331,15 @@ An installed system retains user files, app data, system settings, passwords for
 
 ## Owner access and apps
 
-The normal live desktop logs into `user`, with root locked. In this preview the public password `meshtor` authenticates only the standard live account. `su` by itself asks for the root password. `sudo passwd root` requires an administrator. For software installation, choose **Owner session** in the boot menu. Set a temporary root password directly on the VM or computer's console. It stays off the command line. The desktop still runs as `user`. There is no built-in administrator password or automatic passwordless elevation. The person controlling the boot media and console controls this live system.
+The normal live desktop logs into `user`, with root locked. The public password `meshtor` authenticates only the standard live account. `su` by itself asks for the root password. `sudo passwd root` requires an administrator. For software installation, choose **Owner session** in the boot menu. Set a temporary root password directly on the VM or computer's console. It stays off the command line. The desktop still runs as `user`. There is no built-in administrator password or automatic passwordless elevation. The person controlling the boot media and console controls this live system.
 
-In Pulse, each installed account has its own home directory, desktop settings and saved Internets. Only the administrator can add accounts or install system packages through Software. Sign-out closes applications and the active account’s local portal. Screen lock keeps applications running. All users share the same unlocked disk, boot settings and installed packages. Administrators can access other users’ files. Power off to lock the disk.
+Each installed account has its own home directory, desktop settings and saved Internets. Only the administrator can add accounts or install system packages through Software. Sign-out closes applications and the active account’s local portal. Screen lock keeps applications running. All users share the same unlocked disk, boot settings and installed packages. Administrators can access other users’ files. Power off to lock the disk.
 
 On an installed system, root starts locked and the `user` account can use `sudo` with its login password. Run `sudo passwd root` only if you want to enable a separate root password. Changing a login or root password does not change the disk passphrase.
 
-**To add Firefox ESR in 0.5.0**, connect to Global or another Internet with web access. Open **Tools → Software → 5**. The installer refreshes Debian’s catalog and asks you to approve the package installation. Run `firefox-esr` from Terminal afterward. MeshTor Web remains the default. The standard live session keeps administrator access locked. Use the **Owner session** for a temporary install or install MeshTor OS on an encrypted disk to keep the browser and updates. Installing any browser alone does not grant it network access. It must support MeshTor's local proxy.
+**To add Firefox ESR in MeshTor OS**, connect to Global or another Internet with web access. Run `apps` in Terminal and choose **5**. The installer refreshes Debian’s catalog and asks you to approve the package installation. Run `firefox-esr` from Terminal afterward. MeshTor Web remains the default. The standard live session keeps administrator access locked. Use the **Owner session** for a temporary install or install MeshTor OS on an encrypted disk to keep the browser and updates. Installing any browser alone does not grant it network access. It must support MeshTor's local proxy.
 
-In a Tor session with web access enabled, open **Tools → Software**, choose **Refresh catalog**, search by package name and choose **Install one package**. Authenticate at the terminal when requested. For an installed system, use `sudo apt update`, `apt search hello` and `sudo apt install hello` from Terminal. For a live Owner session use the temporary root password with the following commands.
+In a Tor session with web access enabled, run `apps` in Terminal, choose **Refresh catalog**, search by package name and choose **Install one package**. Authenticate at the terminal when requested. For an installed system, use `sudo apt update`, `apt search hello` and `sudo apt install hello` from Terminal. For a live Owner session use the temporary root password with the following commands.
 
 ```bash
 su -
@@ -367,6 +363,7 @@ Open **Terminal** and type the command directly. `meshtor` alone lists the avail
 
 | Command | Purpose |
 | --- | --- |
+| `agent-garrett` · `accounts` | Open Agent Garrett or manage installed Linux accounts. |
 | `status` · `wifi` | Check the gateway and direct peer count or open the network picker. |
 | `web` · `web https://example.org` | Open the selected Internet’s start page or a specific web address in the default browser. |
 | `mesh-page` | Show your active owner ID or publish a device reading. See [Internets and devices](#internets-and-devices). |
@@ -400,7 +397,7 @@ sudo bash assemble.sh
 
 [build.sh](build.sh) stages the Rust sources, runs the release tests with Tor enabled and places three programs in `out/bin/`. [assemble.sh](assemble.sh) uses root for debootstrap, chroots, temporary mounts and image assembly. Review it and [configure.sh](configure.sh) first. Run `configure.sh` only through the assembler inside the image. Move any previous image, checksums and package list out of `out/` before rebuilding.
 
-- `out/meshtor-os-0.6.0-edge-amd64.iso` includes the live desktop and offline installer.
+- `out/meshtor-os-0.6.0-amd64.iso` includes the live desktop and offline installer.
 - `out/SHA256SUMS` contains its checksum and `out/packages.txt` records the installed package versions.
 - Debian mirrors change over time. Rebuilds may produce a different hash. The published image is unsigned.
 
@@ -409,26 +406,30 @@ To try a build with QEMU and KVM, install `qemu-system-x86` on the build host an
 ```bash
 qemu-system-x86_64 -enable-kvm -cpu host -m 3072 -smp 3 -vga virtio \
   -nic user,model=virtio-net-pci -boot d \
-  -cdrom out/meshtor-os-0.6.0-edge-amd64.iso
+  -cdrom out/meshtor-os-0.6.0-amd64.iso
 ```
 
-For one desktop at native size, use `python3 tools/live_pair.py --single out/meshtor-os-0.6.0-edge-amd64.iso`. When the ISO lives on a Windows drive under `/mnt`, the helper makes a temporary Linux copy and verifies the copy against the original. Allow space for one ISO in `/tmp`. The copy is removed at normal exit. This check cannot authenticate the original.
+For one desktop at native size, use `python3 tools/live_pair.py --single out/meshtor-os-0.6.0-amd64.iso`. When the ISO lives on a Windows drive under `/mnt`, the helper makes a temporary Linux copy and verifies the copy against the original. Allow space for one ISO in `/tmp`. The copy is removed at normal exit. This check cannot authenticate the original.
 
 **Settings → Graphics** reports the session's rendering mode. To test a host with working QEMU GTK GL and VirGL support, add `--virgl` to the helper command. This enables 3D at both ends. The default 2D path measured lower input latency on our WSLg test system. Use `MESHTOR_SOFTWARE_RENDERING=1 web` in the guest to diagnose browser rendering problems.
 
-For two side-by-side live VMs on Linux or WSLg, install QEMU with GTK support, `x11-utils` and `x11-xserver-utils` on the host. From an X11 session with access to KVM, run `python3 tools/live_pair.py out/meshtor-os-0.6.0-edge-amd64.iso`. Each guest gets 3 GiB, three virtual CPUs, a VirtIO display, its own network and no disk. The helper sizes both GTK surfaces via X11. On WSLg, keep layout changes on that side to avoid a stale Windows mirror. If needed, run `python3 tools/live_pair.py --arrange PID1 PID2` with the two printed Linux process IDs to restore their layout without rebooting.
+For two side-by-side live VMs on Linux or WSLg, install QEMU with GTK support, `x11-utils` and `x11-xserver-utils` on the host. From an X11 session with access to KVM, run `python3 tools/live_pair.py out/meshtor-os-0.6.0-amd64.iso`. Each guest gets 3 GiB, three virtual CPUs, a VirtIO display, its own network and no disk. The helper sizes both GTK surfaces via X11. On WSLg, keep layout changes on that side to avoid a stale Windows mirror. If needed, run `python3 tools/live_pair.py --arrange PID1 PID2` with the two printed Linux process IDs to restore their layout without rebooting.
 
 Use `-nic none` in place of the networking option for an offline trial. To try the installer, add a **new, empty** virtual disk to this example. Run `qemu-img create -f qcow2 meshtor-test.qcow2 24G` in a fresh directory and add `-drive file=meshtor-test.qcow2,format=qcow2,if=virtio` to QEMU. Select the installer from the ISO. After setup powers off, remove the `-cdrom` argument and change `-boot d` to `-boot c`. Keep the same virtual disk. Physical storage and Wi-Fi hardware remain untested.
 
 ### Updating a system
 
-**Moving from 0.4.0 to 0.5.0** requires new boot media. There is no in-place OS upgrade. The browser, portal and gateway ship together. Copying the browser alone leaves it without its private connection service.
+**Moving to MeshTor OS 0.6.0** requires new boot media. There is no in-place OS upgrade. The browser, portal and gateway ship together. Copying the browser alone leaves it without its private connection service.
 
 **Live sessions** disappear at shutdown. Save anything you need to encrypted storage first. Download the ISO and SHA256SUMS from the same release. Verify the hash, write the ISO to fresh media and boot it. Keep the previous working image until you have tested the new one. You may need to enter Wi-Fi settings again. Booting the live OS does not change a standalone MeshTor installation.
 
-**Installed systems** can update Debian packages through MeshTor with `sudo apt update` and `sudo apt upgrade`. Reboot after kernel updates. MeshTor-specific programs and policy files come from the image and have no automatic update channel. Debian package updates alone will not bring a 0.4.0 installation to 0.5.0. Make a verified encrypted backup of your files, settings, saved network keys and invitations. Try 0.5.0 live before reinstalling. **Running the installer again erases the entire selected disk.**
+**Installed systems** can update Debian packages through MeshTor with `sudo apt update` and `sudo apt upgrade`. Reboot after kernel updates. MeshTor-specific programs and policy files come from the image and have no automatic update channel. Debian package updates alone will not upgrade an older installation to 0.6.0. Make a verified encrypted backup of your files, settings, saved network keys and invitations. Try 0.6.0 live before reinstalling. **Running the installer again erases the entire selected disk.**
 
 ## What we tested
+
+### Release 0.6.0 checks
+
+The [Edge test report](docs/edge-preview.md) covers this exact ISO and the disposable guests used for live Tor trials. All 376 Rust tests and 115 Python tests passed. In the main six-guest run all 36 pages became readable and 31 finished loading. Five Debian onion visits remained incomplete. Some additional trials timed out or failed to find peers. In two guests the Garrett sign-in form rendered over Tor. We tested callbacks with local fixtures and left hosted account sign-in unverified. Physical devices and a fresh encrypted installation still need testing on this version.
 
 ### Release 0.5.0 checks
 
@@ -513,8 +514,8 @@ python3 bench/live_pages.py --live-tor --scenario mixed --paths 2 "$binary" "$di
 
 The project source uses the [MIT license](LICENSE). Debian packages, firmware and third-party libraries retain their own licenses. Installed package copyright files are under `/usr/share/doc/` in the live system.
 
-The [release](https://github.com/gary23w/meshtor/releases/tag/v0.5.0) includes the OS and MeshTor code in GitHub's source archives. [sources.tsv](https://github.com/gary23w/meshtor/releases/download/v0.5.0/sources.tsv) maps installed packages to sources and lists each source file's SHA-256. [SOURCE-SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.5.0/SOURCE-SHA256SUMS) covers the source archives, the source map and the installed package manifest.
+The [release](https://github.com/gary23w/meshtor/releases/tag/v0.6.0) includes the OS and MeshTor code in GitHub's source archives. [sources.tsv](https://github.com/gary23w/meshtor/releases/download/v0.6.0/sources.tsv) maps installed packages to sources and lists each source file's SHA-256. [SOURCE-SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.6.0/SOURCE-SHA256SUMS) covers the source archives, the source map and the installed package manifest.
 
-The matching Debian sources are split across four downloads. [Browser and runtime additions](https://github.com/gary23w/meshtor/releases/download/v0.5.0/debian-browser.tar) are new in this release. The source versions in [Debian A](https://github.com/gary23w/meshtor/releases/download/v0.4.0/debian-a.tar), [Debian B](https://github.com/gary23w/meshtor/releases/download/v0.4.0/debian-b.tar) and [fonts](https://github.com/gary23w/meshtor/releases/download/v0.4.0/debian-fonts.tar) are unchanged, so those links reuse the same files from 0.4.0. Use the 0.5.0 browser archive with them.
+The Debian source archives are [desktop additions](https://github.com/gary23w/meshtor/releases/download/v0.6.0/debian-desktop.tar), [browser and runtime](https://github.com/gary23w/meshtor/releases/download/v0.5.0/debian-browser.tar), [Debian A](https://github.com/gary23w/meshtor/releases/download/v0.4.0/debian-a.tar), [Debian B](https://github.com/gary23w/meshtor/releases/download/v0.4.0/debian-b.tar) and [fonts](https://github.com/gary23w/meshtor/releases/download/v0.4.0/debian-fonts.tar). The [Agent Garrett 1.1.78 release](https://github.com/gary23w/agent-garrett/releases/tag/v1.1.78) supplies the Linux x86-64 archive pinned in [install-garrett.sh](install-garrett.sh).
 
 Extract the archive containing the package and use `dpkg-source -x` with its .dsc file. The [Rust crates](https://github.com/gary23w/meshtor/releases/download/v0.5.0/rust-crates.tar) contain the Rust dependencies for the Linux target. Verify individual crates against [Cargo.lock](vendor/meshtor/Cargo.lock).
