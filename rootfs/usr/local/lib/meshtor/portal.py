@@ -1,4 +1,4 @@
-"""Local Firefox start page. No external assets, cookies or request logs."""
+"""Local MeshTor start page. No external assets, cookies or request logs."""
 import json
 import secrets
 import subprocess
@@ -107,6 +107,8 @@ class Handler(BaseHTTPRequestHandler):
             if not 1 <= size <= 8192:
                 return self.reply(413)
             data = json.loads(self.rfile.read(size))
+            if data["action"] == "indicator":
+                return self.json(self.server.hub.indicator())
             if data["action"] == "state":
                 return self.json(dict(self.server.hub.state(), theme=appearance.read()))
             if data["action"] == "appearance":

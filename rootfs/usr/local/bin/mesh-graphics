@@ -1,0 +1,9 @@
+#!/bin/sh
+printf '\nGraphics and game support\n\n'
+glxinfo -B 2>/dev/null || printf 'OpenGL unavailable.\n'
+printf '\nVulkan devices\n'
+vulkaninfo --summary 2>/dev/null | grep -E 'deviceType|deviceName|driverName'
+printf '\nSoftware rendering works without a supported GPU but may run slowly.\n'
+printf 'Use Settings to test a controller and configure sound.\n'
+printf '\nPress Enter to close. '
+read -r answer

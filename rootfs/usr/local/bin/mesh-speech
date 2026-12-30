@@ -1,0 +1,5 @@
+#!/bin/sh
+if pgrep -u "$(id -u)" -x orca >/dev/null; then
+    exec /usr/bin/pkill -TERM -u "$(id -u)" -x orca
+fi
+exec /usr/bin/orca

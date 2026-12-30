@@ -47,6 +47,7 @@ def show(number):
 
 count = label(nav, "", DIM)
 count.pack(side="left")
+button(nav, "Orbit catch", lambda: launch("python3", "-I", "/usr/local/lib/meshtor/orbit.py")).pack(side="left", padx=8)
 button(nav, "Next   →", lambda: show(page + 1), True).pack(side="right")
 button(nav, "←   Previous", lambda: show(page - 1)).pack(side="right", padx=8)
 show(0)

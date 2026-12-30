@@ -11,7 +11,7 @@ done
 cd "$(dirname "$0")"
 export src=$PWD bin="$PWD/out/bin"
 out="$PWD/out"
-iso=meshtor-os-0.5.0-amd64.iso
+iso=meshtor-os-0.6.0-preview-amd64.iso
 for file in live games meshtor; do test -f "$bin/$file"; done
 for file in "$iso" SHA256SUMS packages.txt; do
     if [[ -e "$out/$file" || -L "$out/$file" ]]; then
@@ -65,7 +65,13 @@ chroot root apt-get -qy --no-install-recommends install \
     man-db file jq wget openssl xdg-utils xclip bash-completion \
     cryptsetup-initramfs cryptsetup-bin systemd-cryptsetup grub2-common grub-pc-bin \
     grub-efi-amd64-bin dosfstools e2fsprogs gdisk fdisk squashfs-tools \
-    sudo i3lock xss-lock console-setup whiptail
+    sudo i3lock xss-lock console-setup whiptail \
+    geany xfce4-terminal xarchiver galculator atril at-spi2-core orca python3-gi-cairo \
+    libglib2.0-bin alsa-utils pipewire-audio pavucontrol firmware-amd-graphics \
+    firmware-intel-graphics firmware-mediatek mesa-utils xinput x11-utils fonts-dejavu-extra \
+    speech-dispatcher-espeak-ng libatk-adaptor mesa-vulkan-drivers vulkan-tools joystick \
+    jstest-gtk tcc libc6-dev make libgtk-3-bin wmctrl \
+    librsvg2-common adwaita-icon-theme-legacy scrot fonts-noto-color-emoji ristretto
 # Include security updates for packages originally installed by debootstrap.
 chroot root apt-get -qy --no-install-recommends --with-new-pkgs upgrade
 test ! -e root/etc/meshtor-image-build

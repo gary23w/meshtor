@@ -229,6 +229,14 @@ class Hub:
                 self.drop("public")
             self.routes()
 
+    def indicator(self):
+        """Desktop badge only. Never include network names, IDs, addresses or pages."""
+        with self.lock:
+            group = self.public if self.active == "global" else self.room
+            ready = bool(self.zone and self.current_zone and self.current_zone[0] == self.generation)
+            return dict(connected=ready, web=ready and self.web(), local=self.offline,
+                        private=self.active != "global", peers=len(group.peers) if group else 0)
+
     def state(self):
         with self.lock:
             doc = self.effective_doc()

@@ -20,7 +20,7 @@ chmod 644 /usr/local/lib/meshtor/browser/*
 update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/local/bin/web 200
 update-alternatives --install /usr/bin/gnome-www-browser gnome-www-browser /usr/local/bin/web 200
 python3 -I -c 'import gi; gi.require_version("WebKit2", "4.1"); from gi.repository import WebKit2'
-chmod 700 /usr/local/lib/meshtor/owner
+chmod 700 /usr/local/lib/meshtor/owner /usr/local/lib/meshtor/install-pack
 install -d /usr/share/pixmaps
 for size in 16 32 48 64 128 256; do
     target=/usr/share/icons/hicolor/${size}x${size}/apps
@@ -57,6 +57,13 @@ window.inactive.button.close.hover.image.color: #af3e32
 window.inactive.button.close.pressed.image.color: #852c22
 THEME
 sed -i -e 's@<name>Clearlooks</name>@<name>MeshTor</name>@' -e 's@<number>4</number>@<number>1</number>@' -e '/^<applications>$/a\  <application class="MeshHome"><decor>no</decor><position force="yes"><x>center</x><y>center</y></position></application>' /etc/xdg/openbox/rc.xml
+# Let people recover Home or open common tools from any application.
+sed -i '/<keybind key="W-e">/,/<\/keybind>/d; /<\/keyboard>/i\
+  <keybind key="W-space"><action name="Execute"><command>wmctrl -x -a MeshHome</command></action></keybind>\
+  <keybind key="W-e"><action name="Execute"><command>pcmanfm /home/user</command></action></keybind>\
+  <keybind key="W-A-s"><action name="Execute"><command>mesh-speech</command></action></keybind>\
+  <keybind key="C-A-t"><action name="Execute"><command>xfce4-terminal</command></action></keybind>\
+  <keybind key="W-b"><action name="Execute"><command>/usr/local/bin/web --focus-address</command></action></keybind>' /etc/xdg/openbox/rc.xml
 # Keep the original theme and a warm, high-contrast variant on the image.
 cp -a /usr/share/themes/MeshTor /usr/share/themes/MeshTorEmber
 sed -i -e 's/#475057/#241214/g' -e 's/#EFF0F1/#ece4da/g' \

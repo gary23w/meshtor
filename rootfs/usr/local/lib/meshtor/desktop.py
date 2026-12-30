@@ -1,0 +1,715 @@
+"""MeshTor workspace. Native GTK controls, one drawing area for decoration."""
+import math
+from pathlib import Path
+import re
+import subprocess
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
+
+import appearance
+from workbench import PACKS, TEMPLATES, Indicator, create_project, digest, installed_packs
+
+HOME = Path.home()
+PROJECTS = HOME / "Projects"
+INSTALLED = Path("/etc/meshtor-installed").is_file()
+BOOT = Path("/proc/cmdline").read_text().split()
+OFFLINE = "meshtor.offline" in BOOT
+PRIVATE = "meshtor.private" in BOOT
+OWNER = INSTALLED or "meshtor.owner" in BOOT
+ORBIT = ["/usr/bin/python3", "-I", "/usr/local/lib/meshtor/orbit.py"]
+NAV = (("Home", "go-home-symbolic"), ("Applications", "view-grid-symbolic"),
+       ("Studio", "applications-engineering-symbolic"), ("Software", "system-software-install-symbolic"),
+       ("Privacy", "security-high-symbolic"), ("Settings", "preferences-system-symbolic"))
+
+
+def row(space=9):
+    return Gtk.Box(spacing=space)
+
+
+def column(space=9):
+    return Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=space)
+
+
+def pack(box, child, fill=False):
+    box.pack_start(child, fill, fill, 0)
+    return child
+
+
+def style(widget, name):
+    widget.get_style_context().add_class(name)
+    return widget
+
+
+def label(title, css="muted", wrap=False):
+    item = Gtk.Label(label=title, xalign=0, wrap=wrap)
+    if wrap:
+        item.set_max_width_chars(32)
+        item.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    elif css != "key":
+        item.set_ellipsize(Pango.EllipsizeMode.END)
+    return style(item, css)
+
+
+def glyph(name, size=18):
+    theme = Gtk.IconTheme.get_default()
+    if not theme.has_icon(name):
+        name = "go-next-symbolic"
+    icon = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.BUTTON)
+    icon.set_pixel_size(size)
+    return icon
+
+
+def button(title, action, icon=None, css="action"):
+    item = style(Gtk.Button(), css)
+    content = row(10)
+    if icon:
+        pack(content, glyph(icon))
+    if title:
+        pack(content, label(title, "caption"), True)
+    item.add(content)
+    item.get_accessible().set_name(title)
+    item.connect("clicked", lambda _: action())
+    return item
+
+
+def grid(box, columns, items):
+    g = Gtk.Grid(column_homogeneous=True, column_spacing=10, row_spacing=10)
+    for i, item in enumerate(items):
+        g.attach(item, i % columns, i // columns, 1, 1)
+    return pack(box, g)
+
+
+def mesh(_, cr, accent):
+    """A static wireframe drawn in device pixels only on expose."""
+    w, h = _.get_allocated_width(), _.get_allocated_height()
+    color = Gdk.RGBA()
+    color.parse(accent)
+    def ink(alpha):
+        cr.set_source_rgba(color.red, color.green, color.blue, alpha)
+    cr.set_line_width(1)
+    for x in range(0, w, 16):
+        for y in range(10, h, 16):
+            cr.rectangle(x, y, 1, 1)
+    ink(.22)
+    cr.fill()
+    # perspective grid folded around two peaks
+    def point(i, j):
+        x = i / 32
+        y = j / 17
+        rise = (.58 * math.exp(-((x - .57 + y*.18) ** 2 * 54 + (y-.42)**2*10))
+                + .30 * math.exp(-((x - .83) ** 2 * 64 + (y-.72)**2*9)))
+        return w * (x + y*(x-.52)*.36), h * (.41 + y*.53 - rise + .045*math.cos(14*x+4*y))
+    for j in range(17):
+        for i in range(32):
+            cr.move_to(*point(i, j))
+            for p in ((i+1, j), (i+1, j+1), (i, j+1)):
+                cr.line_to(*point(*p))
+            cr.close_path()
+            cr.set_source_rgba(.05, .045, .055, .74)
+            cr.fill_preserve()
+            ink(min(1, i/9) * (.35 + .43*math.exp(-((i-16)**2/40 + (j-8)**2/26))))
+            cr.stroke()
+    for p in ((15, 7), (26, 12), (6, 15)):
+        x, y = point(*p)
+        for radius, alpha in ((10, .14), (4, .4), (2.5, 1)):
+            ink(alpha)
+            cr.arc(x, y, radius, 0, 2*math.pi)
+            cr.fill()
+    return False
+
+
+class Desktop:
+    def __init__(self):
+        self.window = Gtk.Window(title="MeshTor")
+        self.window.set_role("MeshHome")
+        self.window.set_decorated(False)
+        screen = self.window.get_screen()
+        self.width = min(1030, screen.get_width()-18)
+        self.height = min(620, screen.get_height()-60)
+        self.compact = self.width < 900 or self.height < 600
+        self.window.set_default_size(self.width, self.height)
+        self.window.set_position(Gtk.WindowPosition.CENTER)
+        self.window.connect("delete-event", self.minimize)
+        self.window.connect("key-press-event", self.keys)
+        self.pool = ThreadPoolExecutor(max_workers=2)
+        self.source = Indicator()
+        self.info = {}
+        self.indicator_pending = False
+        self.theme = None
+        self.page = ""
+        self.first = None
+        self.prefs = appearance.access()
+        self.css = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_screen(screen, self.css, 700)
+        self.apply(appearance.read())
+        frame = row(0)
+        self.window.add(frame)
+        self.rail = rail = pack(frame, style(column(3), "rail"))
+        rail.set_size_request(149 if self.compact else 182, -1)
+        brand = pack(rail, style(row(8), "brand"))
+        self.logo = pack(brand, Gtk.Image())
+        self.icon()
+        pack(brand, label("MESHTOR", "brandname"), True)
+        self.nav = {}
+        for name, icon in NAV:
+            self.nav[name] = pack(rail, button(name, lambda n=name: self.go(n), icon, "nav"))
+        pack(rail, column(), True)
+        pack(rail, button("Wi-Fi", lambda: self.term("wifi"), "network-wireless-symbolic", "nav"))
+        if INSTALLED:
+            pack(rail, button("Lock", lambda: self.run("xset", "s", "activate"), "system-lock-screen-symbolic", "nav"))
+        pack(rail, button("Shut down", self.power, "system-shutdown-symbolic", "nav"))
+        main = pack(frame, column(0), True)
+        bar = pack(main, style(row(12), "top"))
+        self.location = pack(bar, label("Home", "heading"))
+        self.location.set_size_request(102 if self.compact else 150, -1)
+        self.search = pack(bar, Gtk.SearchEntry(), True)
+        self.search.set_width_chars(13)
+        self.search.set_placeholder_text("Search apps     Ctrl+K")
+        self.search.get_accessible().set_name("Search applications")
+        self.search.connect("search-changed", self.filter)
+        self.search.connect("activate", self.open_first)
+        self.search.connect("stop-search", lambda *_: self.go("Home"))
+        minimize = pack(bar, button("", self.minimize, "window-minimize-symbolic", "nav"))
+        minimize.set_tooltip_text("Minimize   ·   Super+Space to return")
+        minimize.get_accessible().set_name("Minimize")
+        self.scroll = pack(main, Gtk.ScrolledWindow(), True)
+        self.scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        self.content = column(12)
+        self.content.set_margin_start(16 if self.compact else 24)
+        self.content.set_margin_end(16 if self.compact else 24)
+        self.content.set_margin_bottom(16)
+        self.scroll.add(self.content)
+        self.scroll.get_child().set_focus_vadjustment(self.scroll.get_vadjustment())
+        self.status = pack(main, style(row(10), "footer"))
+        pack(self.status, label("ENCRYPTED DISK   ·   UNLOCKED" if INSTALLED else
+                                "OWNER   ·   LIVE" if OWNER else "LIVE SESSION", "key"), True)
+        self.indicator = pack(self.status, label("Starting", "muted"))
+        self.apps = None
+        self.monitor = Gio.AppInfoMonitor.get()
+        self.monitor.connect("changed", self.refresh)
+        self.go("Home")
+        screen.connect("size-changed", self.resolution)
+        self.window.show_all()
+        self.shortcuts[0].grab_focus()
+        self.poll()
+        GLib.timeout_add(1100, self.poll)
+
+    def resolution(self, screen):
+        # Keep in-progress forms, verification jobs and selections intact.
+        self.width = min(1030, screen.get_width() - 18)
+        self.height = min(620, screen.get_height() - 60)
+        self.compact = self.width < 900 or self.height < 600
+        self.rail.set_size_request(149 if self.compact else 182, -1)
+        self.location.set_size_request(102 if self.compact else 150, -1)
+        self.content.set_margin_start(16 if self.compact else 24)
+        self.content.set_margin_end(16 if self.compact else 24)
+        self.apply(self.theme)
+        if self.page == "Home":
+            self.go("Home")
+        self.window.resize(self.width, self.height)
+        self.window.move((screen.get_width()-self.width)//2,
+                         max(0, (screen.get_height()-self.height)//2 - 15))
+
+    def apply(self, name):
+        self.theme = name
+        large, contrast = self.prefs
+        if contrast:
+            colors = ("#000000", "#080808", "#151515", "#f6f6f6", "#ffe151", "#ffffff", "#ffffff")
+        elif name == "Standard":
+            colors = ("#09141e", "#10212f", "#162f3e", "#254250", "#72edc2", "#f1faff", "#aec9dc")
+        else:
+            colors = ("#100d10", "#1b1518", "#2c1c1d", "#3c2929", "#ff8039", "#fff1e3", "#c9b7b1")
+        bg, panel, raised, edge, self.accent, fg, soft = colors
+        accent = self.accent
+        size = (15 if self.compact else 17) if large else (12 if self.compact else 14)
+        pad = 7 if self.compact else 11
+        font = "Chakra Petch" if name == "0rcus" else "DejaVu Sans"
+        if hasattr(self, "rail"):
+            self.rail.set_size_request((170 if self.compact else 210) if large else
+                                       (149 if self.compact else 182), -1)
+        self.css.load_from_data(f"""
+        window, viewport {{background:{bg};color:{fg};}}
+        * {{font: {size}px 'DejaVu Sans'; text-shadow:none;}}
+        .rail {{background:{panel}; padding:{pad}px; border-right:1px solid {edge};}}
+        .brand {{padding:10px 3px 19px;}}
+        .brandname {{font:bold {14 if self.compact else 17}px '{font}'; color:{fg};letter-spacing:1px;}}
+        .top {{padding:{pad+5}px {pad*2}px;}}
+        entry {{background:{panel};color:{fg};border:1px solid {edge};border-radius:7px;min-height:32px;}}
+        entry:focus {{border-color:{accent};box-shadow:none;}}
+        .footer {{padding:10px 22px;border-top:1px solid {edge};}}
+        button {{background:{panel};color:{fg};border:1px solid {edge};padding:{pad}px;
+                 border-radius:7px; box-shadow:none; transition:background 80ms ease-out;}}
+        button.nav {{border-color:transparent; background:transparent;color:{soft};}}
+        button.nav.active {{color:{accent};background:{raised};border-color:{edge};}}
+        button.nav.active label {{font-weight:bold;}}
+        button.action image, .key, button.tile image {{color:{accent};}}
+        .muted {{color:{soft};}}
+        button:hover {{color:{fg}; background:{raised};border-color:{accent};}}
+        button:active {{background:{edge};}}
+        button:focus, checkbutton:focus {{outline:2px solid {accent};outline-offset:-3px;}}
+        .hero {{background:{panel};border:1px solid {edge}; border-radius:10px;}}
+        .heading {{font:bold {size+6}px '{font}';color:{fg};}}
+        .title {{font:bold {size+(10 if self.compact else 18)}px '{font}';color:{fg};}}
+        .key {{font:bold {max(11,size-2)}px 'DejaVu Sans';letter-spacing:1px;}}
+        .block {{font:bold {size+1}px 'DejaVu Sans';color:{fg};}}
+        .fine {{font:{max(11,size-1)}px 'DejaVu Sans';color:{soft};}}
+        button.primary {{background:{accent};border-color:{accent};color:#0b080a;}}
+        button.primary:focus {{outline-color:#101010;}}
+        button.primary:hover {{background:{fg};}}
+        button.primary label {{font-weight:bold;}}
+        button.tile {{padding:{pad+4}px;}}
+        """.encode())
+        if hasattr(self, "logo"):
+            self.icon()
+            self.window.queue_draw()
+
+    def icon(self):
+        path = "/usr/share/pixmaps/meshtor" + ("-standard" if self.theme == "Standard" else "") + ".png"
+        self.window.set_icon_from_file(path)
+        size = 26 if self.compact else 32
+        self.logo.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(path, size, size))
+
+    def later(self, job, ready):
+        def done(result):
+            if not result.cancelled():
+                GLib.idle_add(ready, result.result())
+        self.pool.submit(job).add_done_callback(done)
+
+    def poll(self):
+        name = appearance.read()
+        if name != self.theme:
+            self.apply(name)
+        if not self.indicator_pending:
+            self.indicator_pending = True
+            self.later(self.source.read, self.update)
+        return True
+
+    def update(self, data):
+        self.indicator_pending = False
+        if data != self.info:
+            self.info = data
+            self.connection()
+
+    def connection(self):
+        n = self.info.get("peers", 0)
+        ready = self.info.get("connected")
+        private = self.info.get("private")
+        web = self.info.get("web")
+        title = ("Private Internet" if private else "Local mesh" if OFFLINE else
+                 "Private mode" if PRIVATE else "Global mesh")
+        peers = f"{n} direct peer" + ("" if n == 1 else "s")
+        if OFFLINE:
+            flag, note = "LAN ONLY", "Nearby peers can see your local IP."
+        elif not ready:
+            flag, note = "CONNECTING", "Waiting for Tor. Direct access is blocked."
+        elif not web:
+            flag, note = "WEB OFF", "This Internet allows peer traffic only."
+        else:
+            flag = "TOR READY"
+            note = "Web access is ready." if n else "Browse now while peers connect."
+        self.indicator.set_text(f"{peers}    ·    {flag}")
+        if self.page == "Home":
+            self.network.set_text(title)
+            self.detail.set_text(note)
+            self.flag.set_text(flag + ("   ·   " if self.compact else "     ·     ") + peers.upper())
+
+    def message(self, title, text, confirm=False):
+        dialog = Gtk.MessageDialog(transient_for=self.window, modal=True,
+                                   message_type=Gtk.MessageType.QUESTION if confirm else Gtk.MessageType.INFO,
+                                   buttons=Gtk.ButtonsType.YES_NO if confirm else Gtk.ButtonsType.OK,
+                                   text=title)
+        dialog.format_secondary_text(text)
+        if confirm:
+            dialog.set_default_response(Gtk.ResponseType.NO)
+        result = dialog.run()
+        dialog.destroy()
+        return result == Gtk.ResponseType.YES
+
+    def power(self):
+        if self.message("Shut down?", "Shut down to lock the encrypted disk." if INSTALLED else
+                        "Files, apps and settings in this live session will be lost.", True):
+            self.run("systemctl", "poweroff")
+
+    def minimize(self, *_):
+        self.window.iconify()
+        return True
+
+    def run(self, *args):
+        try:
+            subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            self.message("Unable to open", "Check that this program is installed.")
+
+    def term(self, *cmd):
+        self.run("xfce4-terminal", "--disable-server", *(["--execute", *cmd] if cmd else []))
+
+    def keys(self, _, event):
+        name = Gdk.keyval_name(event.keyval)
+        if event.state & Gdk.ModifierType.CONTROL_MASK:
+            if name == "l":
+                self.run("/usr/local/bin/web", "--focus-address")
+            elif name in ("k", "f"):
+                self.search.grab_focus()
+                self.search.select_region(0, -1)
+            elif name == "Return":
+                self.term()
+            else:
+                return False
+        elif name == "Escape":
+            self.go("Home")
+            self.shortcuts[0].grab_focus()
+        elif self.page == "Home" and not self.search.is_focus() and name in tuple("123456"):
+            self.shortcuts[int(name)-1].clicked()
+        elif name == "F1":
+            self.go("Privacy")
+        else:
+            return False
+        return True
+
+    def go(self, page, searching=False):
+        self.page = page
+        self.first = None
+        self.location.set_text(page)
+        if not searching:
+            self.search.set_text("")
+        for name, item in self.nav.items():
+            ctx = item.get_style_context()
+            (ctx.add_class if name == page else ctx.remove_class)("active")
+        for item in self.content.get_children():
+            item.destroy()
+        {"Home": self.home, "Applications": self.applications, "Studio": self.studio,
+         "Settings": self.settings, "Privacy": self.privacy, "Software": self.software}[page]()
+        self.content.show_all()
+        self.scroll.get_vadjustment().set_value(0)
+
+    def tile(self, name, note, icon, fn, index=0):
+        tile = style(Gtk.Button(), "tile")
+        box = column(5)
+        tile.add(box)
+        top = pack(box, row(6))
+        pack(top, glyph(icon, 21 if self.compact else 24))
+        pack(top, row(), True)
+        pack(top, label(f"0{index}", "key"))
+        pack(box, label(name, "block"))
+        if not self.compact:
+            pack(box, label(note, "fine"))
+        if self.compact:
+            tile.set_tooltip_text(note)
+        tile.get_accessible().set_name(f"{name}, {note}, shortcut {index}")
+        tile.connect("clicked", lambda *_: fn())
+        return tile
+
+    def home(self):
+        banner = pack(self.content, style(row(0), "hero"))
+        heading = pack(banner, column(5), True)
+        heading.set_margin_start(14 if self.compact else 22)
+        heading.set_margin_top(13 if self.compact else 21)
+        heading.set_margin_bottom(heading.get_margin_top())
+        self.flag = pack(heading, label("", "key"))
+        self.network = pack(heading, label("", "title"))
+        self.detail = pack(heading, label("", "fine", True))
+        scene = Gtk.DrawingArea()
+        scene.set_size_request(int(self.width * (.235 if self.compact else .30)), 100 if self.compact else 142)
+        scene.connect("draw", lambda area, cr: mesh(area, cr, self.accent))
+        pack(banner, scene)
+        self.connection()
+        pack(self.content, label("QUICK LAUNCH", "key"))
+        options = [
+            ("Internets", "Web and onion sites", "web-browser-symbolic", lambda: self.run("web")),
+            (("Notes", "Local text editor", "document-edit-symbolic", lambda: self.run("mousepad")) if OFFLINE else
+             ("Chat", "Rooms and messages", "mail-message-new-symbolic", lambda: self.run("chat"))),
+            ("Games", "Arcade and puzzles", "applications-games-symbolic", lambda: self.run("games")),
+            (("Network", "Wi-Fi or Ethernet", "network-wired-symbolic", lambda: self.term("wifi")) if OFFLINE else
+             ("Friends", "Private groups", "system-users-symbolic", lambda: self.run("friends"))),
+            ("Files", "Home and downloads", "folder-symbolic", lambda: self.run("pcmanfm", str(HOME))),
+            ("Tools", "Share and manage", "applications-utilities-symbolic", lambda: self.run("tools"))]
+        self.shortcuts = [self.tile(*item, index=i) for i, item in enumerate(options, 1)]
+        grid(self.content, 3, self.shortcuts)
+        grid(self.content, 3, [button("Terminal", self.term, "utilities-terminal-symbolic"),
+                               button("Editor", lambda: self.run("geany"), "document-edit-symbolic"),
+                               button("New project", lambda: self.go("Studio"), "list-add-symbolic", "primary")])
+
+    def refresh(self, *_):
+        self.apps = None
+        if self.page in ("Applications", "Software"):
+            self.go(self.page, True)
+
+    def filter(self, entry):
+        if entry.get_text() or self.page == "Applications":
+            self.go("Applications", True)
+
+    def open_first(self, *_):
+        # A key press can precede SearchEntry's delayed search-changed event.
+        if self.search.get_text():
+            self.go("Applications", True)
+            if self.first:
+                self.first()
+
+    def launch_app(self, app):
+        try:
+            app.launch([], Gdk.Display.get_default().get_app_launch_context())
+        except GLib.Error:
+            self.message("Could not launch", "Check the application and its installed packages.")
+
+    def applications(self):
+        if self.apps is None:
+            self.apps = sorted([a for a in Gio.AppInfo.get_all() if a.should_show()
+                                and a.get_id() not in ("meshtor.desktop", "tint2.desktop", "openbox.desktop")],
+                               key=lambda a: a.get_display_name().casefold())
+        q = self.search.get_text().strip().casefold()
+        pack(self.content, label("Installed apps     ·     Enter opens the first result", "fine", True))
+        items = []
+        for title, command, icon in [
+            ("MeshTor Web", ["web"], "web-browser-symbolic"),
+            ("Terminal", ["xfce4-terminal"], "utilities-terminal-symbolic"),
+            ("Games", ["games"], "applications-games-symbolic"),
+            ("Orbit catch", ORBIT, "media-playback-start-symbolic"),
+            ("Files", ["pcmanfm", str(HOME)], "folder-symbolic"),
+            ("Tools", ["tools"], "applications-utilities-symbolic"),
+            *((("Chat", ["chat"], "mail-message-new-symbolic"),
+               ("Friends", ["friends"], "system-users-symbolic")) if not OFFLINE else ())]:
+            if q in title.casefold():
+                items.append((title, lambda c=command: self.run(*c), icon))
+        for app in self.apps:
+            name = app.get_display_name()
+            app_id = app.get_id() or ""
+            if app_id.startswith("sgt-") and not q:
+                continue
+            if app_id in ("meshtor-web.desktop", "xfce4-terminal.desktop"):
+                continue
+            if q in f"{name} {app.get_executable()} {app.get_description() or ''}".casefold():
+                items.append((name, lambda a=app: self.launch_app(a), None))
+        items.sort(key=lambda item: not item[0].casefold().startswith(q))
+        if not items:
+            pack(self.content, label("No matching apps. Open Software to add more."))
+            return
+        self.first = items[0][1]
+        buttons = []
+        for name, fn, icon in items:
+            b = button(name, fn, icon or "application-x-executable-symbolic")
+            b.set_tooltip_text(name)
+            buttons.append(b)
+        grid(self.content, 2 if self.compact else 3, buttons)
+
+    def studio(self):
+        pack(self.content, label("Create a local project", "heading"))
+        pack(self.content, label("Save in ~/Projects. Open the source in Geany and a terminal in the new folder.", wrap=True))
+        form = pack(self.content, row())
+        name = pack(form, Gtk.Entry(), True)
+        name.set_placeholder_text("Project name")
+        name.set_width_chars(10)
+        name.set_max_length(40)
+        name.get_accessible().set_name("Project name")
+        choice = pack(form, Gtk.ComboBoxText())
+        choice.get_accessible().set_name("Starter")
+        for key, (title, _, _) in TEMPLATES.items():
+            choice.append(key, title)
+        choice.set_active(0)
+        instruction = label("", "key", True)
+
+        def hint(*_):
+            command = TEMPLATES[choice.get_active_id()][2]
+            instruction.set_text("RUN IN TERMINAL     " + command)
+
+        def create(*_):
+            try:
+                file = create_project(PROJECTS, name.get_text(), choice.get_active_id())
+            except FileExistsError:
+                self.message("Name already in use", "Choose a new project name. Existing files were left alone.")
+            except ValueError as e:
+                self.message("Project name", str(e))
+            except OSError:
+                self.message("Could not save", "Check the Projects folder and available disk space.")
+            else:
+                self.run("xfce4-terminal", "--working-directory=" + str(file.parent))
+                self.run("geany", str(file))
+                name.set_text("")
+        choice.connect("changed", hint)
+        name.connect("activate", create)
+        pack(form, button("Create", create, "list-add-symbolic", "primary"))
+        pack(self.content, instruction)
+        hint()
+        pack(self.content, label("TOOLS", "key"))
+        grid(self.content, 2, [
+            button("Projects", self.open_projects, "folder-symbolic"),
+            button("Python console", lambda: self.term("python3"), "utilities-terminal-symbolic"),
+            button("Geany", lambda: self.run("geany"), "document-edit-symbolic"),
+            button("Terminal", self.term, "utilities-terminal-symbolic"),
+            button("Play Orbit catch", lambda: self.run(*ORBIT), "media-playback-start-symbolic"),
+            button("File integrity", lambda: self.go("Privacy"), "security-high-symbolic")])
+        pack(self.content, label("Python, Git, TinyCC, Make and virtual environments work offline. Choose Integrity lab to practice checking your own files for changes.", wrap=True))
+
+    def open_projects(self):
+        try:
+            PROJECTS.mkdir(mode=0o700, exist_ok=True)
+            self.run("pcmanfm", str(PROJECTS))
+        except OSError:
+            self.message("Projects unavailable", "Check your home directory.")
+
+    def software(self):
+        tip = ("Use your login password to install apps on this encrypted disk." if INSTALLED else
+               "Use the temporary root password. Live apps are lost at shutdown." if OWNER else
+               "To install packages, boot an Owner session or use an encrypted installation. Browse included apps in Applications.")
+        pack(self.content, label(tip, wrap=True))
+        pack(self.content, label("Downloads use Debian’s signed catalog over Tor. Review dependencies and space before approving. External app connections can still be blocked.", "fine", True))
+        controls = pack(self.content, row())
+        pack(controls, button("Debian packages", lambda: self.term("apps"), "system-software-install-symbolic"))
+        pack(controls, button("Refresh", lambda: self.go("Software"), "view-refresh-symbolic"))
+        listing = pack(self.content, column(8))
+        self.listing = listing
+
+        def loaded(available):
+            if self.page != "Software" or listing != self.listing:
+                return
+            items = []
+            for key, (title, note, packages) in PACKS.items():
+                b = style(Gtk.Button(), "tile")
+                box = column(4)
+                b.add(box)
+                pack(box, label(title, "block"))
+                pack(box, label(note, "fine", True))
+                action = "Installed" if key in available else "Review install" if OWNER else "Details"
+                pack(box, label(action, "key"))
+                b.get_accessible().set_name(f"{title}. {note}. {action}")
+                if key in available or not OWNER:
+                    b.connect("clicked", lambda _, t=title, p=packages: self.message(t, "  ".join(p) + "\n\n" + tip))
+                else:
+                    b.connect("clicked", lambda _, k=key: self.term("apps", "--install", k))
+                items.append(b)
+            grid(listing, 2, items)
+            listing.show_all()
+
+        self.later(installed_packs, loaded)
+
+    def privacy(self):
+        pack(self.content, label("Verify a download", "heading"))
+        pack(self.content, label("Compare with a trusted SHA-256 from the publisher. A match alone cannot establish who published it.", wrap=True))
+        reference = pack(self.content, Gtk.Entry())
+        reference.set_placeholder_text("Expected SHA-256 (optional)")
+        reference.get_accessible().set_name("Expected SHA-256")
+        result = Gtk.Entry(editable=False)
+        result.set_placeholder_text("Calculated digest")
+        result.get_accessible().set_name("Calculated digest")
+        control = pack(self.content, row())
+        state = label("")
+        cancel = threading.Event()
+        reference.connect("destroy", lambda _: cancel.set())
+
+        def finish(outcome):
+            if cancel.is_set() and self.page != "Privacy":
+                return
+            if not reference.get_parent():
+                return
+            choose.set_sensitive(True)
+            stop.set_sensitive(False)
+            reference.set_sensitive(True)
+            result.set_text(outcome[0])
+            state.set_text(outcome[1])
+
+        def verify():
+            expected = reference.get_text().strip().lower()
+            if expected and not re.fullmatch("[0-9a-f]{64}", expected):
+                state.set_text("Enter all 64 hexadecimal characters.")
+                return
+            chooser = Gtk.FileChooserDialog(title="Select a local file", transient_for=self.window,
+                                            action=Gtk.FileChooserAction.OPEN)
+            chooser.set_local_only(True)
+            chooser.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Verify", Gtk.ResponseType.OK)
+            filename = chooser.get_filename() if chooser.run() == Gtk.ResponseType.OK else None
+            chooser.destroy()
+            if not filename:
+                return
+            choose.set_sensitive(False)
+            reference.set_sensitive(False)
+            stop.set_sensitive(True)
+            cancel.clear()
+            state.set_text("Reading locally…")
+            result.set_text("")
+
+            def check():
+                last = -1
+
+                def progress(size, total):
+                    nonlocal last
+                    value = 100*size//max(total, 1)
+                    if value != last and not cancel.is_set():
+                        last = value
+                        GLib.idle_add(state.set_text, f"Reading locally   {value}%")
+                try:
+                    computed = digest(filename, cancel, progress)
+                    if not computed:
+                        return "", "Cancelled"
+                    if not expected:
+                        return computed, "Calculated. No comparison."
+                    return computed, "Match" if computed == expected else "Mismatch. Do not use this file."
+                except (OSError, ValueError):
+                    return "", "File unavailable or changed."
+            self.later(check, finish)
+
+        choose = pack(control, button("Choose file", verify, "document-open-symbolic", "primary"))
+        stop = pack(control, button("Cancel", cancel.set))
+        stop.set_sensitive(False)
+        pack(control, state, True)
+        pack(self.content, result)
+        pack(self.content, label("CONNECTIONS", "key"))
+        for text in (
+                "Direct internet access is blocked. Web traffic uses this device’s Tor gateway even with zero peers. Local LAN mode reveals your LAN address to peers.",
+                "Scripts and automatic images start off. Site sessions are isolated. MeshTor Web has fewer fingerprinting defenses than Tor Browser. Logging in can identify you.",
+                "Global chat reaches direct peers. Use private rooms for invited groups. Anyone holding an invitation can join. Use Private boot to disable global discovery.",
+                "Live changes disappear at shutdown. On installed systems, lock the desktop when away. Boot files remain readable."):
+            pack(self.content, label(text, "fine", True))
+
+    def settings(self):
+        pack(self.content, label("Desktop theme", "heading"))
+
+        def theme(name):
+            try:
+                appearance.write(name)
+                self.apply(name)
+                self.go("Settings")
+            except OSError:
+                self.message("Appearance", "Could not save the desktop theme.")
+        grid(self.content, 2, [button(t, lambda n=t: theme(n),
+                                     "object-select-symbolic" if self.theme == t else "preferences-color-symbolic",
+                                     "primary" if self.theme == t else "action") for t in appearance.THEMES])
+        pack(self.content, label("ACCESSIBILITY", "key"))
+        controls = pack(self.content, row())
+
+        def changed(widget, index):
+            prefs = list(self.prefs)
+            prefs[index] = widget.get_active()
+            try:
+                appearance.save_access(*prefs)
+            except OSError:
+                self.message("Accessibility", "Could not save your preference.")
+                return
+            self.prefs = tuple(prefs)
+            self.apply(self.theme)
+
+        for i, title in enumerate(("Larger launcher text", "High contrast launcher")):
+            check = pack(controls, Gtk.CheckButton(label=title), True)
+            check.set_active(self.prefs[i])
+            check.connect("toggled", changed, i)
+        pack(self.content, label("Super+Space shows the launcher. Ctrl+K searches apps. Ctrl+L opens Web. Ctrl+Alt+T opens Terminal. Super+Alt+S toggles speech. Use Ctrl with + or − to zoom in Web.", "fine", True))
+        grid(self.content, 2, [
+            button("Screen reader", lambda: self.run("mesh-speech"), "audio-volume-high-symbolic"),
+            button("Sound", lambda: self.run("pavucontrol"), "audio-card-symbolic"),
+            button("Wi-Fi", lambda: self.term("wifi"), "network-wireless-symbolic"),
+            button("Controller", lambda: self.run("jstest-gtk"), "input-gaming-symbolic"),
+            button("Graphics", lambda: self.term("mesh-graphics"), "video-display-symbolic"),
+            button("Performance", lambda: self.term("htop"), "computer-symbolic")])
+        pack(self.content, label("Use Space to activate a focused control. F1 explains privacy. Press Esc to return home.", "fine", True))
+
+
+def main():
+    GLib.set_prgname("MeshHome")
+    GLib.set_application_name("MeshTor")
+    Gdk.set_program_class("MeshHome")
+    desktop = Desktop()
+    Gtk.main()

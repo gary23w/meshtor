@@ -12,12 +12,34 @@ elif grep -qw meshtor.owner /proc/cmdline; then
     printf 'Changes live in memory until shutdown. Use only trusted packages.\n\n'
     admin() { su --login root --command "$(printf '%q ' "$@")"; }
 else
-    printf 'To add a browser, restart in Owner session and set a temporary root password.\n'
+    printf 'To install software, restart in Owner session and set a temporary root password.\n'
     printf 'Then open Tools > Software > 5. Use an encrypted installation to keep apps.\n'
     printf 'Python, editor, file manager and games are already available.\n'
     read -r -p 'Press Enter to close. ' _
     exit
 fi
+if [[ $# == 2 && $1 == --install ]]; then
+    selected=$(/usr/bin/python3 -I -B /usr/local/lib/meshtor/workbench.py "$2") || exit 2
+    mapfile -t packages <<< "$selected"
+    printf 'Selected Debian packages\n'
+    printf '  %s\n' "${packages[@]}"
+    printf '\nPackages and their dependencies can change this system. Review the list before agreeing.\n'
+    read -r -p 'Refresh the catalog through MeshTor and review installation? [y/N] ' answer || exit 1
+    case "$answer" in
+        y|Y) ;;
+        *) exit 0 ;;
+    esac
+    if admin /usr/local/lib/meshtor/install-pack "$2"; then
+        printf '\nReady. Open Applications for desktop apps or Terminal for command-line tools.\n'
+        result=0
+    else
+        printf '\nInstallation incomplete. Check Tor, available space and your owner credentials.\n'
+        result=1
+    fi
+    read -r -p 'Press Enter to close. ' _
+    exit "$result"
+fi
+if (( $# )); then exit 2; fi
 while true; do
     printf '\n  1   Refresh catalog\n  2   Search packages\n  3   Install one package\n  4   Show memory and storage\n  5   Install Firefox ESR through MeshTor\n  q   Close\n\n'
     read -r -p 'Choose an action   ' action || exit

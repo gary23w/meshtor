@@ -1,0 +1,15 @@
+#!/bin/bash
+# The owner runs this from apps via sudo or su. No setuid or password storage.
+set -eu
+[[ $EUID == 0 && $# == 1 ]] || exit 2
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+selected=$(/usr/bin/python3 -I -B /usr/local/lib/meshtor/workbench.py "$1")
+mapfile -t packages <<< "$selected"
+/usr/bin/apt-get update --error-on=any
+/usr/bin/apt-get --no-remove --simulate install -- "${packages[@]}"
+printf '\nReview the package changes above. Other applications can access your files.\n'
+read -r -p 'Install these packages? [y/N] ' answer
+case "$answer" in
+    y|Y) exec /usr/bin/apt-get --no-remove install -- "${packages[@]}" ;;
+    *) exit 3 ;;
+esac
