@@ -9,6 +9,9 @@ import stat
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from durable import flush_file, sync_folder
+
 # Only the fixed package names below can enter a bundle transaction. APT still
 # authenticates the index and resolves dependencies on the user's machine.
 PACKS = {
@@ -65,6 +68,7 @@ print("A digest is useful only with a trusted reference.")
 def create_project(root, name, kind):
     if kind not in TEMPLATES or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}", name):
         raise ValueError("Use 1–40 letters or numbers. Dashes and underscores can follow the first letter.")
+    first = not root.exists()
     root.mkdir(mode=0o700, exist_ok=True)
     if root.is_symlink() or not root.is_dir():
         raise ValueError("Projects must be a local folder in your home directory.")
@@ -86,6 +90,11 @@ def create_project(root, name, kind):
     for item, text in files.items():
         with (directory / item).open("x", encoding="utf-8") as f:
             f.write(text)
+            flush_file(f)
+    sync_folder(directory)
+    sync_folder(root)
+    if first:
+        sync_folder(root.parent)
     return directory / filename
 
 

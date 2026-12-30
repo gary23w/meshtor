@@ -61,8 +61,8 @@ sed -i -e 's@<name>Clearlooks</name>@<name>MeshTor</name>@' -e 's@<number>4</num
 sed -i '/<keybind key="W-e">/,/<\/keybind>/d; /<\/keyboard>/i\
   <keybind key="W-space"><action name="Execute"><command>wmctrl -x -a MeshHome</command></action></keybind>\
   <keybind key="W-e"><action name="Execute"><command>pcmanfm /home/user</command></action></keybind>\
-  <keybind key="W-A-s"><action name="Execute"><command>mesh-speech</command></action></keybind>\
-  <keybind key="C-A-t"><action name="Execute"><command>xfce4-terminal</command></action></keybind>\
+  <keybind key="W-A-s"><action name="Execute"><command>/usr/local/bin/mesh-speech</command></action></keybind>\
+  <keybind key="C-A-t"><action name="Execute"><command>/usr/bin/xfce4-terminal --disable-server</command></action></keybind>\
   <keybind key="W-b"><action name="Execute"><command>/usr/local/bin/web --focus-address</command></action></keybind>' /etc/xdg/openbox/rc.xml
 # Keep the original theme and a warm, high-contrast variant on the image.
 cp -a /usr/share/themes/MeshTor /usr/share/themes/MeshTorEmber

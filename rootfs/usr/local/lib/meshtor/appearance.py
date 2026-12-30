@@ -1,7 +1,6 @@
 """Local desktop preferences. No peer or browsing state."""
-import os
 from pathlib import Path
-import tempfile
+from durable import save_preference
 
 THEMES = ("0rcus", "Standard")
 
@@ -23,11 +22,7 @@ def read():
 def write(name):
     if name not in THEMES:
         raise ValueError("Unknown theme")
-    config = path()
-    config.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=config.parent, delete=False) as f:
-        f.write((name+"\n").encode("ascii"))
-    os.replace(f.name, config)
+    save_preference(path(), (name + "\n").encode("ascii"))
 
 
 def access():
@@ -42,8 +37,5 @@ def access():
 
 
 def save_access(large, contrast):
-    config = path().with_name("access")
-    config.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=config.parent, delete=False) as f:
-        f.write(bytes([49 if large else 48, 49 if contrast else 48]))
-    os.replace(f.name, config)
+    data = bytes([49 if large else 48, 49 if contrast else 48])
+    save_preference(path().with_name("access"), data)

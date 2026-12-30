@@ -38,6 +38,19 @@ class Workspace(unittest.TestCase):
                     create_project(self.root, kind, kind)
                 self.assertEqual(file.read_text(), "user work")
 
+    def test_save_precedes_confirmation(self):
+        with patch("appearance.path", return_value=self.root / "appearance"):
+            appearance.write("Standard")
+            with patch("durable.os.fsync", side_effect=OSError("storage error")):
+                with self.assertRaises(OSError):
+                    appearance.write("0rcus")
+                with self.assertRaises(OSError):
+                    create_project(self.root, "failed", "c")
+            self.assertEqual(appearance.read(), "Standard")
+        with patch("durable.os.fsync", wraps=os.fsync) as sync:
+            create_project(self.root / "Projects", "first", "python")
+            self.assertEqual(sync.call_count, 5)
+
     def test_paths(self):
         for text in ("", ".", "..", ".secrets", "/tmp", "x/y", "a b", "a\n", "z"*41, "-x", "x;true"):
             with self.subTest(text=text), self.assertRaises(ValueError):
@@ -93,6 +106,9 @@ class Workspace(unittest.TestCase):
                                 capture_output=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(result.stdout)
+        valid = subprocess.check_output([sys.executable, "-I", "-B", LIB / "workbench.py", "lint"],
+                                        text=True)
+        self.assertEqual(valid, "shellcheck\n")
 
     def test_local_access_preferences(self):
         with patch("appearance.path", return_value=self.root / "appearance"):

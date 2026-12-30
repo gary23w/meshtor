@@ -518,18 +518,33 @@ class Desktop:
             instruction.set_text("RUN IN TERMINAL     " + command)
 
         def create(*_):
-            try:
-                file = create_project(PROJECTS, name.get_text(), choice.get_active_id())
-            except FileExistsError:
-                self.message("Name already in use", "Choose a new project name. Existing files were left alone.")
-            except ValueError as e:
-                self.message("Project name", str(e))
-            except OSError:
-                self.message("Could not save", "Check the Projects folder and available disk space.")
-            else:
-                self.run("xfce4-terminal", "--working-directory=" + str(file.parent))
-                self.run("geany", str(file))
-                name.set_text("")
+            title, kind = name.get_text(), choice.get_active_id()
+            form.set_sensitive(False)
+            instruction.set_text("Saving project…")
+
+            def save():
+                try:
+                    return create_project(PROJECTS, title, kind)
+                except (OSError, ValueError) as e:
+                    return e
+
+            def opened(result):
+                if form.get_parent():
+                    form.set_sensitive(True)
+                    hint()
+                if isinstance(result, FileExistsError):
+                    self.message("Name already in use", "Choose a new project name. Existing files were left alone.")
+                elif isinstance(result, ValueError):
+                    self.message("Project name", str(result))
+                elif isinstance(result, OSError):
+                    self.message("Could not save", "Check the Projects folder and available disk space.")
+                else:
+                    self.run("xfce4-terminal", "--working-directory=" + str(result.parent))
+                    self.run("geany", str(result))
+                    if form.get_parent():
+                        name.set_text("")
+            self.later(save, opened)
+
         choice.connect("changed", hint)
         name.connect("activate", create)
         pack(form, button("Create", create, "list-add-symbolic", "primary"))
