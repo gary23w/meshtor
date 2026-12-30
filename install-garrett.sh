@@ -4,8 +4,8 @@ set -euo pipefail
 root=${1:?missing image root}
 test "$root" = root
 test -d "$root/usr/local/bin" && test ! -e "$root/opt/agent-garrett"
-version=1.1.77
-digest=364a8f10d457bdcf955811beb6e97cac229231a9e13c8737cfe6504a0521ebae
+version=1.1.78
+digest=e9d5a896f0b1ba579f1fa0747c7e4bdda64c38a8d530eecb361e23d172721211
 if [[ -n "${GARRETT_ARCHIVE:-}" ]];then
     archive=$GARRETT_ARCHIVE
 else

@@ -45,10 +45,12 @@ def check(env):
     def tool(name, action, **args):
         nonlocal stage
         stage = action
-        # The authenticated direct-tool API accepts mcp_call. Chat resolves
-        # plug_meshtor_* via its own registry, checked separately above.
-        job = dict(server="meshtor", tool=name, args=dict(action=action, **args))
-        value = call("chat/tool", dict(tool="mcp_call", args=json.dumps(job)))["result"]
+        # Exercise the session-bound tools that the chat agent actually uses.
+        value = call("chat/tool", dict(tool="plug_meshtor_" + name,
+                                       args=json.dumps(dict(action=action, **args))))["result"]
+        if "control is off" in value and value.startswith("("):
+            report("refused", action)
+            return {"error": value}
         data = json.loads(value)
         result = json.loads(data["content"][0]["text"])
         if result.get("error"):
@@ -173,10 +175,6 @@ success = False
 with tempfile.TemporaryDirectory(dir=os.environ["XDG_RUNTIME_DIR"]) as td:
     root = Path(td)
     prepare(root / "data")
-    # This app-discovery fixture is local to the disposable profile.
-    (root / ".vscode").mkdir()
-    command = dict(command="/usr/bin/python3", args=["-I", "-B", "/usr/local/lib/meshtor/garrett_tools.py"])
-    (root / ".vscode/mcp.json").write_text(json.dumps({"servers": {"meshtor": command}}))
     channel = root / "desktop"
     session = Session(channel, Editor(channel, root / "Projects"))
     threading.Thread(target=exercise, daemon=True).start()
