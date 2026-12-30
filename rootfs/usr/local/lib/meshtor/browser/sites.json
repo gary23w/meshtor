@@ -2,8 +2,8 @@
   {
     "name": "DuckDuckGo",
     "category": "Search",
-    "description": "Web search",
-    "url": "https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/",
+    "description": "Lightweight web search",
+    "url": "https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/lite/",
     "source": "https://archive.torproject.org/websites/lists.torproject.org/pipermail/tor-commits/2021-July/223666.html"
   },
   {

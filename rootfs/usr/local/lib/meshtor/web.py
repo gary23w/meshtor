@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 import sys
 import subprocess
 
@@ -29,6 +29,22 @@ def start_sites():
     return {name: address(sites[name]["url"]) for name in ("DuckDuckGo", "The Guardian", "Tor Project")}
 
 
+# Use DuckDuckGo's server-rendered form on its exact v3 service. The full
+# search shell can finish loading without ever rendering search results.
+SEARCH_PAGE = start_sites()["DuckDuckGo"]
+
+
+def navigation_address(text):
+    """Upgrade the old built-in bookmark and search URLs, preserving exact query bytes."""
+    target = address(text, typed=True)
+    parts = urlsplit(target)
+    if (parts.hostname == urlsplit(SEARCH_PAGE).hostname and parts.path in ("", "/")
+            and not parts.fragment and (not parts.query or (
+                parts.query.startswith("q=") and "&" not in parts.query))):
+        return SEARCH_PAGE + ("?" + parts.query if parts.query else "")
+    return target
+
+
 def search_link(terms):
     # An explicit Search action is required. Never pass failed URLs, local
     # filenames or credentials to a search engine as an automatic fallback.
@@ -36,7 +52,7 @@ def search_link(terms):
     if (not query or len(query) > 256 or any(ch in query for ch in "/\\@:#?=&")
             or "." in query.split()[0] or not query.isprintable()):
         return None
-    return start_sites()["DuckDuckGo"] + "?" + urlencode({"q": query})
+    return SEARCH_PAGE + "?" + urlencode({"q": query})
 
 
 # Native WebKit feature flags. Keep page JavaScript out of the protection layer.
@@ -71,7 +87,7 @@ blockquote { border-inline-start: .25rem solid #ff8039; margin: 1rem 0; padding-
 """
 
 
-def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=False, *, account=None):
+def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=False, *, account=None, simple=False):
     if not local and not proxy_uri:
         raise RuntimeError("No private site route")
     # Never share the portal's loopback exception, renderer or script bridge.
@@ -122,7 +138,8 @@ def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=F
             if feature.get_identifier() in BLOCKED_FEATURES:
                 settings.set_feature_enabled(feature, False)
         view = WK.WebView(web_context=context, settings=settings,
-                          default_content_security_policy=site_policy(scripts, reading, third_party, account=account))
+                          default_content_security_policy=site_policy(scripts, reading, third_party,
+                                                                      account=account, simple=simple))
         if reading:
             sheet = WK.UserStyleSheet.new(READ_CSS, WK.UserContentInjectedFrames.TOP_FRAME,
                                           WK.UserStyleLevel.USER, None, None)
@@ -165,6 +182,7 @@ class Browser:
         self.reading = False
         self.hops = 0
         self.requested = None
+        self.submitted_get = self.retry_route = False
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.palette = None
         self.box = box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -681,7 +699,7 @@ class Browser:
     def enter(self, entry):
         text = entry.get_text()
         if not (self.tabs and self.tabs.managed) and search_link(text):
-            self.tell("Search these words on DuckDuckGo’s onion site?")
+            self.tell("Search these words on DuckDuckGo Lite over Tor?")
             self.search_button.show()
             return
         self.submit(text)
@@ -703,7 +721,7 @@ class Browser:
     def hold(self, text):
         self.cancel_initial()
         try:
-            target = address(text, typed=True)
+            target = navigation_address(text)
         except ValueError as error:
             self.tell(str(error))
             return
@@ -801,7 +819,7 @@ class Browser:
         if text == HOME:
             return self.home()
         try:
-            target = address(text, typed=True)
+            target = navigation_address(text)
             scope = site_key(target)
         except ValueError as error:
             self.tell(str(error))
@@ -811,9 +829,14 @@ class Browser:
             return
         self.hops = hops
         self.tell()
-        if self.site and self.scope == scope and not reset and not self.pending and self.site.get_uri():
+        if (self.site and self.scope == scope and not reset and not self.pending
+                and not self.retry_route and self.site.get_uri()):
             self.load(target)
             return
+        # A user retry gets a fresh lease with confirmed stream setup.
+        # Do not penalize the initial public HTTPS visit or a different site.
+        confirm = (target == self.requested and scope[0] == "https" and not scope[1].endswith(".onion")
+                   and (self.retry_route or (reset and self.submitted_get)))
         self.drop_site()
         self.clock_start = GLib.get_monotonic_time()
         if self.entry.get_text() != target:
@@ -824,7 +847,7 @@ class Browser:
         # Only start the submitted origin. Editing, opening a blank tab or
         # looking through the library must never generate network traffic.
         self.pending = self.pool.submit(site_route, self.generation, scope[1], scripts and self.third_party,
-                                        443 if scope[0] == "https" else 80)
+                                        443 if scope[0] == "https" else 80, confirm=confirm)
         self.update()
         self.pending.add_done_callback(
             lambda result: GLib.idle_add(self.ready, result, target, scope, scripts))
@@ -855,6 +878,7 @@ class Browser:
             self.clock_start = GLib.get_monotonic_time()
             self.first_document = self.page_finished = None
         self.requested = target
+        self.submitted_get, self.retry_route = True, False
         # Tor may take seconds. Leave a newly edited address and its cursor
         # alone when an earlier submission is finally ready to load.
         editing = self.entry.is_focus() and self.entry.get_text() != target
@@ -889,6 +913,7 @@ class Browser:
             if reply == b"E" and self.site:
                 self.clear_wait()
                 self.requested = target
+                self.retry_route = True
                 self.tell("Couldn’t reach this site. Check the address or try again.", retry=True)
                 self.update()
                 return True
@@ -933,6 +958,7 @@ class Browser:
             old.stop_loading()
             old.destroy()
         self.scripts, self.scope, self.requested = False, None, None
+        self.submitted_get = self.retry_route = False
 
     def close(self, *_):
         if self.closed:
@@ -1010,10 +1036,10 @@ class Browser:
         self.cancel_initial()
         self.tell()
         if self.site:
-            # WebKit can clear the URI when an onion connection fails before
-            # commit. Retry only the address explicitly opened in this group.
-            if not self.site.get_uri() and self.requested:
-                self.open(self.requested, reset=True)
+            # A failed first navigation may leave a stale URI in WebKit.
+            # Only this user gesture can retry it, on a fresh isolated route.
+            if self.requested and (self.retry_route or self.submitted_get and not self.site.get_uri()):
+                self.open(self.requested, reset=True, scripts=self.scripts)
             else:
                 self.site.reload()
         elif not self.pending and self.portal:
@@ -1034,6 +1060,8 @@ class Browser:
             if view == self.site:
                 if event == WK.LoadEvent.STARTED:
                     self.link_list = (None, None, [])
+                if event in (WK.LoadEvent.REDIRECTED, WK.LoadEvent.COMMITTED):
+                    self.submitted_get = False
                 if event in (WK.LoadEvent.COMMITTED, WK.LoadEvent.FINISHED):
                     self.clear_wait()
                 if event == WK.LoadEvent.COMMITTED:
@@ -1043,6 +1071,7 @@ class Browser:
                     self.clock_start, self.first_document, self.page_finished = now, None, None
                 elif event == WK.LoadEvent.COMMITTED:
                     self.requested = view.get_uri()
+                    self.retry_route = False
                     self.first_document = now
                 elif event == WK.LoadEvent.FINISHED and self.first_document:
                     self.page_finished = now
@@ -1058,6 +1087,8 @@ class Browser:
     def failed(self, view, event, uri, error):
         if view == self.current() and not error.matches(WK.network_error_quark(), WK.NetworkError.CANCELLED):
             self.clear_wait()
+            if view == self.site and self.submitted_get and event == WK.LoadEvent.STARTED:
+                self.retry_route = True
             if error.matches(WK.network_error_quark(), WK.NetworkError.FAILED):
                 self.tell("Couldn’t load the page. Check the site address and your connection.", retry=True)
             else:

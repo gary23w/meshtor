@@ -89,7 +89,9 @@ def verification_frame(uri):
         return False
 
 
-def site_policy(scripts, reading=False, third_party=True, *, account=None):
+def site_policy(scripts, reading=False, third_party=True, *, account=None, simple=False):
+    if simple and account != GARRETT:
+        raise ValueError("Simple view is limited to Garrett sign-in")
     if account is not None and (account not in (GARRETT, DASH) or not scripts or third_party or reading):
         raise ValueError("Invalid account policy")
     if reading:
@@ -108,6 +110,9 @@ def site_policy(scripts, reading=False, third_party=True, *, account=None):
         forms += " " + RETURNS[account]
     if account is not None or (scripts and third_party):
         frames = WIDGET
+    # On an explicit lightweight restart, omit the provider's render-blocking
+    # stylesheets. Scripts, verification frames and forms keep the same rules.
+    styles = WIDGET if simple else sources
     script = sources + " 'unsafe-inline'" if scripts else "'none'"
     media = sources + " blob:" if scripts else "'none'"
     connect = sources if scripts else "'none'"
@@ -116,12 +121,12 @@ def site_policy(scripts, reading=False, third_party=True, *, account=None):
     return (
         f"default-src 'none'; base-uri 'self'; form-action {forms}; "
         f"frame-src {frames}; worker-src 'none'; object-src 'none'; font-src 'none'; "
-        f"img-src {sources} data:; style-src {sources} 'unsafe-inline'; "
+        f"img-src {sources} data:; style-src {styles} 'unsafe-inline'; "
         f"script-src {script}; media-src {media}; connect-src {connect}"
     )
 
 
-def site_route(generation, host, scripts, first_port=None, *, account=False):
+def site_route(generation, host, scripts, first_port=None, *, account=False, confirm=False):
     """Run off the GTK thread. No system proxy or shared SOCKS fallback."""
     if not re.fullmatch("[a-f0-9]{24}", generation) or site_key("https://" + host)[1] != host:
         raise ValueError("Invalid browser session")
@@ -129,6 +134,10 @@ def site_route(generation, host, scripts, first_port=None, *, account=False):
                                    not (first_port == 443 or first_port == 80 and onion_host(host))):
         raise ValueError("Invalid first destination")
     early = "" if first_port is None else " " + str(first_port)
+    if confirm:
+        if first_port != 443 or account or onion_host(host):
+            raise ValueError("Only public HTTPS retries use confirmed mode")
+        early += " confirm"
     mode = "scripts" if scripts else "strict"
     if account:
         if host not in (GARRETT, DASH) or scripts or first_port is not None:

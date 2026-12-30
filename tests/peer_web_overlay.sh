@@ -12,7 +12,7 @@ grep -q '^    hub = Hub(mode)$' "$lib/portal.py"
 for prog in peer_web_vm books_vm atlas_vm delta_vm web_vm web_launch; do
     install -m644 "$src/tests/$prog.py" "$lib/$prog.py"
 done
-for group in Speed Cross Books Slow Meter Guard Atlas Delta Package; do
+for group in Speed Cross Books Slow Meter Form Images Guard Atlas Delta Package; do
     for count in 0 1 2 3; do
         head -c48 /dev/urandom > "$lib/test-$group-$count"
         chmod 644 "$lib/test-$group-$count"

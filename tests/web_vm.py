@@ -19,7 +19,7 @@ failures = []
 def report(label, *values):
     print("BTEST", round(clock(), 2), label, *values, flush=True)
     flags = {"site-compatibility", "sandbox-ephemeral", "script-setting", "viewport", "inert",
-             "replacement", "reset-default", "switch-default", "retry-address",
+             "replacement", "reset-default", "switch-default", "retry-address", "retry-fresh",
              "redirect", "denied", "revoked", "old-stream-closed", "closed"}
     if label in flags:
         passed = values == (1,)
@@ -125,7 +125,6 @@ def bench(cls, label, onion):
 
         def attach(self, local, *args):
             if self.interrupt and not local:
-                self.proxy, = args
                 return super().attach(False, "http://127.0.0.1:1")
             return super().attach(local, *args)
 
@@ -228,16 +227,19 @@ def protections(b, live=False):
     if not load(b, "switch", other, "https://" + host + "/"):
         return
     report("switch-default", int(not b.scripts and b.scope[1] == host))
-    # Force a local connection refusal at the first navigation. Restore
-    # exactly the same isolated proxy and check that Reload retries the URL.
+    # Leave the first WebKit proxy broken. A user retry has to make a new
+    # isolated connection, even if the stale address is still visible.
     b.interrupt = True
     b.open(url)
-    failed = wait(lambda: b.site and b.notice.get_visible() and not b.site.is_loading(), 5)
+    failed = wait(lambda: b.site and not b.pending and b.notice.get_visible() and not b.site.is_loading(), 50)
     report("retry-address", int(failed and b.entry.get_text() == url))
     b.interrupt = False
-    b.site.get_context().get_website_data_manager().set_network_proxy_settings(
-        WK.NetworkProxyMode.CUSTOM, WK.NetworkProxySettings.new(b.proxy, []))
+    if not failed:
+        return
+    broken, owner = b.site, b.owner
     load(b, "retry", name, url, b.reload)
+    report("retry-fresh", int(b.site is not None and b.site != broken and b.owner is not owner
+                              and owner.fileno() == -1))
     # A routine HTTPS host redirect must move to the destination's group.
     b.open("https://torproject.org/")
     redirect = wait(lambda: b.site and not b.site.is_loading() and not b.pending

@@ -41,7 +41,8 @@ def probe(provider, url):
         def ready(v, result):
             try:
                 label = v.evaluate_javascript_finish(result).to_string()
-                if label in ("form", "verification", "incompatible", "denied", "request-error", "other"):
+                if label in ("form", "verification", "incompatible", "denied", "request-error", "other",
+                             "blank", "hidden", "waiting"):
                     mark(label)
             except Exception:
                 pass
@@ -52,10 +53,26 @@ def probe(provider, url):
                 if (/invalid_request|missing a required parameter|invalid redirect|invalid_scope/i.test(text+location.pathname)) return 'request-error';
                 if (/incompatible browser|network configuration/i.test(text)) return 'incompatible';
                 if (/access denied|you have been blocked/i.test(text)) return 'denied';
-                if (document.querySelector('input[type=email],input[type=password],input[name=email]')) return 'form';
+                const field = document.querySelector('input[type=email],input[type=password],input[name=email]');
+                if (field) {
+                    if (location.hostname === 'agent.garrettstimpson.ca' &&
+                        (!field.form || field.form.method !== 'post' ||
+                         new URL(field.form.action).origin !== location.origin ||
+                         new URL(field.form.action).pathname !== '/auth/email' ||
+                         !field.form.querySelector('button[type=submit]:enabled'))) return 'waiting';
+                    const b = field.getBoundingClientRect();
+                    if (field.disabled || b.width < 10 || b.height < 10 ||
+                        (field.checkVisibility && !field.checkVisibility({opacityProperty:true,visibilityProperty:true}))) return 'hidden';
+                    field.scrollIntoView({block:'center'});
+                    const rect = field.getBoundingClientRect();
+                    if (document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2) !== field)
+                        return 'hidden';
+                    field.focus();
+                    return document.activeElement === field ? 'form' : 'hidden';
+                }
                 if (/security verification|verifying|human|just a moment/i.test(text)) return 'verification';
-                return 'other';
-            })()""", -1, None, None, None, ready)
+                return text.trim() ? 'other' : 'blank';
+            })()""", -1, "MeshTorAccountTest", None, None, ready)
             return True
 
         def response(_, choice, kind):
@@ -70,10 +87,13 @@ def probe(provider, url):
         view.connect("decide-policy", response)
         view.connect("web-process-terminated", lambda *_: mark("terminated"))
         view.connect("load-failed", lambda *_: (mark("load-error"), False)[1])
-        handlers.append(web.GLib.timeout_add(2500, check))
+        handlers.append(web.GLib.timeout_add(900, check))
         return view
 
     def stop():
+        if ("form" not in seen and time.monotonic() - started < 52
+                and not seen.intersection({"denied", "incompatible", "request-error", "terminated"})):
+            return True
         for h in handlers:
             web.GLib.source_remove(h)
         for w in web.Gtk.Window.list_toplevels():
@@ -84,8 +104,11 @@ def probe(provider, url):
 
     web.make_view = wrap
     try:
-        web.GLib.timeout_add_seconds(52, stop)
-        account.launch(url)
+        web.GLib.timeout_add(500, stop)
+        simple = provider == "garrett" and Path("/sys/class/dmi/id/product_name").read_text().strip().endswith("-2")
+        if simple:
+            mark("simple")
+        account.launch(url, simple=simple)
     finally:
         web.make_view = real
     mark("end")
@@ -188,6 +211,21 @@ def run(env):
         with client.open(req, timeout=72) as reply:
             return json.load(reply)
 
+    for _ in range(30):
+        time.sleep(.4)
+        try:
+            assert call("auth/login", {"email": env["NL_ADMIN_EMAIL"], "password": env["NL_ADMIN_PASSWORD"]})["ok"]
+            break
+        except error.URLError:
+            pass
+    else:
+        raise TimeoutError
+    assert call("auth/me")["authed"]
+    mode = call("garrett/mode")
+    assert mode["private"] and not mode["hosted"] and not mode["signed_in"]
+    report("local-pass")
+    if Path("/sys/class/dmi/id/product_name").read_text().startswith("Offline"):
+        return
     for _ in range(150):
         time.sleep(1)
         gate = Indicator().gate()
@@ -195,9 +233,6 @@ def run(env):
             break
     else:
         raise TimeoutError
-    assert call("auth/login", {"email": env["NL_ADMIN_EMAIL"], "password": env["NL_ADMIN_PASSWORD"]})["ok"]
-    assert call("auth/me")["authed"]
-    report("local-pass")
     passed = True
     for name in ("garrett", "cloudflare"):
         try:
@@ -227,7 +262,7 @@ with tempfile.TemporaryDirectory(dir=os.environ["XDG_RUNTIME_DIR"]) as td:
     env = environment(root / "data")
     env.update(NL_ADMIN_EMAIL="qa@example.invalid", NL_ADMIN_PASSWORD=secrets.token_hex(24),
                HOME=td, NL_NO_OLLAMA_TUNE="1")
-    with subprocess.Popen([PROGRAM, "--server-only"], env=env, cwd=root,
+    with subprocess.Popen([PROGRAM, "--local", "--server-only"], env=env, cwd=root,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
         try:
             run(env)

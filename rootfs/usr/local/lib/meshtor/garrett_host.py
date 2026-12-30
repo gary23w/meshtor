@@ -58,7 +58,7 @@ def start(profile):
     import appearance
     window = Gtk.Window(title="Agent Garrett  ·  MeshTor OS")
     window.set_icon_name("agent-garrett")
-    window.set_default_size(492, 426)
+    window.set_default_size(544, 500)
     window.set_position(Gtk.WindowPosition.CENTER)
     css = Gtk.CssProvider()
     standard = appearance.read() == "Standard"
@@ -103,7 +103,8 @@ def start(profile):
     header.pack_start(title, True, True, 0)
     label("MESHTOR OS", "tag", title)
     label("Agent Garrett", "name", title)
-    notice = label("Sign in inside Garrett or create an account by email. Hosted chat identifies your account, sends prompts and tool results over Tor and may use credits.")
+    notice = label("For hosted chat, open Garrett and sign in by email. Prompts and tool results go to Garrett over Tor and may use credits.")
+    label("Local mode needs your own model. Choose it in Settings → Models. A model running on this computer needs no cloud login. A remote provider can see your prompts. Garrett remembers the mode.", "detail")
     options = Gtk.Box(name="permissions", orientation=Gtk.Orientation.VERTICAL, spacing=3)
     frame.pack_start(options, False, False, 0)
 
@@ -129,6 +130,9 @@ def start(profile):
           "Live session · Local profile clears at shutdown", "detail")
     buttons = Gtk.Box(name="actions", spacing=10, homogeneous=True)
     shell.pack_end(buttons, False, False, 0)
+    local = Gtk.Button(label="Local mode")
+    local.set_tooltip_text("Start Garrett with your own model. No cloud sign-in required.")
+    buttons.pack_start(local, True, True, 0)
     join = Gtk.Button(label="Create account")
     begin = Gtk.Button(label="Open Garrett", name="start")
     buttons.pack_start(join, True, True, 0)
@@ -160,6 +164,8 @@ def start(profile):
             notice.set_text("Could not keep Garrett running. Close other copies and check graphics support.")
             access.set_sensitive(True)
             edit.set_sensitive(access.get_active())
+            local.set_sensitive(True)
+            join.set_sensitive(True)
             begin.set_label("Try again")
             begin.set_sensitive(True)
         return False
@@ -167,7 +173,7 @@ def start(profile):
     def create(*_):
         subprocess.Popen(["/usr/bin/python3", "-I", "-B", str(LIB / "garrett_account.py"), "--join"])
 
-    def launch(*_):
+    def launch(source):
         if state["app"]:
             revoke()
             return
@@ -179,13 +185,17 @@ def start(profile):
                 state["temp"] = temporary
                 channel = Path(temporary.name) / "desktop"
                 state["channel"] = Session(channel, Editor(channel) if edit.get_active() else None)
-            state["app"] = subprocess.Popen([PROGRAM], env=environment(profile, channel),
+            command = [PROGRAM, "--local"] if source == local else [PROGRAM]
+            state["app"] = subprocess.Popen(command, env=environment(profile, channel),
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except (OSError, ValueError, KeyError):
             revoke()
             notice.set_text("Could not open the app. Check the local profile, plugin and available space.")
             return
-        notice.set_text("Use Sign in with Agent Garrett in the desktop app. Only its dedicated account window can complete this sign-in.")
+        notice.set_text("Choose your model in Settings → Models. Cloudflare is optional." if source == local else
+                        "Sign in with Agent Garrett in the desktop app. To leave local mode, open Settings → Models.")
+        local.set_sensitive(False)
+        join.set_sensitive(False)
         access.set_sensitive(False)
         edit.set_sensitive(False)
         begin.set_label("Stop control" if channel else "Control off")
@@ -197,6 +207,7 @@ def start(profile):
         revoke()
         Gtk.main_quit()
 
+    local.connect("clicked", launch)
     join.connect("clicked", create)
     begin.connect("clicked", launch)
     window.connect("destroy", stop)

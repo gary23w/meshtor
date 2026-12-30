@@ -18,7 +18,7 @@ def role():
     boot = Path("/proc/cmdline").read_text().split()
     assert not Path("/etc/meshtor-installed").exists()
     label = Path("/sys/class/dmi/id/product_name").read_text().strip()
-    match = re.fullmatch(r"(Speed|Books|Cross|Guard|Slow|Meter|Atlas|Delta|Rally|Package)([0-3])-([1-4])", label)
+    match = re.fullmatch(r"(Speed|Books|Cross|Guard|Slow|Meter|Form|Images|Atlas|Delta|Rally|Package)([0-3])-([1-4])", label)
     assert match and ("meshtor.discoverytest" if match[1] == "Rally" else "meshtor.private") in boot
     return match[1], int(match[2]), int(match[3])
 
@@ -26,7 +26,7 @@ def role():
 def configure(hub):
     import pages
     mode, count, index = role()
-    if mode == "Rally" or count == 0 and mode in ("Speed", "Cross", "Guard", "Meter", "Package"):
+    if mode == "Rally" or count == 0 and mode in ("Speed", "Cross", "Guard", "Meter", "Form", "Images", "Package"):
         return
     seed = (LIB / f"test-{mode}-{count}").read_bytes()
     assert len(seed) == 48 and hub.mode == "private" and not hub.storage
@@ -104,8 +104,12 @@ def main():
         return exercise(count, index)
     import subprocess
     extra = (["--cross"] + (["--reverse"] if index % 2 == 0 else [])) if mode == "Cross" else []
-    if mode == "Meter":
+    if mode == "Form":
+        extra = ["--meter", "--form"]
+    if mode in ("Meter", "Images"):
         extra = ["--meter"] + (["--reverse"] if index % 2 == 0 else [])
+        if mode == "Images":
+            extra.append("--compare-images")
     p = subprocess.Popen([sys.executable, "-I", "-B", str(LIB / "web_launch.py"), "--disposable", "--quick", *extra],
                          text=True, stdout=subprocess.PIPE)
     for line in p.stdout:

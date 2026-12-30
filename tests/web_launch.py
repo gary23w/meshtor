@@ -11,6 +11,7 @@ if "--disposable" not in sys.argv or Path("/etc/meshtor-installed").exists():
 
 sys.path.insert(0, "/usr/local/lib/meshtor")
 from web_vm import GLib, Browser, LIB, WK, memory, report, wait, settle, verified, resource
+from destinations import site_key
 
 
 def traffic():
@@ -48,6 +49,29 @@ TEXT_READY = r"""(() => {
 })()"""
 
 
+# Count only visible search controls or real results. A script shell,
+# a consent page or a challenge must never count as a completed search.
+SEARCH_READY = """(() => {
+ const visible = el => el.getClientRects().length && getComputedStyle(el).visibility === "visible";
+ return Array.from(document.querySelectorAll('a[href]')).some(a =>
+   /debian[.]org/i.test(a.href) && a.innerText.trim() && visible(a));
+})()"""
+FORM_READY = """(() => Array.from(document.querySelectorAll('input[name=q],textarea[name=q]'))
+ .some(el => el.getClientRects().length && !el.disabled && getComputedStyle(el).visibility === 'visible'))()"""
+
+
+# Only used in separate disposable Form guests. Exercise the actual HTML
+# form without submitting to a different service or exposing a user query.
+SUBMIT = """(() => {
+ const field = document.querySelector('input[name=q],textarea[name=q]');
+ if (!field || !field.form || !field.getClientRects().length ||
+     new URL(field.form.action).origin !== location.origin) return false;
+ field.value = "debian";
+ field.form.requestSubmit();
+ return true;
+})()"""
+
+
 class Launch(Browser):
     commit = readable = None
 
@@ -56,6 +80,18 @@ class Launch(Browser):
             # Numeric codes only. Never record URIs, errors containing hostnames or page text.
             self.fault = (int(event), int(error.code))
         return super().failed(view, event, uri, error)
+
+    def attach(self, local, proxy=None):
+        view = super().attach(local, proxy)
+        if not local:
+            view.connect("resource-load-started", self.resource_started)
+        return view
+
+    def resource_started(self, view, item, request):
+        # Aggregate only. No paths, addresses, response bodies or timing logs per resource.
+        pending = self.outstanding
+        pending.add(item)
+        item.connect("finished", lambda resource: pending.discard(resource))
 
     def measure_text(self, view, commit):
         if self.site != view or commit != self.commit or self.readable:
@@ -73,7 +109,7 @@ class Launch(Browser):
             except GLib.Error:
                 pass
 
-        view.evaluate_javascript(TEXT_READY, -1, "MeshTorBenchmark", None, None, checked, None)
+        view.evaluate_javascript(self.probe, -1, "MeshTorBenchmark", None, None, checked, None)
         return False
 
     def changed(self, view, event):
@@ -105,8 +141,15 @@ def main():
                ("tor", "https://check.torproject.org/api/ip"), ("onion", onion)]
     if "--meter" in sys.argv:
         mirror = next(i["url"] for i in sites if i["name"] == "Debian")
-        targets = [targets[0], targets[2], targets[1], ("torweb", "https://www.torproject.org/"), ("debonion", mirror)]
-        if "--reverse" in sys.argv:
+        duck = next(i["url"] for i in sites if i["name"] == "DuckDuckGo")
+        api = targets[1]
+        targets = [targets[0], targets[2], ("search", "debian"), api,
+                   ("duck", duck), ("torweb", "https://www.torproject.org/"), ("debonion", mirror)]
+        if "--compare-images" in sys.argv:
+            targets = [("debonion", mirror), api, ("deblight", mirror)]
+        if "--form" in sys.argv:
+            targets = [api, ("duck", duck), ("form", None)]
+        elif "--reverse" in sys.argv:
             targets.reverse()
     elif "--cross" in sys.argv:
         mirror = next(i["url"] for i in sites if i["name"] == "Debian")
@@ -114,31 +157,57 @@ def main():
         if "--reverse" in sys.argv:
             targets.reverse()
     for label, url in targets:
+        pictures = quick and label != "deblight"
+        if "--compare-images" in sys.argv:
+            # Fresh site contexts in both directions. Never reload a previous
+            # page as a side effect of toggling its image permission.
+            b.drop_site()
+            b.pictures.set_active(pictures)
         b.commit = b.readable = b.fault = None
+        b.outstanding = set()
+        b.probe = {"search": SEARCH_READY, "form": SEARCH_READY, "duck": FORM_READY}.get(label, TEXT_READY)
         b.read_text = label != "tor"
-        b.entry.set_text(url)
+        if label == "form":
+            if not b.site or not b.site.get_uri() or site_key(b.site.get_uri()) != site_key(duck):
+                report("form-unavailable")
+                return 1
+        else:
+            b.entry.set_text(url)
         b.visible_bytes = None
         initial = traffic()
         start = time.monotonic()
-        b.entry.emit("activate")
+        if label == "form":
+            b.site.evaluate_javascript(SUBMIT, -1, "MeshTorBenchmark", None, None, None, None)
+        else:
+            b.entry.emit("activate")
+            if label == "search" and b.search_button.get_visible():
+                b.search_button.clicked()
         loaded = wait(lambda: b.site and not b.pending and not b.site.is_loading() and
-                      (b.commit or b.notice.get_visible()), 52)
+                      (b.commit or b.notice.get_visible()), 100 if "--compare-images" in sys.argv else 52)
+        if loaded and label in ("search", "duck", "form") and b.commit and not b.fault:
+            wait(lambda: b.readable, max(0, 52 - (time.monotonic() - start)))
         elapsed = ms(start)
         end_bytes = traffic()
         valid = bool(loaded and b.commit and b.site.get_uri())
-        if valid and label in ("debian", "torweb", "debonion"):
+        if valid and label in ("debian", "torweb", "debonion", "deblight"):
             marker = b"Tor Project" if label == "torweb" else b"Debian"
             valid = b.site.get_uri().startswith(url) and marker in resource(b.site)
+        elif valid and label in ("search", "duck", "form"):
+            valid = bool(b.readable and not b.fault and site_key(b.site.get_uri()) == site_key(duck))
         elif valid:
             valid = verified(b.site, label)
         safeguards = bool(b.site and b.site.get_context().get_sandbox_enabled() and
-                          b.site.get_context().is_ephemeral() and b.scripts == quick and b.images == quick)
+                          b.site.get_context().is_ephemeral() and b.scripts == quick and b.images == pictures
+                          and b.site.get_settings().get_auto_load_images() == pictures)
         report("page-" + label, int(valid), int(safeguards), elapsed,
                round(1000 * (b.commit - start)) if b.commit else -1, *memory())
         if valid and b.read_text:
             wait(lambda: b.readable, .5)
             report("text-" + label, round((b.readable - start) * 1000) if b.readable else -1)
         if "--meter" in sys.argv:
+            responses = [item.get_response() for item in b.outstanding]
+            report("open-" + label, len(responses), sum(r is None for r in responses),
+                   sum(bool(r and (r.get_mime_type() or "").startswith("image/")) for r in responses))
             report("result-" + label, int(loaded), int(bool(b.commit)),
                    round((b.readable-start)*1000) if b.readable else -1,
                    *(b.fault or (-1, -1)), round(100*b.site.get_estimated_load_progress()) if b.site else -1)
@@ -147,6 +216,7 @@ def main():
         failures += int(not (valid and safeguards))
         if not valid and b.site:
             b.site.stop_loading()
+        b.outstanding.clear()
     if quick:
         no_portal = b.portal is None
         b.home()

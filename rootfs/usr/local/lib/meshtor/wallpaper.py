@@ -6,6 +6,38 @@ import subprocess
 from tempfile import NamedTemporaryFile
 
 
+def retain_windows():
+    """Let X11 repaint exposed windows from their backing pixmaps while dragging."""
+    import ctypes as c
+    try:
+        x = c.CDLL("libX11.so.6")
+        composite = c.CDLL("libXcomposite.so.1")
+    except OSError:
+        return None
+    dpy, xid, number = c.c_void_p, c.c_ulong, c.c_int
+    x.XOpenDisplay.argtypes, x.XOpenDisplay.restype = [c.c_char_p], dpy
+    x.XDefaultRootWindow.argtypes, x.XDefaultRootWindow.restype = [dpy], xid
+    x.XCloseDisplay.argtypes = [dpy]
+    x.XSync.argtypes = [dpy, number]
+    composite.XCompositeQueryExtension.argtypes = [dpy, c.POINTER(number), c.POINTER(number)]
+    composite.XCompositeQueryVersion.argtypes = [dpy, c.POINTER(number), c.POINTER(number)]
+    composite.XCompositeRedirectSubwindows.argtypes = [dpy, xid, number]
+    composite.XCompositeRedirectSubwindows.restype = None
+    display = x.XOpenDisplay(None)
+    if not display:
+        return None
+    a, b = number(), number()
+    if not (composite.XCompositeQueryExtension(display, c.byref(a), c.byref(b))
+            and composite.XCompositeQueryVersion(display, c.byref(a), c.byref(b))):
+        x.XCloseDisplay(display)
+        return None
+    # CompositeRedirectAutomatic. The server owns updates. Keep the display
+    # connection for the session, across palette switches and WM restarts.
+    composite.XCompositeRedirectSubwindows(display, x.XDefaultRootWindow(display), 0)
+    x.XSync(display, 0)
+    return display
+
+
 def landscape(width, height):
     stride = (width + 7) // 8
     bits = bytearray(stride * height)

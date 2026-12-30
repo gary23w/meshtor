@@ -95,6 +95,18 @@ class Profile(unittest.TestCase):
                 account.consent(url + urlencode(args | {key: "bad"}))
         self.assertFalse(account.account_page(None))
 
+    def test_simple_account_view_only_restricts_styles(self):
+        def policy(host, simple):
+            return dict(rule.strip().split(" ", 1) for rule in
+                        site_policy(True, third_party=False, account=host, simple=simple).split(";"))
+        full, simple = policy(account.HOST, False), policy(account.HOST, True)
+        self.assertIn("'self'", full.pop("style-src"))
+        self.assertEqual(simple.pop("style-src"), "https://challenges.cloudflare.com 'unsafe-inline'")
+        self.assertEqual(full, simple)
+        for host in (account.DASH, None, "example.org"):
+            with self.assertRaises(ValueError):
+                policy(host, True)
+
     def test_account_routes_and_frames(self):
         generation = "a" * 24
         for host_name in (account.HOST, account.DASH):

@@ -26,7 +26,8 @@ OWNER = accounts.administrator() if INSTALLED else "meshtor.owner" in BOOT
 ORBIT = ["/usr/bin/python3", "-I", "/usr/local/lib/meshtor/orbit.py"]
 NAV = (("Home", "go-home-symbolic"), ("Applications", "view-grid-symbolic"),
        ("Studio", "applications-engineering-symbolic"), ("Software", "system-software-install-symbolic"),
-       ("Privacy", "security-high-symbolic"), ("Settings", "preferences-system-symbolic"))
+       ("Privacy", "security-high-symbolic"), ("Shortcuts", "input-keyboard-symbolic"),
+       ("Settings", "preferences-system-symbolic"))
 
 
 def row(space=9):
@@ -186,7 +187,7 @@ class Desktop:
         self.location.set_size_request(102 if self.compact else 150, -1)
         self.search = pack(bar, Gtk.SearchEntry(), True)
         self.search.set_width_chars(13)
-        self.search.set_placeholder_text("Search apps     Ctrl+K")
+        self.search.set_placeholder_text("Search apps")
         self.search.get_accessible().set_name("Search applications")
         self.search.connect("changed", self.filter)
         self.search_pending = self.batch = None
@@ -195,7 +196,7 @@ class Desktop:
         self.search.connect("activate", self.open_first)
         self.search.connect("stop-search", lambda *_: self.go("Home"))
         minimize = pack(bar, button("", self.minimize, "window-minimize-symbolic", "nav"))
-        minimize.set_tooltip_text("Minimize   ·   Super+Space to return")
+        minimize.set_tooltip_text("Minimize")
         minimize.get_accessible().set_name("Minimize")
         self.scroll = pack(main, Gtk.ScrolledWindow(), True)
         self.scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
@@ -265,7 +266,12 @@ class Desktop:
         .footer {{padding:10px 22px;border-top:1px solid {edge};}}
         button {{background:{panel};color:{fg};border:1px solid {edge};padding:{pad}px;
                  border-radius:7px; box-shadow:none; transition:none;}}
-        button.nav {{border-color:transparent; background:transparent;color:{soft};}}
+        button.nav {{border-color:transparent; background:transparent;color:{soft};
+                     padding:{max(3, min(pad, (self.height - 400) // 24))}px {pad}px;}}
+        .binding {{padding:6px 11px; background:{panel};border-radius:6px;}}
+        .keycap {{font:bold {max(11, size-1)}px 'DejaVu Sans';color:{fg};
+                  background:{raised};border:1px solid {edge};border-bottom-width:2px;
+                  padding:3px 7px;border-radius:5px;}}
         button.nav.active {{color:{accent};background:{raised};border-color:{edge};}}
         button.nav.active label {{font-weight:bold;}}
         button.action image, .key, button.tile image {{color:{accent};}}
@@ -391,6 +397,14 @@ class Desktop:
                 self.term()
             else:
                 return False
+        elif (self.page == "Shortcuts" and not self.search.is_focus()
+              and name in ("Page_Up", "Page_Down", "Home", "End")):
+            # The guide contains labels. Keep it keyboard-scrollable even
+            # while the focus is on its navigation button.
+            pos = self.scroll.get_vadjustment()
+            step = pos.get_page_increment()
+            pos.set_value({"Page_Up": pos.get_value() - step, "Page_Down": pos.get_value() + step,
+                           "Home": pos.get_lower(), "End": pos.get_upper() - pos.get_page_size()}[name])
         elif name == "Escape":
             self.go("Home")
             self.shortcuts[0].grab_focus()
@@ -420,7 +434,7 @@ class Desktop:
         for item in self.content.get_children():
             item.destroy()
         {"Home": self.home, "Applications": self.applications, "Studio": self.studio,
-         "Settings": self.settings, "Privacy": self.privacy, "Software": self.software}[page]()
+         "Shortcuts": self.keyboard, "Settings": self.settings, "Privacy": self.privacy, "Software": self.software}[page]()
         self.content.show_all()
         self.scroll.get_vadjustment().set_value(0)
 
@@ -430,8 +444,6 @@ class Desktop:
         tile.add(box)
         top = pack(box, row(6))
         pack(top, glyph(icon, 21 if self.compact else 24))
-        pack(top, row(), True)
-        pack(top, label(f"0{index}", "key"))
         pack(box, label(name, "block"))
         if not self.compact:
             pack(box, label(note, "fine"))
@@ -471,19 +483,47 @@ class Desktop:
                                button("Editor", lambda: self.run("geany"), "document-edit-symbolic"),
                                button("New project", lambda: self.go("Studio"), "list-add-symbolic", "primary")])
 
-        desks_head = pack(self.content, row())
-        pack(desks_head, label("WORKSPACES", "key"), True)
-        pack(desks_head, label("Super+← or →  Tile     ·     Super+Space  Home" if not self.compact else
-                               "Super+Space  Home", "fine"))
+        pack(self.content, label("WORKSPACES", "key"))
         desks = []
         for idx, (name, icon) in enumerate(zip(DESKS, ("web-browser-symbolic", "applications-engineering-symbolic",
                                                        "applications-games-symbolic"))):
             item = button(name, lambda i=idx: self.switch_desk(i), icon, "desk")
-            pack(item.get_child(), label(f"Super+F{idx+1}", "fine"))
-            item.set_tooltip_text(f"Switch to {name}    ·    Super+F{idx+1}")
+            item.set_tooltip_text(f"Switch to {name}")
             item.get_accessible().set_name(item.get_tooltip_text())
             desks.append(item)
         grid(self.content, 3, desks)
+
+    def keyboard(self):
+        pack(self.content, label("Super is the Windows or Command key. Use Tab to move between controls and Space to select.", "fine", True))
+        sections = (
+            ("Desktop", (("Show Home", "Super+Space"), ("Open Web", "Super+B"),
+                         ("Open Files", "Super+E"), ("Open Terminal", "Ctrl+Alt+T"),
+                         ("Switch windows", "Alt+Tab"), ("Screen reader", "Super+Alt+S"))),
+            ("Windows and workspaces", (
+                ("Tile left or right", "Super+← or →"), ("Maximize or restore", "Super+↑"),
+                ("Minimize", "Super+↓"), ("Close window", "Alt+F4"),
+                *((name, f"Super+F{i}") for i, name in enumerate(DESKS, 1)), ("Window menu", "Alt+Space"))),
+            ("In the launcher", (("Search apps", "Ctrl+K"), ("Quick launch in order", "1 – 6"),
+                                 ("Open Agent Garrett", "Ctrl+G"), ("Open Web", "Ctrl+L"),
+                                 ("Privacy", "F1"), ("Return to Home", "Esc"))),
+            ("In MeshTor Web", (("Address or search", "Ctrl+L"), ("Find on page", "Ctrl+F"),
+                                ("New tab", "Ctrl+T"), ("Close tab", "Ctrl+W"),
+                                ("Next tab", "Ctrl+Tab"), ("New window", "Ctrl+N"),
+                                ("Reload", "Ctrl+R"), ("Stop loading", "Esc"),
+                                ("Back or forward", "Alt+← or →"), ("Internets", "Alt+Home"),
+                                ("Zoom in or out", "Ctrl+Plus or Minus"), ("Reset zoom", "Ctrl+0"),
+                                ("Text mode", "Ctrl+Shift+R"), ("Images", "Ctrl+I"),
+                                ("Connection details", "F6"), ("Page settings", "F10"))),
+        )
+        for section, items in sections:
+            pack(self.content, label(section.upper(), "key"))
+            cards = []
+            for action, keys in items:
+                line = style(row(8), "binding")
+                pack(line, label(action, "caption", True), True)
+                pack(line, style(Gtk.Label(label=keys), "keycap"))
+                cards.append(line)
+            grid(self.content, 1 if self.compact or self.prefs[0] else 2, cards)
 
     def switch_desk(self, index):
         self.minimize()
@@ -791,7 +831,7 @@ class Desktop:
         pack(self.content, label("CONNECTIONS", "key"))
         for text in (
                 "Direct internet access is blocked. Web traffic uses this device’s Tor gateway even with zero peers. Local LAN mode reveals your LAN address to peers.",
-                "Scripts and automatic images start off. Site sessions are isolated. MeshTor Web has fewer fingerprinting defenses than Tor Browser. Logging in can identify you.",
+                "Normal tabs allow scripts, images and third-party HTTPS. Use the Page menu to restrict them. MeshTor Web has fewer fingerprinting defenses than Tor Browser. Signing in can identify you.",
                 "Global chat reaches direct peers. Use private rooms for invited groups. Anyone holding an invitation can join. Use Private boot to disable global discovery.",
                 "Live changes disappear at shutdown. On installed systems, lock the desktop when away. Boot files remain readable."):
             pack(self.content, label(text, "fine", True))
@@ -832,7 +872,6 @@ class Desktop:
             check = pack(controls, Gtk.CheckButton(label=title), True)
             check.set_active(self.prefs[i])
             check.connect("toggled", changed, i)
-        pack(self.content, label("Super+Space shows the launcher. Ctrl+K searches apps. Ctrl+L opens Web. Ctrl+G opens Garrett. Ctrl+Alt+T opens Terminal. Super+Alt+S toggles speech. Use Ctrl with + or − to zoom in Web.", "fine", True))
         grid(self.content, 2, [
             button("Screen reader", lambda: self.run("mesh-speech"), "audio-volume-high-symbolic"),
             button("Sound", lambda: self.run("pavucontrol"), "audio-card-symbolic"),
@@ -840,7 +879,7 @@ class Desktop:
             button("Controller", lambda: self.run("jstest-gtk"), "input-gaming-symbolic"),
             button("Graphics", lambda: self.term("mesh-graphics"), "video-display-symbolic"),
             button("Performance", lambda: self.term("htop"), "computer-symbolic")])
-        pack(self.content, label("Use Space to activate a focused control. F1 explains privacy. Press Esc to return home.", "fine", True))
+        pack(self.content, button("Keyboard shortcuts", lambda: self.go("Shortcuts"), "input-keyboard-symbolic"))
 
 
 def main():

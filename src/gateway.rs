@@ -14,7 +14,10 @@ const LIMIT: Duration = Duration::from_secs(45);
 
 // One local portal owns the zone. Losing its socket revokes every route.
 // Every switch drops in-flight streams and replaces all Arti isolation groups.
-use std::sync::LazyLock;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    LazyLock,
+};
 use tokio::sync::watch;
 #[derive(Default)]
 struct Zone {
@@ -176,6 +179,7 @@ enum Proxy {
         host: Arc<str>,
         resources: Resources,
         first_port: Option<u16>,
+        confirmed: bool,
     },
 }
 
@@ -183,7 +187,7 @@ impl Proxy {
     // Only the site's own HTTPS connection can overlap the Tor exit's
     // connect reply with the TLS handshake. Never race exits or replay data.
     fn optimistic_https(&self, name: &str, port: u16) -> bool {
-        matches!(self, Self::Browser {host, ..}
+        matches!(self, Self::Browser {host, resources: Resources::Origin | Resources::Https, confirmed: false, ..}
             if port == 443 && name.eq_ignore_ascii_case(host)
             && !host.ends_with(".onion") && self.permits(name, port))
     }
@@ -236,6 +240,18 @@ fn browser_policy(zone: &Zone, request: &str) -> Result<Proxy> {
         Some("80") if host.to_ascii_lowercase().ends_with(".onion") => Some(80),
         _ => anyhow::bail!("invalid first port"),
     };
+    // After an explicit retry, let the exit confirm the destination before
+    // the TLS handshake. This lets a setup failure reach bounded_dial while
+    // the browser still owns all request bytes.
+    let confirmed = match fields.next() {
+        None => false,
+        Some("confirm")
+            if first_port == Some(443) && !host.to_ascii_lowercase().ends_with(".onion") =>
+        {
+            true
+        }
+        _ => anyhow::bail!("invalid confirmation mode"),
+    };
     ensure!(fields.next().is_none() && valid(host) && !host.ends_with('.'));
     if matches!(resources, Resources::Account) {
         ensure!(
@@ -247,6 +263,7 @@ fn browser_policy(zone: &Zone, request: &str) -> Result<Proxy> {
         host: Arc::from(host.to_ascii_lowercase()),
         resources,
         first_port,
+        confirmed,
     })
 }
 
@@ -257,9 +274,17 @@ struct FirstStream {
     host: Arc<str>,
     port: u16,
     claim: Arc<std::sync::Mutex<Option<oneshot::Sender<Delivery>>>>,
+    // At most one extra attempt across all subsequent onion connections
+    // on this lease, even when many images fail together.
+    onion_retry: Arc<AtomicBool>,
 }
 
 impl FirstStream {
+    fn onion_budget(&self, name: &str, port: u16) -> Option<&AtomicBool> {
+        (self.port == port && self.host.ends_with(".onion") && self.host.eq_ignore_ascii_case(name))
+            .then_some(self.onion_retry.as_ref())
+    }
+
     fn take(
         &self,
         name: &str,
@@ -290,33 +315,36 @@ async fn dial(c: &Client, proxy: &Proxy, name: &str, port: u16) -> Option<arti_c
     .ok()
 }
 
-// Obtain the first stream before starting WebKit's shorter SOCKS timer.
-// A single retry is restricted to transport timeouts, before a browser has
-// submitted any request bytes. No race, application replay or change of exit
-// policy. The outer session select cancels both attempts on any revocation.
-fn retryable(kind: arti_client::ErrorKind) -> bool {
+// Only the initial, explicitly requested onion service can retry a failed
+// rendezvous. Authentication, protocol errors and unavailable services stop.
+fn retryable(kind: arti_client::ErrorKind, initial_onion: bool) -> bool {
     use arti_client::ErrorKind::*;
-    matches!(kind, TorNetworkTimeout | RemoteNetworkTimeout | ExitTimeout)
+    matches!(
+        kind,
+        TorNetworkTimeout
+            | RemoteNetworkTimeout
+            | ExitTimeout
+            | CircuitCollapse
+            | RemoteHostResolutionFailed
+    ) || (initial_onion && kind == OnionServiceConnectionFailed)
 }
 
-async fn first_dial(
-    group: &Client,
-    policy: &Proxy,
-    host: &str,
-    port: u16,
-) -> Option<arti_client::DataStream> {
-    use arti_client::HasKind;
-    let mut prefs = arti_client::StreamPrefs::new();
-    // Retain the existing same-origin TLS head start on the public web.
-    // Onion services still need a confirmed stream before starting WebKit.
-    if policy.optimistic_https(host, port) {
-        prefs.optimistic();
-    }
+// Both attempts share one deadline, isolation group and exact destination.
+// This function has no browser socket and cannot read or replay request data.
+async fn bounded_dial<T, F>(
+    retry: &AtomicBool,
+    initial_onion: bool,
+    mut connect: impl FnMut() -> F,
+) -> Option<T>
+where
+    F: std::future::Future<Output = std::result::Result<T, arti_client::ErrorKind>>,
+{
     timeout(LIMIT, async {
-        let attempt = || group.connect_with_prefs((host, port), &prefs);
-        match attempt().await {
+        match connect().await {
             Ok(stream) => Some(stream),
-            Err(e) if retryable(e.kind()) => attempt().await.ok(),
+            Err(kind) if retryable(kind, initial_onion) && retry.swap(false, Ordering::Relaxed) => {
+                connect().await.ok()
+            }
             Err(_) => None,
         }
     })
@@ -340,11 +368,25 @@ async fn prepare_first(
     else {
         return Ok(None);
     };
+    use arti_client::HasKind;
+    // Retain the public site's TLS head start. Account connections and
+    // onion services must always wait for a confirmed stream.
+    let mut prefs = arti_client::StreamPrefs::new();
+    if policy.optimistic_https(host, *port) {
+        prefs.optimistic();
+    }
+    let connect = || async {
+        group
+            .connect_with_prefs((host.as_ref(), *port), &prefs)
+            .await
+            .map_err(|err| err.kind())
+    };
+    let retry = AtomicBool::new(true);
     let stream = tokio::select! {
         biased;
         _ = changes.changed() => anyhow::bail!("route changed"),
         _ = owner.read_u8() => anyhow::bail!("browser closed"),
-        result = first_dial(group, policy, host, *port) => result,
+        result = bounded_dial(&retry, host.ends_with(".onion"), connect) => result,
     };
     let Some(stream) = stream else {
         owner.write_all(b"E").await?;
@@ -361,6 +403,7 @@ async fn prepare_first(
         host: host.clone(),
         port: *port,
         claim: Arc::new(std::sync::Mutex::new(Some(offer))),
+        onion_retry: Arc::new(AtomicBool::new(true)),
     }))
 }
 
@@ -430,9 +473,17 @@ async fn connect(
     })
     .await??;
     ensure!(proxy.permits(&name, port));
-    let remote = match first.and_then(|ticket| ticket.take(&name, port)) {
-        Some(rx) => rx.await.ok().flatten(),
-        None => dial(&c, &proxy, &name, port).await,
+    let ticket = first.as_ref();
+    let remote = if let Some(rx) = ticket.and_then(|t| t.take(&name, port)) {
+        rx.await.ok().flatten()
+    } else if let Some(budget) = ticket.and_then(|t| t.onion_budget(&name, port)) {
+        use arti_client::HasKind;
+        bounded_dial(budget, false, || async {
+            c.connect((name.as_str(), port)).await.map_err(|e| e.kind())
+        })
+        .await
+    } else {
+        dial(&c, &proxy, &name, port).await
     };
     let Some(stream) = remote else {
         s.write_all(if http {
@@ -643,6 +694,7 @@ mod tests {
             assert!(browser_policy(&zone, line).is_err());
         }
         let account = browser_policy(&zone, "current account agent.garrettstimpson.ca").unwrap();
+        assert!(!account.optimistic_https("agent.garrettstimpson.ca", 443));
         for allowed in ["agent.garrettstimpson.ca", "challenges.cloudflare.com"] {
             assert!(account.permits(allowed, 443));
             assert!(!account.permits(allowed, 80));
@@ -694,6 +746,10 @@ mod tests {
             assert!(p.optimistic_https("EXAMPLE.ORG", 443));
             assert!(!p.optimistic_https("other.org", 443));
             assert!(!p.optimistic_https("example.org", 80));
+            let retry = browser_policy(&zone, &format!("{policy} 443 confirm")).unwrap();
+            assert!(!retry.optimistic_https("example.org", 443));
+            assert!(retry.permits("example.org", 443));
+            assert_eq!(p.permits("other.org", 443), retry.permits("other.org", 443));
         }
         let onion = browser_policy(&zone, "one strict fixture.onion").unwrap();
         for port in [80, 443] {
@@ -713,6 +769,10 @@ mod tests {
             "now strict test.org 80",
             "now scripts test.org 444",
             "now strict test.onion 80 extra",
+            "now strict test.onion 443 confirm",
+            "now strict test.org confirm",
+            "now scripts test.org 443 confirm extra",
+            "now account agent.garrettstimpson.ca 443 confirm",
         ] {
             assert!(browser_policy(&zone, line).is_err());
         }
@@ -723,21 +783,88 @@ mod tests {
             host: Arc::from("test.org"),
             port: 443,
             claim: Arc::new(std::sync::Mutex::new(Some(claim))),
+            onion_retry: Arc::new(AtomicBool::new(true)),
         };
         assert!(ticket.take("other.org", 443).is_none());
         assert!(ticket.take("test.org", 80).is_none());
         assert!(ticket.take("TEST.org", 443).is_some());
         assert!(ticket.clone().take("test.org", 443).is_none());
+        assert!(ticket.onion_budget("test.org", 443).is_none());
+        let onion = FirstStream {
+            host: Arc::from("test.onion"),
+            ..ticket
+        };
+        assert!(onion.onion_budget("sub.test.onion", 443).is_none());
+        assert!(onion.onion_budget("test.onion", 80).is_none());
+        let other = onion.clone();
+        let retry = other.onion_budget("TEST.ONION", 443).unwrap();
+        assert!(retry.swap(false, Ordering::Relaxed));
+        assert!(!onion
+            .onion_budget("test.onion", 443)
+            .unwrap()
+            .load(Ordering::Relaxed));
     }
 
-    #[test]
-    fn retry_only_transport_timeouts() {
+    #[tokio::test]
+    async fn retry_transient_setup_once_before_handoff() {
         use arti_client::ErrorKind::*;
-        assert!(retryable(ExitTimeout));
-        assert!(retryable(TorNetworkTimeout));
-        assert!(retryable(RemoteNetworkTimeout));
-        assert!(!retryable(RemoteHostResolutionFailed));
-        assert!(!retryable(OnionServiceConnectionFailed));
+        for kind in [
+            TorNetworkTimeout,
+            ExitTimeout,
+            RemoteNetworkTimeout,
+            CircuitCollapse,
+            RemoteHostResolutionFailed,
+        ] {
+            for second in [Ok(17), Err(kind)] {
+                let mut calls = [Err(kind), second].into_iter();
+                let result = bounded_dial(&AtomicBool::new(true), false, || {
+                    std::future::ready(calls.next().unwrap())
+                })
+                .await;
+                assert_eq!(result, second.ok());
+                assert_eq!(calls.len(), 0);
+            }
+        }
+        let mut initial = [Err(OnionServiceConnectionFailed), Ok(7)].into_iter();
+        let got = bounded_dial(&AtomicBool::new(true), true, || {
+            std::future::ready(initial.next().unwrap())
+        })
+        .await;
+        assert_eq!(got, Some(7));
+        for kind in [
+            OnionServiceWrongClientAuth,
+            OnionServiceMissingClientAuth,
+            OnionServiceNotFound,
+            OnionServiceNotRunning,
+            OnionServiceProtocolViolation,
+            RemoteConnectionRefused,
+            ExitPolicyRejected,
+        ] {
+            assert!(!retryable(kind, true));
+        }
+        let mut used = [Err::<i32, _>(CircuitCollapse)].into_iter();
+        let got = bounded_dial(&AtomicBool::new(false), false, || {
+            std::future::ready(used.next().unwrap())
+        })
+        .await;
+        assert_eq!(got, None);
+        for result in [
+            Ok(42),
+            Err(RemoteHostNotFound),
+            Err(RemoteConnectionRefused),
+            Err(ExitPolicyRejected),
+            Err(OnionServiceConnectionFailed),
+            Err(OnionServiceWrongClientAuth),
+            Err(OnionServiceNotFound),
+            Err(OnionServiceProtocolViolation),
+        ] {
+            let mut calls = [result].into_iter();
+            let got = bounded_dial(&AtomicBool::new(true), false, || {
+                std::future::ready(calls.next().unwrap())
+            })
+            .await;
+            assert_eq!(got, result.ok());
+        }
     }
 
     #[tokio::test]

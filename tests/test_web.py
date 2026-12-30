@@ -39,6 +39,19 @@ class Web(unittest.TestCase):
             site_route(generation, "example.org", True, 443)
             sock.sendall.assert_called_once_with(b"WEBX\n" + generation.encode() + b" scripts example.org 443\n")
 
+    def test_confirm_only_retries_public_https(self):
+        generation = "a" * 24
+        with patch("destinations.socket.socket") as create:
+            onion = "duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion"
+            for host, port in (("example.org", None), (onion, 443), (onion, 80)):
+                with self.assertRaises(ValueError):
+                    site_route(generation, host, False, port, confirm=True)
+            create.assert_not_called()
+            sock = create.return_value
+            sock.recv.side_effect = [bytes([b]) for b in b"32123\n"]
+            site_route(generation, "example.org", False, 443, confirm=True)
+            sock.sendall.assert_called_once_with(b"WEBX\n" + generation.encode() + b" strict example.org 443 confirm\n")
+
     def test_addresses(self):
         self.assertEqual(address("Example.org/x", typed=True), "https://Example.org/x")
         self.assertEqual(address("https://example.org:443/"), "https://example.org:443/")

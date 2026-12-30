@@ -20,14 +20,14 @@ class WebStart(unittest.TestCase):
         self.glib = module.GLib
         self.module = module
         b = self.b = module.Browser.__new__(module.Browser)
-        b.initial = b.initial_timer = b.site = b.generation = b.pending = None
+        b.initial = b.initial_timer = b.site = b.generation = b.pending = b.requested = None
         for field in ("pool", "cancel", "entry", "spinner", "tell", "style", "drop_site",
                       "update", "portal", "views", "outside"):
             setattr(b, field, MagicMock())
         b.portal.get_uri.return_value = module.HOME
         b.closed = False
         b.tabs = None
-        b.reading = False
+        b.reading = b.submitted_get = b.retry_route = False
         b.allow_scripts = b.third_party = True
         b.network("a" * 24, False, True)
 
@@ -40,7 +40,7 @@ class WebStart(unittest.TestCase):
         b.submit.assert_not_called()
         b.search_button.show.assert_called_once()
         b.search_terms()
-        self.assertTrue(b.submit.call_args.args[0].endswith(".onion/?q=privacy+tools"))
+        self.assertTrue(b.submit.call_args.args[0].endswith(".onion/lite/?q=privacy+tools"))
         for text in ("https://example.org", "example.org", "foo.mesh", "a@b", "C:\\docs", "/home/user",
                      "foo:pass", "token=secret", "empty\nquery", "bad.onion", "   "):
             self.assertIsNone(self.module.search_link(text))
@@ -48,6 +48,26 @@ class WebStart(unittest.TestCase):
         b.entry.get_text.return_value = "example.org"
         b.enter(b.entry)
         b.submit.assert_called_once_with("example.org")
+
+    def test_onion_search_uses_lite_and_preserves_old_searches(self):
+        root = "https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/"
+        lite = root + "lite/"
+        nav = self.module.navigation_address
+        self.assertEqual(self.module.start_sites()["DuckDuckGo"], lite)
+        self.assertEqual(self.module.search_link("c++ café"), lite + "?q=c%2B%2B+caf%C3%A9")
+        for url in [root, root[:-1], root[8:-1], lite, root.replace("https:", "http:")]:
+            self.assertEqual(nav(url), lite)
+        self.assertEqual(nav(root + "?q=mine%2Bcraft"), lite + "?q=mine%2Bcraft")
+        for url in [root + "?q=a&t=b", root + "#fragment", root + "settings",
+                    root + "html/?q=debian", "https://duckduckgo.com/",
+                    root.replace("https://", "https://sub.")]:
+            self.assertEqual(nav(url), url)
+        self.b.tabs = MagicMock(managed=True)
+        self.b.entry.get_text.return_value = "private search"
+        self.b.search_button = MagicMock()
+        self.b.submit = MagicMock()
+        self.b.search_terms()
+        self.b.submit.assert_not_called()
 
     def test_stop_control_is_on_toolbar_until_idle(self):
         b = self.b
@@ -108,6 +128,42 @@ class WebStart(unittest.TestCase):
             self.assertIsNone(b.pending)
             b.load.assert_not_called()
 
+    def test_only_matching_failed_https_navigation_waits_for_confirmation(self):
+        b = self.b
+        b.enabled, b.allow_scripts, b.third_party = True, True, True
+        for target, previous, retry, expected in (
+            ("https://example.org/", None, False, False),
+            ("https://example.org/", "https://example.org/", True, True),
+            ("https://example.org/other", "https://example.org/", True, False),
+            (self.module.SEARCH_PAGE, self.module.SEARCH_PAGE, True, False),
+        ):
+            b.requested, b.retry_route = previous, retry
+            b.open(target, reset=True)
+            self.assertIs(b.pool.submit.call_args.kwargs["confirm"], expected)
+
+    def test_manual_retry_replaces_stale_route_only_before_commit(self):
+        b = self.b
+        b.site, b.open, b.clear_wait = MagicMock(), MagicMock(), MagicMock()
+        b.requested = "https://example.org/"
+        b.site.get_uri.return_value = b.requested
+        b.first_document = None
+        b.submitted_get = True
+        b.scripts = False
+        error = MagicMock()
+        error.matches.return_value = False
+        started = self.module.WK.LoadEvent.STARTED
+        b.failed(b.site, started, b.requested, error)
+        b.open.assert_not_called()
+        b.site.reload.assert_not_called()
+        b.reload()
+        b.open.assert_called_once_with(b.requested, reset=True, scripts=False)
+        b.open.reset_mock()
+        b.submitted_get = b.retry_route = False
+        b.failed(b.site, started, b.requested, error)
+        b.reload()
+        b.open.assert_not_called()
+        b.site.reload.assert_called_once_with()
+
     def test_one_explicit_request_only_on_readiness(self):
         b = self.b
         b.submit("example.org")
@@ -118,7 +174,7 @@ class WebStart(unittest.TestCase):
         b.pool.submit.assert_not_called()
         b.network(b.generation, True, False)
         b.network(b.generation, True, False)
-        b.pool.submit.assert_called_once_with(self.module.site_route, "a" * 24, "www.debian.org", True, 443)
+        b.pool.submit.assert_called_once_with(self.module.site_route, "a" * 24, "www.debian.org", True, 443, confirm=False)
         self.assertIsNone(b.initial)
         self.assertIsNone(b.initial_timer)
 
@@ -154,7 +210,7 @@ class WebStart(unittest.TestCase):
         message.get_js_value.return_value.to_string.return_value = json.dumps(dict(
             visit="https://example.org/", generation=b.generation, excerpt="<b>owner</b>" * 60))
         b.message(None, message)
-        b.pool.submit.assert_called_once_with(self.module.site_route, b.generation, "example.org", True, 443)
+        b.pool.submit.assert_called_once_with(self.module.site_route, b.generation, "example.org", True, 443, confirm=False)
         b.excerpt.set_text.assert_called_once_with(("<b>owner</b>" * 60)[:500])
         b.excerpt.set_markup.assert_not_called()
         b.clear_wait()
@@ -179,4 +235,4 @@ class WebStart(unittest.TestCase):
         self.assertEqual(b.initial, "https://example.org/")
         b.pool.submit.assert_not_called()
         b.network(b.generation, True, False)
-        b.pool.submit.assert_called_once_with(self.module.site_route, b.generation, "example.org", True, 443)
+        b.pool.submit.assert_called_once_with(self.module.site_route, b.generation, "example.org", True, 443, confirm=False)

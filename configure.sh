@@ -27,8 +27,15 @@ install -d /usr/share/pixmaps
 for size in 16 32 48 64 128 256; do
     target=/usr/share/icons/hicolor/${size}x${size}/apps
     install -d "$target"
-    # Render the official silhouette over a mint tile for contrast on dark panels.
-    printf '<svg width="128" height="128" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><defs><clipPath id="tile"><rect width="128" height="128" rx="24"/></clipPath></defs><g clip-path="url(#tile)"><rect width="128" height="128" fill="#94f6cb"/><image width="128" height="128" xlink:href="data:image/png;base64,%s"/></g></svg>' \
+    # Keep the silhouette transparent. A narrow rim follows the alpha
+    # contour so its black coat is still legible on both dark panels.
+    printf '<svg width="128" height="128" viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+      <defs><filter id="rim"><feComponentTransfer in="SourceAlpha"><feFuncA type="discrete" tableValues="0 0 1 1 1"/></feComponentTransfer>
+        <feMorphology operator="dilate" radius="2.5"/><feGaussianBlur stdDeviation="0.65" result="edge"/>
+        <feFlood flood-color="#eee8df"/><feComposite in2="edge" operator="in"/>
+        <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter></defs>
+      <image x="4" y="4" width="120" height="120" filter="url(#rim)" xlink:href="data:image/png;base64,%s"/></svg>' \
         "$(base64 -w0 /usr/local/share/meshtor/agent-garrett.png)" | \
         rsvg-convert -w "$size" -h "$size" > "$target/agent-garrett.png"
     rsvg-convert -w "$size" -h "$size" /usr/share/icons/hicolor/scalable/apps/meshtor.svg > "$target/meshtor.png"
