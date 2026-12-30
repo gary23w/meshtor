@@ -59,6 +59,15 @@ Two disposable guests with independent Tor clients ran [the launch test](../test
 | Tor Project onion first document | 3.89 s | 3.31 s |
 | Tor Project onion finished | 9.33 s | 6.68 s |
 
+A second pair ran a test-only check for at least 40 characters of laid-out text intersecting the viewport. It sampled in a separate WebKit script world and reported only elapsed times. No page content was retained. This approximates readability. It cannot measure display latency, whether text is useful or whether a page is interactive.
+
+| Destination | Guest A text / finish | Guest B text / finish |
+| --- | ---: | ---: |
+| Debian | 4.98 s / 7.44 s | 4.03 s / 7.98 s |
+| Tor Project onion service | 3.13 s / 6.28 s | 3.08 s / 6.50 s |
+
+See the [three-guest experiment](peer-loading.md) for separate measurements of verified content delivered by peers. Ordinary site requests in this build still use the browser’s own Tor connection.
+
 The older scripts-off and images-off preview finished Debian in 1.79 and 2.04 seconds. Faster local interaction does not imply faster network completion. One earlier test of example.org did not return the expected text. The subsequent [privacy suite](../tests/web_vm.py) passed the example.org transition, isolation, disabled-script fixture, revocation, redirect and stale-route checks.
 
 Both guests passed the [Garrett VM exercise](../tests/garrett_vm.py) using fresh local test accounts. It checks the installed plugin registry and exercises the packaged harness through the authenticated MCP call route using a disposable discovery file. It verifies app launch, window management, two tabs, verified Tor access, page reading, links, Neovim edits, stale edit rejection and revocation. Hosted registration and OAuth sign-in reached their email forms over Tor. No real credentials, paid model call, email delivery or signed-in hosted model turn were tested. The live image has no test account, discovery fixture or diagnostic output.

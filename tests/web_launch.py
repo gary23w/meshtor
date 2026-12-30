@@ -10,19 +10,63 @@ if "--disposable" not in sys.argv or Path("/etc/meshtor-installed").exists():
     raise SystemExit("Use --disposable only on fresh test images.")
 
 sys.path.insert(0, "/usr/local/lib/meshtor")
-from web_vm import Browser, LIB, WK, memory, report, wait, settle, verified, resource
+from web_vm import GLib, Browser, LIB, WK, memory, report, wait, settle, verified, resource
 
 
 def ms(start):
     return round(1000 * (time.monotonic() - start))
 
 
+# A local test-only proxy for readable text. Never log DOM content or URLs.
+# Check a bounded number of laid-out text nodes in an isolated script world.
+TEXT_READY = r"""(() => {
+ if (!document.body) return false;
+ const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+ const range = document.createRange();
+ let length = 0;
+ for (let i = 0; i < 500; ++i) {
+    const t = walker.nextNode();
+    if (!t) break;
+    const s = t.textContent.trim();
+    if (!s || !t.parentElement || t.parentElement.closest('script,style,template,noscript,[hidden]')) continue;
+    range.selectNodeContents(t);
+    const b = range.getBoundingClientRect();
+    if (b.width < 1 || b.height < 1 || b.bottom <= 0 || b.top >= innerHeight || b.right <= 0 || b.left >= innerWidth) continue;
+    const style = getComputedStyle(t.parentElement);
+    if (style.visibility !== 'visible' || style.opacity === '0') continue;
+    length += s.length;
+    if (length >= 40) return true;
+ }
+ return false;
+})()"""
+
+
 class Launch(Browser):
-    commit = None
+    commit = readable = None
+
+    def measure_text(self, view, commit):
+        if self.site != view or commit != self.commit or self.readable:
+            return False
+
+        def checked(sender, result, *_):
+            if self.site != sender or commit != self.commit or self.readable:
+                return
+            try:
+                if sender.evaluate_javascript_finish(result).to_boolean():
+                    self.readable = time.monotonic()
+                elif time.monotonic() - commit < 35:
+                    GLib.timeout_add(95, self.measure_text, sender, commit)
+            except GLib.Error:
+                pass
+
+        view.evaluate_javascript(TEXT_READY, -1, "MeshTorBenchmark", None, None, checked, None)
+        return False
 
     def changed(self, view, event):
         if self.site == view and event == WK.LoadEvent.COMMITTED:
             self.commit = time.monotonic()
+            if self.read_text:
+                GLib.idle_add(self.measure_text, view, self.commit)
         super().changed(view, event)
 
 
@@ -45,7 +89,8 @@ def main():
     failures = 0
     for label, url in (("debian", "https://www.debian.org/"),
                        ("tor", "https://check.torproject.org/api/ip"), ("onion", onion)):
-        b.commit = None
+        b.commit = b.readable = None
+        b.read_text = label in ("onion", "debian")
         b.entry.set_text(url)
         start = time.monotonic()
         b.entry.emit("activate")
@@ -58,6 +103,9 @@ def main():
                           b.site.get_context().is_ephemeral() and b.scripts == quick and b.images == quick)
         report("page-" + label, int(valid), int(safeguards), elapsed,
                round(1000 * (b.commit - start)) if b.commit else -1, *memory())
+        if valid and b.read_text:
+            wait(lambda: b.readable, .5)
+            report("text-" + label, round((b.readable - start) * 1000) if b.readable else -1)
         failures += int(not (valid and safeguards))
         if not valid and b.site:
             b.site.stop_loading()

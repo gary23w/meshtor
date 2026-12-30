@@ -18,7 +18,7 @@ MeshTor OS 0.5.0 · Debian 13 · MeshTor engine 0.5.0 · Live session or encrypt
 
 ## Working tree preview
 
-The [0.6.0 daily build](docs/daily-desktop.md) adds tabbed MeshTor Web, Agent Garrett, and live coding in Neovim to the [earlier desktop preview](docs/frontier-preview.md). The published 0.5.0 image linked above is unchanged.
+The [0.6.0 daily build](docs/daily-desktop.md) adds tabbed MeshTor Web, Agent Garrett, and live coding in Neovim to the [earlier desktop preview](docs/frontier-preview.md). The published 0.5.0 image linked above is unchanged. See the [three-guest peer delivery experiment](docs/peer-loading.md) for the measured effects of sharing a public test page.
 
 **Browser defaults changed in the daily build.** Regular tabs allow images, JavaScript, user-initiated media and third-party HTTPS requests. This improves compatibility and increases exposure to tracking. Press **F10** for the Page menu, then uncheck JavaScript or select **Text only** before visiting a site. The scripts-off instructions under 0.5.0 describe that release. Hosted Garrett access is optional and identifies you to the service.
 
