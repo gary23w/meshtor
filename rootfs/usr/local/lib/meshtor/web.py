@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 
 # Use software rendering on machines without accelerated graphics. Leave
 # WebKit's process sandbox enabled, including inside VMs.
@@ -34,7 +35,25 @@ BLOCKED_FEATURES = frozenset("""
 """.split())
 
 
-def make_view(local, proxy_uri=None, scripts=False):
+# Applied to top-level documents in Text mode only. The page cannot supply
+# fonts or stylesheets, run code, fetch inline images or submit a form.
+READ_CSS = """
+html, body { color: #efe9df; background: #131216; font: 18px/1.6 sans-serif; }
+body { margin: 1.75rem auto; max-width: 72ch; padding: 0 1.25rem; overflow-wrap: anywhere; }
+h1, h2, h3 { line-height: 1.2; }
+a:link, a:visited { color: #ffad78; }
+a:focus { outline: 3px solid #95f8da; outline-offset: 2px; }
+svg, video, audio, canvas, iframe, [hidden], img[alt=""], img:not([alt]) { display: none !important; }
+img { width: auto !important; height: auto !important; max-width: 100% !important; }
+input[type="radio"], input[type="checkbox"], input[type="submit"] { display: none !important; }
+form input, form button, form textarea, form select { display: none !important; }
+pre, code { white-space: pre-wrap; }
+table { display: block; overflow: auto; }
+blockquote { border-inline-start: .25rem solid #ff8039; margin: 1rem 0; padding-inline-start: 1rem; }
+"""
+
+
+def make_view(local, proxy_uri=None, scripts=False, reading=False):
     if not local and not proxy_uri:
         raise RuntimeError("No private site route")
     # Never share the portal's loopback exception, renderer or script bridge.
@@ -85,7 +104,11 @@ def make_view(local, proxy_uri=None, scripts=False):
             if feature.get_identifier() in BLOCKED_FEATURES:
                 settings.set_feature_enabled(feature, False)
         view = WK.WebView(web_context=context, settings=settings,
-                          default_content_security_policy=site_policy(scripts))
+                          default_content_security_policy=site_policy(scripts, reading))
+        if reading:
+            sheet = WK.UserStyleSheet.new(READ_CSS, WK.UserContentInjectedFrames.TOP_FRAME,
+                                          WK.UserStyleLevel.USER, None, None)
+            view.get_user_content_manager().add_style_sheet(sheet)
 
     def deny(_, request):
         request.deny()
@@ -111,6 +134,8 @@ class Browser:
         self.site = None
         self.scope = self.owner = self.watch = self.pending = None
         self.scripts = False
+        self.images = False
+        self.reading = False
         self.hops = 0
         self.requested = None
         self.pool = ThreadPoolExecutor(max_workers=1)
@@ -130,6 +155,7 @@ class Browser:
 
         def button(icon, title, action):
             b = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.SMALL_TOOLBAR)
+            b.get_accessible().set_name(title)
             b.set_tooltip_text(title)
             b.connect("clicked", lambda _: action())
             bar.pack_start(b, False, False, 0)
@@ -140,11 +166,22 @@ class Browser:
         button("view-refresh-symbolic", "Reload (Ctrl+R)", self.reload)
         button("go-home-symbolic", "Internets · close site (Alt+Home)", self.home)
         self.entry = Gtk.Entry()
+        self.entry.get_accessible().set_name("Address, Ctrl+L")
+        self.entry.set_width_chars(12)
         self.entry.set_placeholder_text("Enter an HTTPS or .onion address")
         self.entry.connect("activate", lambda e: self.open(e.get_text()))
         bar.pack_start(self.entry, True, True, 2)
         self.spinner = Gtk.Spinner()
         bar.pack_start(self.spinner, False, False, 0)
+        self.reader = Gtk.ToggleButton(label="Text only")
+        self.reader.set_tooltip_text("Use local formatting and disable site styles, images, scripts and forms. Changing mode reloads this page. Ctrl+Shift+R")
+        self.reader.connect("toggled", self.reading_changed)
+        bar.pack_start(self.reader, False, False, 0)
+        self.pictures = Gtk.Button(label="Load images")
+        self.pictures.set_no_show_all(True)
+        self.pictures.connect("clicked", lambda _: self.show_images())
+        self.pictures.set_tooltip_text("Load permitted images for this site only (Ctrl+I)")
+        bar.pack_start(self.pictures, False, False, 0)
         self.shield = Gtk.Button(label="Scripts off")
         self.shield.set_tooltip_text("Privacy for this site")
         self.shield.connect("clicked", lambda _: self.options.popup())
@@ -166,6 +203,27 @@ class Browser:
         panel.show_all()
         self.badge = Gtk.Label(label="LOCAL", name="route")
         bar.pack_start(self.badge, False, False, 8)
+        button("edit-find-symbolic", "Find on page (Ctrl+F)", self.show_find)
+        self.find_bar = Gtk.Box(name="toolbar", spacing=6)
+        box.pack_start(self.find_bar, False, False, 0)
+        self.find = Gtk.SearchEntry()
+        self.find.get_accessible().set_name("Find on page")
+        self.find.set_placeholder_text("Find on this page")
+        self.find.connect("search-changed", self.search)
+        self.find.connect("stop-search", lambda *_: self.hide_find())
+        self.find.connect("activate", lambda *_: self.current().get_find_controller().search_next())
+        self.find_bar.pack_start(self.find, True, True, 0)
+        self.matches = Gtk.Label()
+        self.find_bar.pack_start(self.matches, False, False, 6)
+        for title, action in (("Previous", lambda: self.current().get_find_controller().search_previous()),
+                              ("Next", lambda: self.current().get_find_controller().search_next()),
+                              ("Close", self.hide_find)):
+            item = Gtk.Button(label=title)
+            item.connect("clicked", lambda _, fn=action: fn())
+            self.find_bar.pack_start(item, False, False, 0)
+        self.find_bar.show_all()
+        self.find_bar.set_no_show_all(True)
+        self.find_bar.hide()
         self.notice = Gtk.Label(name="notice", wrap=True)
         self.notice.set_no_show_all(True)
         box.pack_start(self.notice, False, False, 0)
@@ -211,7 +269,8 @@ class Browser:
             #toolbar {{ padding: 6px 10px; background: {bg}; border-bottom: 1px solid {line}; }}
             #toolbar button {{ background: transparent; color: #eee9e7; border: 0; box-shadow: none; }}
             #toolbar button:hover {{ background: {panel}; color: {fg}; }}
-            #toolbar button:disabled {{ color: #756e6d; }}
+            #toolbar button:checked {{ background: {fg}; color: {bg}; }}
+            #toolbar button:disabled {{ color: #aa9b98; }}
             #toolbar entry {{ background: {panel}; color: #f4f1ee; border: 1px solid {line}; }}
             #toolbar entry:focus {{ border-color: {fg}; }}
             #shade {{ background: {bg}; }}
@@ -234,7 +293,12 @@ class Browser:
         return True
 
     def attach(self, local, proxy=None):
-        view = make_view(local, proxy, self.scripts)
+        view = make_view(local, proxy, self.scripts, not local and self.reading)
+        if not local:
+            view.get_settings().set_auto_load_images(self.images)
+        controller = view.get_find_controller()
+        controller.connect("found-text", self.found)
+        controller.connect("failed-to-find-text", lambda ctrl: self.found(ctrl, 0))
         view.connect("decide-policy", self.decide, local)
         view.connect("load-failed", self.failed)
         view.connect("load-changed", self.changed)
@@ -249,6 +313,49 @@ class Browser:
             self.outside.add_overlay(view)
         view.show()
         return view
+
+    def reading_changed(self, button):
+        self.reading = button.get_active()
+        if self.site:
+            self.restart(False)
+        elif self.pending:
+            self.home()
+
+    def show_images(self):
+        if self.site and not self.reading and not self.images:
+            self.images = True
+            self.site.get_settings().set_auto_load_images(True)
+            self.update()
+
+    def show_find(self):
+        if not self.pending:
+            self.find_bar.show()
+            self.find.grab_focus()
+            self.find.select_region(0, -1)
+
+    def hide_find(self):
+        if self.find_bar.get_visible():
+            self.find_bar.hide()
+            self.current().get_find_controller().search_finish()
+            self.find.set_text("")
+            self.matches.set_text("")
+            self.current().grab_focus()
+
+    def search(self, entry):
+        if not self.find_bar.get_visible():
+            return
+        controller = self.current().get_find_controller()
+        if entry.get_text():
+            controller.search(entry.get_text(), WK.FindOptions.CASE_INSENSITIVE |
+                              WK.FindOptions.WRAP_AROUND, 999)
+        else:
+            controller.search_finish()
+            self.matches.set_text("")
+
+    def found(self, controller, count):
+        if (self.find_bar.get_visible() and self.find.get_text()
+                and controller == self.current().get_find_controller()):
+            self.matches.set_text("999+" if count > 999 else str(count) if count else "No matches")
 
     def tell(self, message=""):
         self.notice.set_text(message)
@@ -350,6 +457,7 @@ class Browser:
         self.entry.set_text(target)
         self.entry.set_position(0)
         self.views.set_visible_child(self.outside)
+        scripts = scripts and not self.reading
         self.pending = self.pool.submit(site_route, self.generation, scope[1], scripts)
         self.update()
         self.pending.add_done_callback(
@@ -422,6 +530,8 @@ class Browser:
             self.tell("Stopped. Press Ctrl+R to retry or Alt+Home for Internets.")
 
     def drop_site(self):
+        self.hide_find()
+        self.images = False
         self.clear_wait()
         self.options.popdown()
         if self.pending:
@@ -462,7 +572,11 @@ class Browser:
         external = bool(self.site or self.pending)
         self.back.set_sensitive(external)
         self.forward.set_sensitive(not self.pending and view.can_go_forward())
-        self.shield.set_visible(bool(self.site))
+        self.reader.set_sensitive(not self.pending)
+        self.shield.set_visible(bool(self.site) and not self.reading)
+        self.pictures.set_visible(bool(self.site) and not self.reading)
+        self.pictures.set_label("Images on" if self.images else "Load images")
+        self.pictures.set_sensitive(not self.images)
         self.badge.set_text("TOR" if external else "INTERNETS")
         if self.pending or (self.site and self.site.is_loading()):
             self.spinner.start()
@@ -552,9 +666,17 @@ class Browser:
     def keys(self, _, event):
         key = Gdk.keyval_name(event.keyval)
         if event.state & Gdk.ModifierType.CONTROL_MASK:
-            if key == "l":
+            if key == "R" and event.state & Gdk.ModifierType.SHIFT_MASK and not self.pending:
+                self.reader.set_active(not self.reading)
+            elif key == "l":
                 self.entry.grab_focus()
                 self.entry.select_region(0, -1)
+            elif key == "i":
+                self.show_images()
+            elif key == "f":
+                self.show_find()
+            elif key == "n":
+                subprocess.Popen(["/usr/local/bin/web"], start_new_session=True)
             elif key == "r":
                 self.reload()
             elif key == "w":
@@ -569,6 +691,8 @@ class Browser:
             {"Home": self.home, "Left": self.previous, "Right": self.current().go_forward}[key]()
         elif key == "F5":
             self.reload()
+        elif key == "Escape" and self.find_bar.get_visible():
+            self.hide_find()
         elif key == "Escape" and (self.pending or self.initial):
             self.home()
         elif key == "Escape" and self.site and self.site.is_loading():
@@ -582,5 +706,8 @@ class Browser:
 
 
 if __name__ == "__main__":
-    browser = Browser(sys.argv[1] if len(sys.argv) > 1 else None)
+    focus = sys.argv[1:] == ["--focus-address"]
+    browser = Browser(sys.argv[1] if not focus and len(sys.argv) > 1 else None)
+    if focus:
+        browser.entry.grab_focus()
     Gtk.main()

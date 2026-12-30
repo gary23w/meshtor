@@ -169,6 +169,14 @@ enum Proxy {
 }
 
 impl Proxy {
+    // Only the site's own HTTPS connection can overlap the Tor exit's
+    // connect reply with the TLS handshake. Never race exits or replay data.
+    fn optimistic_https(&self, name: &str, port: u16) -> bool {
+        matches!(self, Self::Browser {host, ..}
+            if port == 443 && name.eq_ignore_ascii_case(host)
+            && !host.ends_with(".onion") && self.permits(name, port))
+    }
+
     fn permits(&self, name: &str, port: u16) -> bool {
         if !valid(name) {
             return false;
@@ -266,7 +274,17 @@ async fn connect(c: Client, mut s: TcpStream, proxy: Proxy) -> Result<()> {
     })
     .await??;
     ensure!(proxy.permits(&name, port));
-    let remote = timeout(LIMIT, c.connect((name.as_str(), port))).await;
+    let remote = timeout(LIMIT, async {
+        let target = (name.as_str(), port);
+        if proxy.optimistic_https(&name, port) {
+            let mut prefs = arti_client::StreamPrefs::new();
+            prefs.optimistic();
+            c.connect_with_prefs(target, &prefs).await
+        } else {
+            c.connect(target).await
+        }
+    })
+    .await;
     let Ok(Ok(stream)) = remote else {
         s.write_all(if http {
             b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n"
@@ -493,6 +511,26 @@ mod tests {
         let onion = browser_policy(&zone, "current strict site.onion").unwrap();
         assert!(onion.permits("site.onion", 80));
         assert!(!onion.permits("other.onion", 80));
+    }
+
+    #[test]
+    fn only_first_party_public_tls_has_an_early_handshake() {
+        let zone = Zone {
+            generation: "one".into(),
+            ..Zone::default()
+        };
+        for policy in ["one strict example.org", "one scripts example.org"] {
+            let p = browser_policy(&zone, policy).unwrap();
+            assert!(p.optimistic_https("EXAMPLE.ORG", 443));
+            assert!(!p.optimistic_https("other.org", 443));
+            assert!(!p.optimistic_https("example.org", 80));
+        }
+        let onion = browser_policy(&zone, "one strict fixture.onion").unwrap();
+        for port in [80, 443] {
+            assert!(!onion.optimistic_https("fixture.onion", port));
+        }
+        assert!(!Proxy::Connect.optimistic_https("example.org", 443));
+        assert!(!Proxy::Socks.optimistic_https("example.org", 443));
     }
 
     #[tokio::test]

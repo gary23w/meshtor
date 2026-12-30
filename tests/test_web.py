@@ -66,6 +66,14 @@ class Web(unittest.TestCase):
         self.assertNotIn("https:", site_policy(False))
         self.assertIn("script-src 'self' https:", site_policy(True))
 
+    def test_text_only_rejects_site_assets_and_forms(self):
+        with self.assertRaises(ValueError):
+            site_policy(True, True)
+        rules = site_policy(False, True).split("; ")
+        for feature in ("style-src", "form-action", "script-src", "frame-src",
+                        "img-src", "connect-src", "font-src", "worker-src", "media-src"):
+            self.assertIn(feature + " 'none'", rules)
+
     def test_private_proxy_only(self):
         session = "a"*24
         with patch("destinations.socket.socket") as create:
