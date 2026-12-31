@@ -38,6 +38,10 @@ Your session onion address and mesh address can spread beyond your immediate nei
 
 ### Does a larger mesh make the web faster?
 
+Open **Discover → Global pages** to publish signed public text and an optional image, or get a page from up to three direct providers at a time. Each provider contacted can see your request. Serving a copy requires a separate choice. See [how it works](global-pages.md) and [live Tor measurements](global-scaling.md).
+
+Participating websites can also [offer public assets on Global](site-images.md). Choose **Get assets** for a single copy. **Subscribe** requests updates for up to an hour, even with the browser closed. Providers can associate requests with a pack, time and mesh identity. Publishing with updates enabled links those revisions by a short-lived signing key. Check the full origin before using the pack. The live site must approve the exact files and can detect their use. Ordinary address-bar visits never ask peers for assets. See the [first-visit tests](first-visit-live.md).
+
 Ordinary web traffic uses your own MeshTor Tor client. Other people's machines never serve as your public web exits in this configuration. A new neighbor adds someone to talk to. It doesn't add their bandwidth to your web download.
 
 The separate private mesh engine can send traffic to a service behind another peer, compare available paths and reuse eligible web resources locally. Every additional mesh hop can also add latency. See the [measured first page loads](testing.md#measured-first-page-loads) before assuming a speedup.

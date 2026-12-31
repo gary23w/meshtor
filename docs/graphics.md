@@ -1,0 +1,61 @@
+# Testing graphics and input
+
+Open **Settings → Rain benchmark** or press **Ctrl+K** in Home, type **rain** and press Enter. The benchmark also runs from a terminal with `rain`. It starts only on request, needs no network or sign-in and writes no results to disk. Press Esc to close it.
+
+Use the size you normally work at. After the first run, resize the window if needed, choose **Run again** and leave it visible. On a second run open Terminal with **Ctrl+Alt+T** and type while watching the rain. Also try switching launcher pages, dragging a window and scrolling in Web. If the animation catches or keys appear late, investigate that configuration even when the test passes.
+
+## Reading the result
+
+The test draws 280 streams of 24 glyphs plus 1,200 streaks using a single indexed OpenGL draw and a local font atlas. Its own GTK window exercises the desktop separately from Garrett. The amount of work stays fixed during a run. The clock controls motion so slow frames don't slow down the simulation.
+
+Each glyph faces the camera. The 64 grayscale glyphs share a single texture, with bilinear filtering up close and trilinear filtering at a distance. The smallest mipmap keeps four texels per glyph edge to limit blending between neighboring letters. Streaks use their actual overlap with each pixel. At fractional widths this spreads brightness across adjacent pixels as the streak moves. The base texture uses 256 KiB and the five levels together use 341 KiB before driver alignment. No extra full-screen buffer is needed.
+
+To check coverage on a private X11 display with the guest's Python and OpenGL libraries, add the directory containing `rain.py` and `rain.vert` to `PYTHONPATH` and run `python3 tests/rain_coverage.py --disposable`. This renders an isolated 0.8-pixel streak through the production shaders at 17 offsets spanning one pixel. Its summed brightness must stay within 0.015 of 0.8. The test reads pixels synchronously, so run it separately from a timing sample.
+
+After a one-second warmup, the test counts intervals between OpenGL buffer swaps for ten seconds. On X11, SDL supplies the OpenGL context and swap for a GTK child window. The test requests immediate swaps and paces them against a 120 FPS clock. If that context is unavailable, it measures completed GTK GLArea paints instead. A GPU fence limits pending work to one frame, and the last frame must finish before scoring. The test reports the render size in pixels. A resized or minimized test needs another run. Use **Run for 60 s** or `rain --minute` for a longer sample.
+
+Choose 120 FPS for normal runs or 200 FPS for a stress test. The size and workload stay the same. On Linux with Python timer support, a periodic monotonic timer wakes the drawing thread without spinning. Delayed expirations are consumed together and only a real swap counts.
+
+| Check | 120 FPS | 200 FPS |
+| --- | ---: | ---: |
+| Average rate | At least 114 FPS | At least 190 FPS |
+| 95th percentile | At most 10 ms | At most 6 ms |
+| Late frames | At most 1% over 12.5 ms | At most 1% over 7.5 ms |
+| Longest frame | Less than 25 ms | Less than 15 ms |
+
+These are local engineering goals. The 99th percentile shows the time that 99% of frames met or beat. A single long freeze can fail a run with a high average. A result over 100 FPS on a 60 Hz monitor measures rendering throughput. The panel can still show only 60 distinct refreshes each second.
+
+## Display selection
+
+The live session looks for a refresh rate near 120 Hz on a single active output, keeping the current resolution. It uses only advertised timings on hardware. Existing rates at 119 Hz and above, multi-display layouts and the safe graphics boot option are left alone. The standard VirtIO guest at 1280 × 800 or with a small boot mode first tries a 1280 × 800 virtual mode at 120 Hz. If rejected it tries normal 1280 × 800 and then 1280 × 768. Check the active mode with `xrandr --current` and look for the asterisk.
+
+**Software** means the GL renderer identified a software implementation. **Virtual GPU** includes VirGL. **OpenGL** means the renderer didn't identify itself as one of those. Check **Settings → Graphics** to see details of the current session. A virtual GPU can still depend on software on the host. None of these labels guarantee a smooth display.
+
+- `rain --once` prints one result, closes, and returns 0 for a pass, 1 for a completed run below target or 2 for an interrupted run or a failed GL test. Run it from a graphical session with OpenGL 3.3.
+- `rain --target 200 --minute` runs the five-millisecond frame budget for a minute. This leaves the desktop refresh rate and physical display unchanged.
+- `MESHTOR_SOFTWARE_RENDERING=1 rain --once` requests Mesa software rendering for just that run. Compare like sizes on the same system.
+- `MESHTOR_SOFTWARE_RENDERING=1 web` tests Web without hardware compositing. The local rain test does not enable WebGL or WebGPU for sites.
+
+## Virtual machines
+
+On accelerated VirtIO the session skips automatic redirection of every window to an extra XComposite pixmap. Other displays keep it for window dragging. To compare the two paths, set `MESHTOR_WINDOW_BACKING=1` or `0` before the live desktop starts. In the VM, `mesh-graphics` shows the active mode and renderer.
+
+Use `--auto-graphics` on the VM launcher to choose VirGL when the host reports direct hardware acceleration. Otherwise the launcher uses VirtIO 2D. The VM takes at most as many virtual CPUs as the host reports. The Windows preview uses the default WSL distribution and discovers its user and KVM group each time.
+
+The launcher keeps a working graphics driver. When WSL starts on software rendering, it checks for an accelerated Mesa D3D12 bridge. If Windows reports a single active display adapter, the launcher tries it first and verifies the renderer. With multiple active adapters, a mismatch or an unavailable hint, the driver chooses. Explicit driver, software and adapter choices take precedence. The guest has no host adapter preference.
+
+### Concurrent harness test
+
+In a fresh, offline UI probe with no network adapter, run `python3 tests/harness_load.py --disposable` as the desktop user. The guest fixture requires a private live boot with product name UI-1 or UI-2 and DISPLAY=:0. It opens the real local Garrett app, a terminal running cat, and a minute of digital rain. It calls the local server health endpoint twice per second without submitting a model request. Use `--target 200` to repeat at the higher target. Neither the fixture nor its instrumentation is part of the live desktop.
+
+When the guest prints `HARNESS READY`, run the private host input probe with `--disposable --harness`. It checks for a visible desktop, samples an exposed region of each animation for 42 seconds and measures terminal text changes. A black output, missing input or either frozen animation invalidates a run. Keep the test display at 1280 × 800 and retain the default text size, initial Garrett theme and panel position.
+
+### Launcher and other probes
+
+For a diskless 1 GiB test use `python3 tools/live_pair.py /path/to/image.iso --single --memory-mib 1024 --auto-graphics` on a compatible KVM host with X11. Use `--virgl` to request VirGL explicitly or omit both flags to compare standard VirtIO. The normal launcher default is 3072 MiB per VM. A single VM gets four virtual CPUs on hosts with at least six logical CPUs, otherwise up to three. Add `--offline` for no network card. The optional `--clipboard` opens a separate window for one text transfer at a time. The desktop draws GTK controls into a local image on VirtIO. It respects an existing `GDK_RENDERING` preference and removes its own override before launching other apps.
+
+Guest frame times exclude the display bridge and physical monitor. In the isolated 1280 × 800 QEMU setup for [display_input.py](../tests/display_input.py), run the existing `--disposable` input checks on a fresh guest. On another fresh guest use `--disposable --rain` to sample the host framebuffer while a terminal opens over the animation. Use `--disposable --rain-minute` to follow that test with a full minute including 42 seconds of typing. The script verifies the private test display before injecting input. It reports visible changes in a strip of rain and checks terminal response separately. Sampling may miss an update. Compare repeated runs and check the slowest frames.
+
+For the application itself, start `garrett --local` without a model request. Switch to the dark palette and open **Settings → Models**. Leave the pointer still for at least ten seconds, then open a terminal over part of the window and type. The separately packaged Garrett binary determines that app's frame rate. With the local high-refresh preview, the exposed margin keeps moving while another window has focus. Minimized windows and chat do not require continuous rain rendering. Normal image builds still use the verified Garrett distribution.
+
+The same private display test accepts `--disposable --garrett-rain` on a fresh, offline guest. It checks the active tab colors before it measures changes in the left margin of the Models page. Use `--disposable --garrett-work` to measure the same margin while typing in a second window. Keep the default text size, window geometry and initial light theme for that test.

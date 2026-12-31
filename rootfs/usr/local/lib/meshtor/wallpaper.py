@@ -38,6 +38,14 @@ def retain_windows():
     return display
 
 
+def release_windows(display):
+    # Closing the redirect owner's connection releases XComposite backing.
+    import ctypes as c
+    close = c.CDLL("libX11.so.6").XCloseDisplay
+    close.argtypes = [c.c_void_p]
+    close(display)
+
+
 def landscape(width, height):
     stride = (width + 7) // 8
     bits = bytearray(stride * height)

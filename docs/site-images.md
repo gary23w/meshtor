@@ -1,0 +1,42 @@
+# Public website assets on Global
+
+MeshTor Web can use a pack of images and simple styles on the first visit to a participating website. This requires the publisher's files, your choice to get them, and the live site's permission. The browser opens a fresh Tor connection to the site for the actual page. Ordinary address-bar visits and search results never query peers or use these packs.
+
+## Get one copy
+
+1. Choose **Global** and open **MeshTor Web → Discover → Global pages**. Check the full origin. Anyone can claim a title or site. Compare the **Page ID** with the publisher through a trusted channel if possible.
+2. Choose **Get assets**. Providers see that your mesh session requested this particular pack and when. A provider can change during the transfer. The files arrive over existing encrypted Global peer links and stay in memory.
+3. Choose **Open … with assets**. Only the exact root address can accept them. A website can detect use of a pack, for example by seeing which files you skip. Avoid this mode for sensitive browsing. If the site declines, the browser uses the site's ordinary styles and fallback images.
+4. **Share this copy on Global** is a separate decision. Sharing continues after closing a tab. Use **Stop sharing** or **Clear**. Copies already received by other people cannot be withdrawn.
+
+## Subscribe for up to one hour
+
+Choose **Subscribe** on a pack that offers updates. Select **1, 2 or 4 MiB** and confirm the background download. A subscription pins this origin and publisher key. This key links successive publications but does not establish who operates the site. Newer revisions must be signed by the same publisher for the same origin. A different key requires a new subscription.
+
+- The limit charges 16 KiB per requested block, rounding the final block up and including retries. Encoding, Tor, discovery and protocol overhead add traffic beyond that limit. There is no automatic renewal. Up to three subscriptions can be active.
+- Updates use existing direct offers, independently of whether you are browsing. They can continue while Web is closed. The browser never asks providers to fetch a missing file from a website. One background download runs at a time and foreground requests take priority.
+- Choose **Open with assets** under **Subscriptions** to use the verified copy. A failed update leaves the previous verified copy available until it expires. Active subscriptions never volunteer your copy to other readers.
+- **Unsubscribe** drops the saved copy and stops new requests. In-flight replies may arrive. Switching Internets, disabling Global web access or ending the session also clears subscriptions. A page that is already open can retain the assets it received.
+
+## Publish a pack
+
+Only distribute public material you own or have permission to share. Strip personal metadata. Use one to eight nonempty files totaling at most 1 MiB. Keep the ordinary fallback available to every browser.
+
+1. Run `python3 -IB tools/site_images.py https://www.example.org hero.webp logo.png colors.css` from the checkout with project dependencies. The tool reads local files in order. It prints a header and sample CSS. Use the full v3 origin for an onion site.
+2. Set the printed header on the **public root HTML document**. Use `Cache-Control: public, max-age=300` only if appropriate. Keep personalized pages, login screens and restricted assets out. Preserve your site's security policy.
+3. Use the generated CSS variables for background images. For example, `background-image: var(--meshtor-webp-HASH, url("/hero.webp"))` refers to the file's lowercase SHA-256. Keep alternative text or accessible labels for meaningful images. The origin supplies the layout and fallback paths. Do not relax CSP for this feature.
+4. Open **Share site assets** in Global. Enter the exact origin and choose the same files in the same order. Confirm permission and compare **Publisher header** with the deployed value. To issue signed revisions, check **Offer updates** on each publication. Clear the previous pack, publish for the same origin and check that option again. A different origin, a one-off publication, a network change or expiry of the one-hour publishing key ends the series. Relays keep the original signature.
+5. Any change to origin, file order or bytes requires a new header. Withdrawing the header prevents new approvals even if someone still has an older copy.
+
+### Accepted files
+
+- Static PNG, JPEG, WebP and a restricted single-image AVIF layout, with declared dimensions up to 2,048 by 2,048. The container checks are conservative. Unusual layouts may be rejected. WebKit handles pixel decoding in its sandbox. These checks do not guarantee a valid image or remove metadata.
+- A simple ASCII stylesheet up to 8 KiB, with at most 64 rules. Each selector is one class starting with `.mt-` followed by a lowercase letter and up to 47 lowercase letters, digits or hyphens. An example is `.mt-banner { color: #117733; font-weight: 700; }`. The browser reconstructs the allowed declarations. Color, background-color and border-color take six-digit hex colors. Font-weight accepts 100 to 900 in steps of 100. Text-align accepts left, right, center, start or end. No arbitrary selectors, escapes, URLs, imports, scripts, positioning or font downloads are allowed.
+
+## Authorization
+
+PNG-only packs keep `MeshTor-Images: v1=…`. Mixed or non-PNG packs use `MeshTor-Assets: v2=…`. The checksum is the lowercase SHA-256 of ASCII lines ending in LF, including the last line. The first line is `meshtor-images-v1` or `meshtor-assets-v2`, then the canonical origin without the trailing slash, then each file's lowercase SHA-256 in order. The token is public. The live response supplies the authorization.
+
+Only a fresh top-level GET to the exact HTTPS or onion root can opt in. The browser checks the HTML status, token, expiry, positive public max-age and absence of Set-Cookie, Vary, authentication challenges and partial content. Redirects, reloads, managed tabs, accounts, text mode and images-off mode cannot reuse an approval. Global peers receive no browser history, private cookies, form bodies, URL queries or WebKit cache entries through this feature. Public offers reveal the origin and requesting them can identify interests.
+
+See [first-visit results](first-visit-live.md), [earlier PNG measurements](site-images-live.md), [Global controls](global-pages.md) and [the validation code](../rootfs/usr/local/lib/meshtor/asset_formats.py).

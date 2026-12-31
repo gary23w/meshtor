@@ -1,8 +1,41 @@
 """Local desktop preferences. No peer or browsing state."""
 from pathlib import Path
+from typing import NamedTuple
+
 from durable import save_preference
 
-THEMES = ("0rcus", "Standard")
+
+class Theme(NamedTuple):
+    label: str
+    variant: str
+    bg: str
+    panel: str
+    raised: str
+    edge: str
+    accent: str
+    text: str
+    muted: str
+    heading: str = "DejaVu Sans"
+
+    @property
+    def icon(self):
+        suffix = "" if self.variant == "ember" else "-" + self.variant
+        return f"/usr/share/pixmaps/meshtor{suffix}.png"
+
+
+# Keep the original preference IDs so installed desktops retain their choice.
+DEFAULT = "Standard"
+THEMES = {
+    DEFAULT: Theme("Peaceful", "standard", "#09141e", "#10212f", "#162f3e",
+                   "#254250", "#72edc2", "#f1faff", "#aec9dc"),
+    "Agent Garrett": Theme("Agent Garrett", "garrett", "#000000", "#0d0d0d", "#202020",
+                           "#494949", "#ffffff", "#ffffff", "#bdbdbd"),
+    "0rcus": Theme("0rcus", "ember", "#100d10", "#1b1518", "#2c1c1d",
+                   "#3c2929", "#ff8039", "#fff1e3", "#c9b7b1", "Chakra Petch"),
+}
+CHOICES = {key: theme.label for key, theme in THEMES.items()}
+_SAVED = {(key + "\n").encode("ascii"): key for key in THEMES}
+_LIMIT = max(map(len, _SAVED)) + 1
 
 
 def path():
@@ -12,15 +45,13 @@ def path():
 def read():
     try:
         with path().open("rb") as f:
-            if f.read(16) == b"Standard\n":
-                return "Standard"
+            return _SAVED.get(f.read(_LIMIT), DEFAULT)
     except OSError:
-        pass
-    return "0rcus"
+        return DEFAULT
 
 
 def write(name):
-    if name not in THEMES:
+    if not isinstance(name, str) or name not in THEMES:
         raise ValueError("Unknown theme")
     save_preference(path(), (name + "\n").encode("ascii"))
 

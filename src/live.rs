@@ -37,6 +37,7 @@ struct Peer {
     onion: String,
     tx: mpsc::Sender<(bool, String)>,
     modern: bool,
+    bulletins: bool,
     degree: usize,
 }
 type Peers = HashMap<Addr, Peer>;
@@ -186,6 +187,7 @@ impl Network {
                     onion: intro[0].1.clone(),
                     tx,
                     modern: self.private,
+                    bulletins: false,
                     degree: TARGET,
                 },
             );
@@ -204,12 +206,18 @@ impl Network {
                 return;
             }
             if !me.private {
-                let hello = packet::build_ipv6(me.id.addr(), peer, &[packet::CHAT, 0, b'2']);
-                if !matches!(
-                    timeout(WAIT, write.send(FrameType::Data, &hello)).await,
-                    Ok(Ok(()))
-                ) {
-                    return;
+                // Legacy clients silently ignore unknown control prefixes.
+                // Never send a larger frame before the other end opts in.
+                for capability in [&b"\x002"[..], b"\x00G2"] {
+                    let mut body = vec![packet::CHAT];
+                    body.extend(capability);
+                    let hello = packet::build_ipv6(me.id.addr(), peer, &body);
+                    if !matches!(
+                        timeout(WAIT, write.send(FrameType::Data, &hello)).await,
+                        Ok(Ok(()))
+                    ) {
+                        return;
+                    }
                 }
             }
             let mut tick = tokio::time::interval(Duration::from_secs(45));
@@ -247,7 +255,8 @@ impl Network {
                         let Some((direct,line))=line else{break};
                         let mut b=vec![packet::CHAT];
                         if direct{b.extend([0,b'D'])}
-                        b.extend(line.as_bytes());
+                        let Some(content) = social::wire_message(&line) else {continue};
+                        b.extend_from_slice(&content);
                         (FrameType::Data,packet::build_ipv6(me.id.addr(),peer,&b))
                     }
                 };
@@ -260,6 +269,7 @@ impl Network {
             let joined = std::time::Instant::now();
             let burst = if self.private { 128 } else { 16 };
             let mut budget = burst;
+            let mut bulk = social::BULK_BURST;
             let mut since = std::time::Instant::now();
             loop {
                 let Ok(Ok((t, b))) = timeout(Duration::from_secs(115), read.recv()).await else {
@@ -267,12 +277,17 @@ impl Network {
                 };
                 if since.elapsed() >= Duration::from_secs(5) {
                     budget = burst;
+                    bulk = social::BULK_BURST;
                     since = std::time::Instant::now();
                 }
-                if budget == 0 {
+                let bulletin = !self.private
+                    && t == FrameType::Data
+                    && (b.get(41..44) == Some(b"\x00G[") || b.get(41..43) == Some(b"\x00P"));
+                let remaining = if bulletin { &mut bulk } else { &mut budget };
+                if *remaining == 0 {
                     break;
                 }
-                budget -= 1;
+                *remaining -= 1;
                 match t {
                     FrameType::PeerDirectory if b.len() <= 1024 => {
                         let directory = packet::decode_directory(&b);
@@ -301,6 +316,8 @@ impl Network {
                     FrameType::Data
                         if (42..=if self.private {
                             social::MAX_LINE + 43
+                        } else if bulletin {
+                            social::BULK_LINE + 43
                         } else {
                             523
                         })
@@ -318,6 +335,33 @@ impl Network {
                         if !self.private && &b[41..] == b"\x002" {
                             if let Some(p) = self.peers.lock().unwrap().get_mut(&peer) {
                                 p.modern = true;
+                            }
+                            continue;
+                        }
+                        if !self.private && &b[41..] == b"\x00G2" {
+                            if let Some(p) = self.peers.lock().unwrap().get_mut(&peer) {
+                                p.bulletins = true;
+                            }
+                            continue;
+                        }
+                        if bulletin {
+                            if !self
+                                .peers
+                                .lock()
+                                .unwrap()
+                                .get(&peer)
+                                .is_some_and(|p| p.bulletins)
+                            {
+                                continue;
+                            }
+                            if b[42] == b'P' {
+                                if let Some(line) = social::unpack_piece(&b[41..]) {
+                                    let _ = self.directory.send((peer, true, line));
+                                }
+                            } else if let Ok(line) = std::str::from_utf8(&b[43..]) {
+                                if social::bulletin_line(line) {
+                                    let _ = self.directory.send((peer, true, line.into()));
+                                }
                             }
                             continue;
                         }
@@ -557,14 +601,27 @@ async fn serve_slot(c: &Client, seed: [u8; 32], epoch: u64, own: &str) -> Result
 // A single slow slot cannot set the pace for its sibling.
 fn retry_delay(peers: usize, rounds: u8, jitter: u32) -> Duration {
     let (base, spread) = match (peers, rounds) {
-        (0, 0..=2) => (4, 5),
-        (0, 3..=5) => (10, 7),
+        (0, 0..=1) => (1, 3),
+        (0, 2..=3) => (4, 4),
+        (0, 4..=5) => (10, 7),
         (0, _) => (18, 16),
-        (1, 0..=3) => (8, 8),
+        (1, 0..=2) => (5, 6),
+        (1, 3) => (8, 8),
         (1, _) => (60, 21),
         _ => (210, 16),
     };
     Duration::from_secs(base + u64::from(jitter % spread))
+}
+
+// Leave the second lookup its full Tor budget. Only the first cold lookup
+// of the volunteering slot gets a short deadline. That slot can miss a
+// newly published descriptor while its first rendezvous is still pending.
+fn lookup_budget(alternate: bool, peers: usize, rounds: u8) -> Duration {
+    if !alternate && peers == 0 && rounds == 0 {
+        Duration::from_secs(10)
+    } else {
+        SLOT_WAIT
+    }
 }
 
 // A collision can leave everyone answering the same slot. An isolated
@@ -586,10 +643,10 @@ impl Drop for Volunteer {
 async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &Mutex<Volunteer>) {
     let Some(client) = &n.c else { return };
     let mut changes = n.changes.subscribe();
-    let fallback = Duration::from_secs(20 + u64::from(OsRng.next_u32() % 16));
+    let fallback = Duration::from_secs(14 + u64::from(OsRng.next_u32() % 16));
     let mut alone_since = tokio::time::Instant::now();
     let mut rounds = 0u8;
-    sleep(Duration::from_millis(100 + OsRng.next_u32() as u64 % 850)).await;
+    sleep(Duration::from_millis(50 + OsRng.next_u32() as u64 % 450)).await;
     loop {
         // A healthy mesh needs no recurring public lookups. Retain any
         // existing volunteer until it expires and wake on membership loss.
@@ -602,7 +659,10 @@ async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &
         let name = rotate::epoch_address(&seed, epoch);
         // Bound an unanswered discovery slot without cutting the budget
         // for an authenticated peer connection or a user's web request.
-        let lookup = timeout(SLOT_WAIT, hint(client, &name));
+        let lookup = timeout(
+            lookup_budget(alternate, n.count(), rounds),
+            hint(client, &name),
+        );
         tokio::pin!(lookup);
         let publish = |switch: bool| {
             let mut host = role.lock().unwrap();
@@ -628,7 +688,7 @@ async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &
         // consume its result even if another volunteer answers meanwhile.
         let result = tokio::select! {
             r=&mut lookup => r,
-            _=sleep(Duration::from_secs(3 + u64::from(OsRng.next_u32() % 4))),
+            _=sleep(Duration::from_millis(1500 + u64::from(OsRng.next_u32() % 2000))),
                 if !alternate && rounds == 0 && n.count() == 0 => {
                     if n.count() == 0 {publish(false);}
                     lookup.await
@@ -834,6 +894,7 @@ mod discovery_tests {
                     ),
                     tx,
                     modern: true,
+                    bulletins: false,
                     degree: i + 1,
                 },
             );
@@ -885,8 +946,14 @@ mod discovery_tests {
 
     #[test]
     fn sparse_mesh_retries_are_bounded() {
+        assert!(lookup_budget(false, 0, 0) < SLOT_WAIT);
+        assert_eq!(lookup_budget(true, 0, 0), SLOT_WAIT);
+        assert_eq!(lookup_budget(false, 1, 0), SLOT_WAIT);
+        assert_eq!(lookup_budget(false, 0, 1), SLOT_WAIT);
         for jitter in [0, 1, 15, u32::MAX] {
-            assert!((4..=8).contains(&retry_delay(0, 0, jitter).as_secs()));
+            assert!((1..=3).contains(&retry_delay(0, 0, jitter).as_secs()));
+            assert!(retry_delay(0, 2, jitter) > retry_delay(0, 1, jitter));
+            assert!(retry_delay(0, 4, jitter) > retry_delay(0, 3, jitter));
             assert!((18..=33).contains(&retry_delay(0, 255, jitter).as_secs()));
             assert!(retry_delay(1, 0, jitter) < retry_delay(1, 12, jitter));
             assert!(retry_delay(1, 12, jitter) < retry_delay(2, 0, jitter));

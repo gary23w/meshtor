@@ -1,5 +1,6 @@
 """A local start page and one disposable site view. No browser profile on disk."""
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -9,16 +10,24 @@ import subprocess
 
 os.environ["TZ"] = "UTC"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import appearance
 from rendering import accelerated
 COMPOSITE = accelerated()
 if not COMPOSITE:
     os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"
 
+# Batch GTK's toolbar drawing on virtual displays. WebKit's page compositor
+# makes its own acceleration decision. Leave the environment of child apps alone.
+_local_paint = "GDK_RENDERING" not in os.environ and Path("/sys/module/virtio_gpu").exists()
+if _local_paint:
+    os.environ["GDK_RENDERING"] = "image"
 import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("WebKit2", "4.1")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango, WebKit2 as WK
+if _local_paint:
+    del os.environ["GDK_RENDERING"]
 from destinations import HOME, address, portal_address, site_key, site_policy, site_route, verification_frame, viewport
 
 GLib.set_prgname("MeshTorWeb")
@@ -97,6 +106,15 @@ blockquote { border-inline-start: .25rem solid #ff8039; margin: 1rem 0; padding-
 """
 
 
+@lru_cache(maxsize=1)
+def blocked_features():
+    # Engine metadata is immutable for this process. Never cache a site's
+    # settings, route, view, data manager or browsing context here.
+    features = WK.Settings.get_all_features()
+    return tuple(item for i in range(features.get_length())
+                 if (item := features.get(i)).get_identifier() in BLOCKED_FEATURES)
+
+
 def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=False, *, account=None):
     if not local and not proxy_uri:
         raise RuntimeError("No private site route")
@@ -135,7 +153,7 @@ def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=F
     if local:
         view = WK.WebView(web_context=context, settings=settings)
         color = Gdk.RGBA()
-        color.parse("#100b0b")
+        color.parse(appearance.THEMES[appearance.read()].bg)
         view.set_background_color(color)
     else:
         settings.set_enable_javascript(scripts)
@@ -146,11 +164,8 @@ def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=F
         settings.set_media_playback_requires_user_gesture(True)
         settings.set_enable_encrypted_media(False)
         settings.set_enable_fullscreen(False)
-        features = WK.Settings.get_all_features()
-        for i in range(features.get_length()):
-            feature = features.get(i)
-            if feature.get_identifier() in BLOCKED_FEATURES:
-                settings.set_feature_enabled(feature, False)
+        for feature in blocked_features():
+            settings.set_feature_enabled(feature, False)
         view = WK.WebView(web_context=context, settings=settings,
                           default_content_security_policy=site_policy(scripts, reading, third_party,
                                                                       account=account))
@@ -169,9 +184,66 @@ def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=F
 
     view.connect("permission-request", deny)
     view.connect("authenticate", cancel)
-    if local or account:
-        view.connect("context-menu", lambda *_: True)
+    # Never expose WebKit's generic navigation, file or application actions.
+    view.connect("context-menu", lambda *_: True)
+    if account:
+        text_menu(view)
     return view
+
+
+def text_menu(view, *, links=False, open_tab=None):
+    # The live image can deliver a secondary click without WebKit ever
+    # emitting context-menu. Handle the gesture in GTK in all three views.
+    link = None
+
+    def target(_, hit=None, *args):
+        nonlocal link
+        link = None
+        if hit is not None and hit.context_is_link():
+            try:
+                link = address(hit.get_link_uri())
+            except ValueError:
+                pass
+
+    def popup(_, event):
+        pointer = event.type == Gdk.EventType.BUTTON_RELEASE
+        if pointer:
+            if event.button != 3:
+                return False
+        elif not (event.keyval == Gdk.KEY_Menu or
+                  event.keyval == Gdk.KEY_F10 and event.state & Gdk.ModifierType.SHIFT_MASK):
+            return False
+        view.grab_focus()
+        menu = Gtk.Menu()
+        menu.attach_to_widget(view, None)
+
+        def add(label, callback):
+            item = Gtk.MenuItem.new_with_label(label)
+            item.connect("activate", lambda *_: callback())
+            menu.append(item)
+
+        if pointer and link:
+            uri = link
+            if open_tab:
+                add("Open link in new tab", lambda: open_tab(view, uri))
+            add("Copy link address", lambda: view.get_clipboard(Gdk.SELECTION_CLIPBOARD).set_text(uri, -1))
+            menu.append(Gtk.SeparatorMenuItem())
+        for label, action in (("Cut", "Cut"), ("Copy", "Copy"), ("Paste", "Paste"),
+                              ("Select all", "SelectAll")):
+            add(label, lambda command=action: view.execute_editing_command(command))
+        menu.connect("selection-done", lambda widget: widget.destroy())
+        menu.show_all()
+        if pointer:
+            menu.popup_at_pointer(event)
+        else:
+            menu.popup_at_widget(view, Gdk.Gravity.CENTER, Gdk.Gravity.NORTH_WEST, event)
+        return True
+
+    if links:
+        view.connect("mouse-target-changed", target)
+        view.connect("load-changed", lambda *_: target(view))
+    view.connect("button-release-event", popup)
+    view.connect("key-press-event", popup)
 
 
 class WindowGate:
@@ -210,7 +282,6 @@ class WindowGate:
         return False
 
     def result(self, future, batch):
-        import appearance
         self.pending = False
         if not self.pages:
             return False
@@ -235,6 +306,9 @@ class WindowGate:
 
 
 class Browser:
+    # A pack exists only for the explicit one-time opening from the portal.
+    image_pack = image_sheet = prepared_style = None
+
     def __init__(self, initial, quick=False, tabs=None):
         self.tabs = tabs
         self.closed = False
@@ -248,13 +322,14 @@ class Browser:
         self.zoom_level = 1.0
         self.scope = self.owner = self.watch = self.pending = None
         self.upgrade_link = self.upgrade_click = None
-        self.preparing = None
+        self.preparing = self.pending_key = None
         self.scripts = False
         # Normal sites start in compatibility mode. The assistant's read-only
         # browsing tools have no way to opt into scripts or third parties.
         self.allow_scripts = self.third_party = not (tabs and tabs.managed)
         self.images = True
         self.reading = False
+        self.rounded = bool(tabs and tabs.managed)
         self.hops = 0
         self.requested = None
         self.submitted_get = self.retry_route = False
@@ -276,7 +351,6 @@ class Browser:
         bar = Gtk.Box(spacing=5, name="toolbar")
         box.pack_start(bar, False, False, 0)
         if self.chrome.palette is None:
-            import appearance
             self.style(appearance.read())
 
         def button(icon, title, action):
@@ -302,6 +376,11 @@ class Browser:
         self.entry.connect("changed", self.edited)
         self.entry.connect("changed", self.cancel_initial)
         bar.pack_start(self.entry, True, True, 2)
+        if not (tabs and tabs.managed):
+            for icon, command, key in (("edit-copy-symbolic", "Copy", "C"),
+                                       ("edit-paste-symbolic", "Paste", "V")):
+                edit = button(icon, f"{command} (Ctrl+{key})", lambda cmd=command: self.edit(cmd))
+                edit.set_focus_on_click(False)
         self.spinner = Gtk.Spinner()
         self.spinner.set_size_request(16, 16)
         bar.pack_start(self.spinner, False, False, 0)
@@ -313,7 +392,6 @@ class Browser:
         chip.pack_start(Gtk.Image.new_from_icon_name("preferences-system-symbolic", Gtk.IconSize.MENU), False, False, 0)
         self.mode = Gtk.Label(label="Page")
         chip.pack_start(self.mode, False, False, 0)
-        chip.pack_start(Gtk.Image.new_from_icon_name("pan-down-symbolic", Gtk.IconSize.MENU), False, False, 0)
         self.shield.add(chip)
         self.options = Gtk.Popover.new(self.shield)
         self.options.set_name("web-options")
@@ -345,6 +423,10 @@ class Browser:
         self.pictures = choice("Show images", "Load images in this tab  ·  Ctrl+I", self.images_changed)
         self.reader = choice("Text only", "Local formatting without images, scripts or forms  ·  Ctrl+Shift+R",
                              self.reading_changed)
+        if not self.rounded:
+            self.size_option = choice("Round page size for privacy",
+                                      "Use common page dimensions with margins in this tab",
+                                      self.size_changed)
         panel.pack_start(Gtk.Separator(), False, False, 5)
         self.toggle = choice("JavaScript and media", "Allow scripts and user-initiated media in this tab",
                              lambda box: self.permission("allow_scripts", box))
@@ -389,7 +471,7 @@ class Browser:
         self.find_bar.set_no_show_all(True)
         self.find_bar.hide()
         self.alert = Gtk.Box(name="notice", spacing=8)
-        self.notice = Gtk.Label(wrap=True, xalign=0)
+        self.notice = Gtk.Label(wrap=True, xalign=0, selectable=True)
         self.alert.pack_start(self.notice, True, True, 4)
         self.search_button = Gtk.Button(label="Search DuckDuckGo")
         self.search_button.connect("clicked", self.search_terms)
@@ -418,7 +500,7 @@ class Browser:
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         column.pack_start(self.wait_text, False, False, 0)
         # A portal excerpt stays in native chrome, outside the website.
-        self.excerpt = Gtk.Label(wrap=True, xalign=0)
+        self.excerpt = Gtk.Label(wrap=True, xalign=0, selectable=True)
         self.excerpt.set_max_width_chars(44)
         self.excerpt.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
         self.excerpt.set_ellipsize(Pango.EllipsizeMode.END)
@@ -439,12 +521,24 @@ class Browser:
         self.views.add(self.outside)
         if quick:
             self.install_quick()
+        elif tabs and not initial and not tabs.managed:
+            # Map the address bar before the first WebKit process starts.
+            self.quick_panel = Gtk.Label(label="Opening Internets…", name="quick")
+            self.views.add(self.quick_panel)
+            self.views.set_visible_child(self.quick_panel)
+            GLib.idle_add(self.start_portal)
         else:
             self.install_portal()
         (box if tabs else self.window).show_all()
         self.update()
         if initial and initial != HOME:
             self.hold(initial)
+
+    def start_portal(self):
+        if not self.closed and self.portal is None:
+            self.install_portal()
+            self.update()
+        return False
 
     def install_quick(self):
         # No webpage or JavaScript process is needed to start typing.
@@ -456,7 +550,8 @@ class Browser:
         self.quick_panel.pack_start(panel, True, True, 0)
         curve = Gtk.DrawingArea()
         curve.set_size_request(380, 86)
-        curve.connect("draw", lambda a, cr: mesh(a, cr, self.chrome.accent))
+        curve.connect("draw", lambda a, cr: mesh(a, cr, self.chrome.accent,
+                                                 self.chrome.palette == "Agent Garrett"))
         panel.pack_start(curve, False, False, 0)
         panel.pack_start(Gtk.Label(label="MeshTor Web", name="web-title"), False, False, 0)
         panel.pack_start(Gtk.Label(label="Ctrl+L  ·  Enter an HTTPS or onion address", name="web-tip"), False, False, 0)
@@ -524,73 +619,76 @@ class Browser:
         if self.chrome.palette == theme:
             return
         self.chrome.palette = theme
-        icon = "meshtor-standard" if theme == "Standard" else "meshtor"
-        self.window.set_icon_from_file(f"/usr/share/pixmaps/{icon}.png")
-        bg, fg, line, panel = (("#081622", "#76f2c7", "#20394a", "#112331")
-                               if theme == "Standard" else
-                               ("#100b0b", "#ff792e", "#442922", "#211516"))
+        palette = appearance.THEMES[theme]
+        self.window.set_icon_from_file(palette.icon)
+        bg, fg, line, panel = palette.bg, palette.accent, palette.edge, palette.panel
         self.chrome.accent = fg
         self.chrome.css.load_from_data(f"""
             #toolbar button, #toolbar entry, #pages tab {{ transition:none; }}
-            #pages, #pages header, #pages tabs {{ background:{bg}; color:#eee9e7; border:0; }}
-            #pages tab {{ background:{bg}; color:#c0b5b2; padding:3px 10px; border:0; box-shadow:none; }}
+            #pages, #pages header, #pages tabs {{ background:{bg}; color:{palette.text}; border:0; }}
+            #pages tab {{ background:{bg}; color:{palette.muted}; padding:3px 10px; border:0; box-shadow:none; }}
             #pages tab:hover {{ background:{line};color:#fff; }}
             #pages tab:checked {{ background:{panel}; color:#fff; box-shadow: inset 0 2px {fg}; }}
             #pages header > button {{ padding:4px 9px; }}
-            #pages header button {{ padding:2px; min-width:20px; min-height:20px; background:transparent; border:0; box-shadow:none; color:#eae2de; }}
+            #pages header button {{ padding:2px; min-width:20px; min-height:20px; background:transparent; border:0; box-shadow:none; color:{palette.text}; }}
             #pages header button:hover {{ background:{panel}; color:{fg}; }}
             #control {{ color:{fg};font:bold 12px 'DejaVu Sans'; }}
-            #quick {{ background: {bg}; color: #f4f1ee; }}
-            #web-title {{ font: bold 36px 'Chakra Petch'; }}
+            #quick {{ background: {bg}; color: {palette.text}; }}
+            #web-title {{ font: bold 36px '{palette.heading}'; }}
             #web-tip {{ font: 15px 'DejaVu Sans'; }}
             #connection {{ font: bold 14px 'DejaVu Sans'; color:{fg};letter-spacing:2px; }}
             #open-internets {{ background:{panel};color:{fg};padding:10px 20px;border:1px solid {line}; }}
-            #onion-link {{background:{panel};color:#f3edeb;border:1px solid {line};padding:10px 11px;border-radius:8px;}}
+            #onion-link {{background:{panel};color:{palette.text};border:1px solid {line};padding:10px 11px;border-radius:8px;}}
             #onion-link image {{color:{fg};margin-right:5px;}}
             #onion-link:hover, #open-internets:hover {{ border-color:{fg}; }}
             #toolbar {{ padding: 6px 10px; background: {bg}; border-bottom: 1px solid {line}; }}
-            #toolbar button {{ padding:5px; min-width:22px; min-height:20px; background: transparent; color: #eee9e7; border: 0; box-shadow: none; }}
+            #toolbar button {{ padding:5px; min-width:22px; min-height:20px; background: transparent; color: {palette.text}; border: 0; box-shadow: none; }}
             #toolbar button:hover {{ background: {panel}; color: {fg}; }}
             #toolbar button:checked {{ background: {fg}; color: {bg}; }}
-            #toolbar button:disabled {{ color: #aa9b98; }}
-            #toolbar entry {{ padding:2px 11px; border-radius:7px; background:{panel};color:#f4f1ee;border:1px solid {line}; }}
+            #toolbar button:disabled {{ color: #949494; }}
+            #toolbar entry {{ padding:2px 11px; border-radius:7px; background:{panel};color:{palette.text};border:1px solid {line}; }}
             #toolbar entry progress {{ background:transparent;border:0;box-shadow:inset 0 -2px {fg}; }}
             #toolbar entry selection {{ background:{fg}; color:{bg}; }}
             #toolbar entry:focus {{ border-color: {fg}; }}
             #shade {{ background: {bg}; }}
-            #waiting {{ padding: 12px 16px; border-radius: 6px; color: #f4f1ee; background: {panel}; border: 1px solid {line}; }}
+            #waiting {{ padding: 12px 16px; border-radius: 6px; color: {palette.text}; background: {panel}; border: 1px solid {line}; }}
             #waiting button {{ background: {bg}; color: {fg}; border: 1px solid {line}; }}
             #waiting button:hover {{ border-color: {fg}; }}
-            #toolbar #shield {{ border: 1px solid {line}; background: {panel}; color: {fg}; }}
-            #web-options {{ background:{panel}; color:#f5ede8; border:1px solid {line}; }}
+            #toolbar #shield {{ padding:5px 11px; border:0; border-radius:7px; background:{panel}; color:{fg}; }}
+            #toolbar #shield:hover {{ background:{palette.raised}; }}
+            #toolbar #shield:active, #toolbar #shield:checked {{ background:{fg}; color:{bg}; }}
+            #web-options {{ background:{panel}; color:{palette.text}; border:1px solid {line}; }}
             #preferences button {{ background:{bg}; color:{fg}; padding:7px; border:1px solid {line}; }}
-            #preferences button:disabled {{ color:#a09999; }}
+            #preferences button:disabled {{ color:#949494; }}
             #preferences checkbutton:hover {{ background:{line}; }}
-            #preferences checkbutton {{ padding:5px; color:#efeae7; }}
-            #preferences checkbutton:disabled {{ color:#a09999; }}
+            #preferences checkbutton {{ padding:5px; color:{palette.text}; }}
+            #preferences checkbutton:disabled {{ color:#949494; }}
             #preferences checkbutton check:checked {{ background:{fg}; color:{bg}; border-color:{fg}; }}
             #preferences #site-title {{ color:{fg}; font:bold 15px 'DejaVu Sans'; }}
-            #toolbar #shield:hover {{ border-color: {fg}; }}
             #toolbar spinner {{ color: {fg}; }}
             #toolbar #route {{ color: {fg}; font: bold 13px 'Rajdhani'; padding:3px 6px; }}
-            #notice {{padding:6px 12px; background:{panel};color:#f8e3d4;}}
+            #notice {{padding:6px 12px; background:{panel};color:{palette.text};}}
             #notice button {{padding:4px 9px; background:{bg};color:{fg};border:1px solid {line}; }}
             #notice button:hover {{border-color:{fg};}}
         """.encode())
 
-    @staticmethod
-    def position(area, child, allocation):
+    def size_changed(self, button):
+        self.rounded = button.get_active()
+        self.outside.queue_resize()
+
+    def position(self, area, child, allocation):
         width, height = area.get_allocated_width(), area.get_allocated_height()
-        w, h = viewport(width, height)
+        w, h = viewport(width, height) if self.rounded else (width, height)
         allocation.x, allocation.y = (width - w) // 2, (height - h) // 2
         allocation.width, allocation.height = w, h
         return True
 
     def attach(self, local, proxy=None):
         view = make_view(local, proxy, self.scripts, not local and self.reading, self.third_party)
+        if not (self.tabs and self.tabs.managed):
+            text_menu(view, links=not local, open_tab=self.new_tab if self.tabs else None)
         if not local:
             view.get_settings().set_auto_load_images(self.images and not self.reading)
-            view.connect("context-menu", self.context_menu)
             if self.scope == ("https", "gary23w.github.io") and not (self.tabs and self.tabs.managed):
                 view.connect("mouse-target-changed", self.upgrade_target)
                 view.connect("button-release-event", self.upgrade_release)
@@ -620,28 +718,21 @@ class Browser:
         if self.current():
             self.current().set_zoom_level(self.zoom_level)
 
-    def context_menu(self, view, menu, event, hit):
-        # Keep native text editing, without generic WebKit navigation, save,
-        # open-in-window, extension actions or access to local applications.
-        if view != self.site or (self.tabs and self.tabs.managed):
-            return True
-        action = WK.ContextMenuAction
-        allowed = {action.COPY, action.CUT, action.PASTE, action.PASTE_AS_PLAIN_TEXT, action.SELECT_ALL}
-        uri = None
-        if hit.context_is_link():
-            try:
-                uri = address(hit.get_link_uri())
-                allowed.add(action.COPY_LINK_TO_CLIPBOARD)
-            except ValueError:
-                pass
-        for item in list(menu.get_items()):
-            if item.get_stock_action() not in allowed:
-                menu.remove(item)
-        if uri and self.tabs:
-            open_tab = Gio.SimpleAction.new("open-private-tab", None)
-            open_tab.connect("activate", lambda *_: self.new_tab(view, uri))
-            menu.prepend(WK.ContextMenuItem.new_from_gaction(open_tab, "Open link in new tab", None))
-        return menu.get_n_items() == 0
+    def edit(self, command):
+        """Only act on the focused editor of this tab, after an explicit user action."""
+        if self.tabs and self.tabs.managed:
+            return False
+        focus = self.window.get_focus()
+        if focus is not None and focus is self.current():
+            focus.execute_editing_command(command)
+        elif focus is self.entry or focus is self.find:
+            if command == "SelectAll":
+                focus.select_region(0, -1)
+            else:
+                focus.emit(command.lower() + "-clipboard")
+        else:
+            return False
+        return True
 
     def reading_changed(self, button):
         self.permission("reading", button)
@@ -732,6 +823,23 @@ class Browser:
         if self.closed or not self.portal or not portal_address(self.portal.get_uri()):
             return
         data = json.loads(result.get_js_value().to_string())
+        if "publicImages" in data:
+            if (not self.generation or data.get("generation") != self.generation or
+                    not self.enabled or self.site or self.pending or self.tabs and self.tabs.managed):
+                return
+            if self.reading or not self.images:
+                self.tell("Enable images and leave text mode to use this pack.")
+                return
+            import webassets
+            try:
+                pack = webassets.prepare(data["publicImages"])
+            except (TypeError, ValueError):
+                self.tell("This asset pack is invalid or expired.")
+                return
+            self.open(pack[0] + "/", reset=True)
+            if self.pending:
+                self.image_pack = pack
+            return
         if "visit" in data:
             if self.generation and data.get("generation") == self.generation:
                 self.submit(data["visit"])
@@ -856,11 +964,34 @@ class Browser:
         except GLib.Error:
             self.tell("Could not open the Agent Garrett updater.")
 
+    def image_response(self, view, decision):
+        # Fresh top-level GET only. No web message handler, TLS interception,
+        # resource requests or per-visit peer lookups on the site's behalf.
+        pack, self.image_pack = self.image_pack, None
+        prepared, self.prepared_style = self.prepared_style, None
+        if not (pack and self.enabled and self.images and not self.reading and
+                not (self.tabs and self.tabs.managed) and self.submitted_get):
+            return
+        import webassets
+        response = decision.get_response()
+        request = decision.get_request()
+        headers = response.get_http_headers()
+        if (request.get_http_method() != "GET" or not headers or not webassets.allowed(
+                pack, response.get_uri(), response.get_status_code(), response.get_mime_type(),
+                headers.get_list)):
+            return
+        self.image_sheet = WK.UserStyleSheet.new(
+            prepared or webassets.stylesheet(pack), WK.UserContentInjectedFrames.TOP_FRAME,
+            WK.UserStyleLevel.USER, [pack[0] + "/*"], None)
+        view.get_user_content_manager().add_style_sheet(self.image_sheet)
+
     def decide(self, view, decision, kind, local):
         if not local and view != self.site:
             decision.ignore()
             return True
         if kind == WK.PolicyDecisionType.RESPONSE:
+            if not local and self.image_pack and decision.is_main_frame_main_resource():
+                self.image_response(view, decision)
             if not local and verification_frame(decision.get_response().get_uri()):
                 if decision.is_main_frame_main_resource() and self.scope != site_key(decision.get_response().get_uri()):
                     decision.ignore()
@@ -940,6 +1071,20 @@ class Browser:
             return
         self.hops = hops
         self.tell()
+        scripts = (self.allow_scripts if scripts is None else scripts) and not self.reading
+        key = None
+        if scope[1].endswith(".onion") and not (reset or hops or (self.tabs and self.tabs.managed)):
+            key = (self.generation, scope, scripts, self.third_party, self.reading)
+        # Until R the gateway only knows the origin. Repeated Enter must
+        # not restart a slow rendezvous. Only the last explicit submission
+        # reaches WebKit, even if the route worker has not returned yet.
+        if self.pending and key and self.pending_key == key:
+            if self.preparing != target:
+                self.clear_wait()
+                self.preparing = target
+            if self.entry.get_text() != target:
+                self.entry.set_text(target)
+            return
         if (self.site and self.scope == scope and not reset and not self.pending
                 and not self.retry_route and self.site.get_uri()):
             self.load(target)
@@ -954,28 +1099,36 @@ class Browser:
             self.entry.set_text(target)
         self.entry.set_position(0)
         self.views.set_visible_child(self.outside)
-        scripts = (self.allow_scripts if scripts is None else scripts) and not self.reading
+        self.preparing, self.pending_key = target, key
         # Only start the submitted origin. Editing, opening a blank tab or
         # looking through the library must never generate network traffic.
         self.pending = self.pool.submit(site_route, self.generation, scope[1], scripts and self.third_party,
                                         443 if scope[0] == "https" else 80, confirm=confirm)
         self.update()
         self.pending.add_done_callback(
-            lambda result: GLib.idle_add(self.ready, result, target, scope, scripts))
+            lambda result: GLib.idle_add(self.ready, result, scope, scripts))
 
-    def ready(self, result, target, scope, scripts):
+    def ready(self, result, scope, scripts):
         if result != self.pending:
             if not result.cancelled() and not result.exception():
                 result.result()[0].close()
             return False
         try:
             self.owner, proxy = result.result()
-            self.preparing = target
             self.watch = GLib.io_add_watch(
                 self.owner.fileno(), GLib.PRIORITY_DEFAULT,
                 GLib.IO_IN | GLib.IO_ERR | GLib.IO_HUP, self.revoked)
             self.scope, self.scripts = scope, scripts
             self.site = self.attach(False, proxy)
+            # Start the isolated renderer during a confirmed onion rendezvous.
+            # This empty world has no page, URL, history or network activity.
+            if scripts and scope[1].endswith(".onion") and not (self.tabs and self.tabs.managed):
+                self.site.evaluate_javascript("void 0", -1, "MeshTorWarm", None, None, None, None)
+            if self.image_pack:
+                import webassets
+                # Build in parallel with Tor setup. Installation still needs
+                # live response consent and is confined to the top frame.
+                self.prepared_style = webassets.stylesheet(self.image_pack)
         except (OSError, RuntimeError, ValueError):
             self.home()
             self.tell("A private Tor connection is unavailable. Check Internets and try again.")
@@ -1018,6 +1171,7 @@ class Browser:
             except OSError:
                 reply = b""
             target, self.preparing, self.pending = self.preparing, None, None
+            self.pending_key = None
             if reply == b"R" and self.enabled and self.site:
                 self.load(target)
                 return True
@@ -1048,7 +1202,8 @@ class Browser:
             self.tell("Loading stopped.", retry=True)
 
     def drop_site(self):
-        self.preparing = None
+        self.image_sheet = self.image_pack = self.prepared_style = None
+        self.preparing = self.pending_key = None
         self.hide_find()
         self.clock_start = self.first_document = self.page_finished = None
         self.link_list = (None, None, [])
@@ -1170,9 +1325,13 @@ class Browser:
                 self.tell()
             if view == self.site:
                 if event == WK.LoadEvent.STARTED:
+                    if self.image_sheet is not None:
+                        view.get_user_content_manager().remove_style_sheet(self.image_sheet)
+                        self.image_sheet = None
                     self.upgrade_link = self.upgrade_click = None
                     self.link_list = (None, None, [])
                 if event in (WK.LoadEvent.REDIRECTED, WK.LoadEvent.COMMITTED):
+                    self.image_pack = self.prepared_style = None
                     self.submitted_get = False
                 if event in (WK.LoadEvent.COMMITTED, WK.LoadEvent.FINISHED):
                     self.clear_wait()
@@ -1246,6 +1405,9 @@ class Browser:
     def keys(self, _, event):
         key = Gdk.keyval_name(event.keyval)
         if event.state & Gdk.ModifierType.CONTROL_MASK:
+            if key in ("c", "x", "v", "a") and not event.state & (Gdk.ModifierType.MOD1_MASK |
+                                                               Gdk.ModifierType.SHIFT_MASK):
+                return self.edit({"c":"Copy", "x":"Cut", "v":"Paste", "a":"SelectAll"}[key])
             if key == "R" and event.state & Gdk.ModifierType.SHIFT_MASK and not self.pending:
                 self.reader.set_active(not self.reading)
             elif key == "l":
@@ -1268,7 +1430,7 @@ class Browser:
         elif event.state & Gdk.ModifierType.MOD1_MASK and key in ("Home", "Left", "Right"):
             if key != "Right" or self.current():
                 {"Home": self.home, "Left": self.previous, "Right": lambda: self.current().go_forward()}[key]()
-        elif key == "F10":
+        elif key == "F10" and not event.state & Gdk.ModifierType.SHIFT_MASK:
             self.shield.set_active(not self.shield.get_active())
         elif key == "F6":
             self.route_details()

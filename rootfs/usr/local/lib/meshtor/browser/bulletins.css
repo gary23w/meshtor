@@ -1,0 +1,21 @@
+#publicPages{margin:32px 0;scroll-margin-top:84px}
+#publicPages .heading{flex-wrap:wrap}
+#publicPages h3{font:700 1.35rem var(--heading);margin:0;max-width:100%;overflow-wrap:anywhere}
+#publicPages .publicNote,#publicList>p,#publicStatus,#publicActions small{color:var(--mut);line-height:1.55}
+#publicPages summary{cursor:pointer;width:max-content;color:var(--ember)}
+#publicPages summary:focus-visible{outline:2px solid var(--ember);outline-offset:4px}
+#publicPages code{display:block;overflow-wrap:anywhere;white-space:normal;margin:8px 0}
+#publicReader{padding:clamp(14px,3vw,28px);border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+#publicReader details{margin:12px 0}
+#publicReader progress{width:100%;accent-color:var(--ember)}
+#publicActions,.publicButtons{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+#publicActions small,#publicActions details{flex-basis:100%;min-width:0;overflow-wrap:anywhere}
+#assetVisit{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#publicText{white-space:pre-wrap;overflow-wrap:anywhere;max-height:52vh;overflow:auto;line-height:1.65;
+  padding:16px;margin-top:18px;background:var(--bg);border-left:3px solid var(--ember);tab-size:4}
+#publicText:empty{display:none}
+#publicImage img{display:block;margin:14px auto 0;max-width:100%;height:auto}
+#subscriptions:not(:empty){margin:16px 0;padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+#publicPages .description{overflow-wrap:anywhere}
+#subscriptions .openPack{border-color:var(--ember)}
+@media(max-width:760px){#publicPages .row{flex-wrap:wrap}#publicPages .description{min-width:70%}}

@@ -1,10 +1,21 @@
-# MeshTor OS preview benchmarks
+# MeshTor OS benchmarks
 
 [All guides](README.md) · [Released image and earlier tests](testing.md)
 
-These December 31, 2026 tests used development builds based on MeshTor OS 0.6.2. The [released ISO](https://github.com/gary23w/meshtor/releases/tag/v0.6.2) predates these changes.
+## Graphics on the 0.6.3 ISO
 
-## Graphics and typing
+On December 31, 2026, two diskless BIOS guests ran one at a time under QEMU/KVM on WSL. Each had 1 GiB of RAM, four virtual CPUs, a 1280 × 800 desktop and no network adapter. We opened the bundled Agent Garrett 1.1.79 in local mode, MeshTor Web and Terminal, then ran `rain --minute --once`. The animation measured 1220 × 591 pixels. No model ran during either sample.
+
+| Renderer | Mean FPS | 95th percentile frame | 99th percentile frame | Longest frame | Frames over 12.5 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| VirGL via D3D12 on GeForce RTX 5070 | 115.5 | 10.2 ms | 12.5 ms | 342.4 ms | 69 of 6,928 |
+| Mesa llvmpipe on the CPU | 117.8 | 9.3 ms | 11.8 ms | 1,099.2 ms | 23 of 7,070 |
+
+Both runs missed the 120 FPS pacing target. The numbers measure guest OpenGL swaps. They do not measure the physical display, input latency or every app's frame rate. Other VMs shared the host, and WSL stopped accepting new commands during the CPU trial. The guest still completed the run. With only one run per configuration and changing host load, these results cannot establish which renderer is faster.
+
+## Earlier graphics and typing tests
+
+The following trials used development builds between 0.6.2 and 0.6.3, including an experimental Garrett renderer. The [0.6.3 ISO](release-0.6.3.md) includes the verified Garrett 1.1.79 package. See [release checks](testing.md) for tests on the download.
 
 A diskless QEMU/KVM guest with 1 GiB of RAM ran the Rain animation for 60 seconds alongside Agent Garrett and a terminal. The guest rendered Rain at 1220 × 591 on a 1280 × 800 desktop. It had no network adapter and ran no AI inference. The host sampled text changes and both animations for 42 seconds.
 
@@ -20,7 +31,7 @@ In a separate test of Garrett’s Models screen, the host observed 114.4 updates
 
 ## Peer-to-peer transfers over Tor
 
-Five diskless VMs on one host joined an isolated Global test group over live Tor. Each had two virtual CPUs, 1,792 MiB of RAM and its own Tor client. Three readers requested the same signed 459,136-byte page at once. They cleared their copies between rounds. After three rounds, a second provider downloaded the page and shared it for three more rounds.
+Five diskless pre-release VMs on one host joined an isolated Global test group over live Tor. Each had two virtual CPUs, 1,792 MiB of RAM and its own Tor client. Three readers requested the same signed 459,136-byte page at once. They cleared their copies between rounds. After three rounds, a second provider downloaded the page and shared it for three more rounds.
 
 | Providers | Verified downloads | Median time to first text | Median time to complete | Slowest download |
 | --- | ---: | ---: | ---: | ---: |
@@ -31,7 +42,13 @@ The median fell by 77.9%. Each copy required 29 blocks. Together the three reade
 
 These timings cover a shared page under simultaneous demand. Ordinary web pages use the browser’s own Tor connection.
 
-## Peer discovery and website images
+## Website subscriptions
+
+Four pre-release VMs tested a 511,442-byte pack over Tor. All nine subscriptions completed. Median times from confirmation to the Open button were 2.968 s with one provider, 2.486 s with two and 2.545 s with three. Each group had three attempts. One-time setup cost about 630 KB per reader.
+
+On a participating onion site with the pack already available, the median page load fell from 9.939 s to 3.455 s. Median reader traffic fell from 656,818 to 48,014 bytes. Those figures exclude setup. Starting a fresh subscription for one visit used more total data than a single direct visit. All 17 prepared visits that started succeeded. Two more planned visits never started. Ordinary web visits showed no reliable speedup. [Full measurements and methods](first-visit-live.md) · [Test data](first-visit.csv)
+
+## Earlier peer discovery and website image tests
 
 - **Discovery** — Across six fresh guests per build, median time from the start of the desktop test to the first Global peer fell from 19.70 to 14.83 seconds. Boot time is excluded.
 - **Image reuse** — On a participating onion site, two readers made three visits each. Total traffic at the readers fell from 3,413,776 to 1,263,814 bytes, a 63.0% reduction including both initial image downloads. The first visit with setup used more data than a typical visit to the original site. Savings came from reuse.

@@ -22,6 +22,10 @@ chmod 755 /usr/local/lib/meshtor/garrett_open/xdg-open
 update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/local/bin/web 200
 update-alternatives --install /usr/bin/gnome-www-browser gnome-www-browser /usr/local/bin/web 200
 python3 -I -c 'import gi; gi.require_version("WebKit2", "4.1"); from gi.repository import WebKit2'
+python3 -I -B -c 'import ctypes, cairo, OpenGL.GL, gi; ctypes.CDLL("libSDL2-2.0.so.0"); gi.require_version("Gtk", "3.0"); from gi.repository import Gtk; assert Gtk.GLArea'
+test -x /usr/local/bin/rain
+for tool in xrandr wpctl pw-dump pw-play pavucontrol; do command -v "$tool" >/dev/null; done
+test -s /usr/share/sounds/freedesktop/stereo/audio-test-signal.oga
 chmod 700 /usr/local/lib/meshtor/owner /usr/local/lib/meshtor/install-pack
 install -d /usr/share/pixmaps
 for size in 16 32 48 64 128 256; do
@@ -43,6 +47,8 @@ done
 ln -s /usr/share/icons/hicolor/128x128/apps/meshtor.png /usr/share/pixmaps/meshtor.png
 sed -e 's/#ff6a1f/#6de4c0/g;s/#ffad55/#a4ffe2/g;s/#ff4517/#32ba9a/g' \
     /usr/share/icons/hicolor/scalable/apps/meshtor.svg | rsvg-convert -w 128 -h 128 >/usr/share/pixmaps/meshtor-standard.png
+sed -e 's/#ff6a1f/#ffffff/g;s/#ffad55/#dddddd/g;s/#ff4517/#aaaaaa/g' \
+    /usr/share/icons/hicolor/scalable/apps/meshtor.svg | rsvg-convert -w 128 -h 128 >/usr/share/pixmaps/meshtor-garrett.png
 install -d -m 700 -o user -g user /home/user/Downloads /home/user/Documents
 systemctl enable nftables NetworkManager meshtor mesh-tools mesh-pages meshtor-test meshtor-owner getty@tty1
 systemctl set-default graphical.target
@@ -94,7 +100,7 @@ sed -i '/<keybind key="W-e">/,/<\/keybind>/d; /<\/keyboard>/i\
   <keybind key="W-A-s"><action name="Execute"><command>/usr/local/bin/mesh-speech</command></action></keybind>\
   <keybind key="C-A-t"><action name="Execute"><command>/usr/bin/xfce4-terminal --disable-server</command></action></keybind>\
   <keybind key="W-b"><action name="Execute"><command>/usr/local/bin/web --focus-address</command></action></keybind>' /etc/xdg/openbox/rc.xml
-# Keep the original theme and a warm, high-contrast variant on the image.
+# Keep the original window controls and masks across all three palettes.
 cp -a /usr/share/themes/MeshTor /usr/share/themes/MeshTorEmber
 sed -i -e 's/#475057/#241214/g' -e 's/#EFF0F1/#ece4da/g' \
     -e '/window.inactive.title.bg.color/s/#ece4da/#140a0d/' \
@@ -107,6 +113,20 @@ sed -e 's/#000000 60/#140a0d 100/g' -e 's/#ffffff 40/#ff6a1f 100/g' \
     -e 's/#aaaaaa 22/#ff6a1f 25/g' -e 's/#777777 20/#391810 75/g' \
     -e 's/^rounded = 4/rounded = 0/' -e 's/^task_font_color = .*/task_font_color = #ece4da 100/' \
     /etc/xdg/tint2/tint2rc >/usr/local/share/meshtor/ember.panel
+cp -a /usr/share/themes/MeshTor /usr/share/themes/MeshTorGarrett
+sed -i -E '
+    /color *:/ {
+        s/#[[:xdigit:]]{6}/#ffffff/
+        /(\.bg|\.client|\.separator)\.color/ s/#ffffff/#000000/
+        /(\.inactive|\.disabled|\.pressed)\..*(text|image)\.color/ s/#ffffff/#aaaaaa/
+        /window\.inactive\.border|menu\.separator/ s/#[[:xdigit:]]{6}/#494949/
+        /menu\.items\.active\.bg|osd\.hilight\.bg/ s/#000000/#ffffff/
+        /menu\.items\.active\.text/ s/#ffffff/#000000/
+    }' /usr/share/themes/MeshTorGarrett/openbox-3/themerc
+sed 's@<name>MeshTor</name>@<name>MeshTorGarrett</name>@' /etc/xdg/openbox/rc.xml >/usr/local/share/meshtor/garrett.xml
+sed -e 's/#000000 60/#000000 100/g;s/#ffffff 40/#ffffff 100/g' \
+    -e 's/#aa4400/#494949/g;s/#aa7733/#ffffff/g;s/#cc7700/#666666/g;s/#ffffaa/#444444/g' \
+    /etc/xdg/tint2/tint2rc >/usr/local/share/meshtor/garrett.panel
 /usr/bin/python3 -I -B /usr/local/lib/meshtor/layout.py
 gtk-update-icon-cache -f -t /usr/share/icons/hicolor
 fc-cache -f >/dev/null

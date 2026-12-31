@@ -1,6 +1,7 @@
-"""The same panel and shortcuts must work on both desktop profiles."""
+"""The same panel and shortcuts must work on every desktop profile."""
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from xml.etree import ElementTree
 
@@ -9,6 +10,28 @@ import layout
 
 
 class Layout(unittest.TestCase):
+    def test_build_matching_window_panel_and_icon_profiles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            apps = root / "usr/share/applications"
+            apps.mkdir(parents=True)
+            for pin in layout.PINS:
+                (apps / f"{pin}.desktop").write_text("[Desktop Entry]\nIcon=meshtor\n")
+            for theme in layout.THEMES.values():
+                rc, bar = layout.profile(root, theme)
+                rc.parent.mkdir(parents=True, exist_ok=True)
+                rc.write_text("<config><desktops><number>1</number><names></names></desktops>"
+                              "<keyboard></keyboard></config>")
+                bar.parent.mkdir(parents=True, exist_ok=True)
+                bar.write_text("launcher_item_app = example.desktop\n")
+            layout.install(root)
+            for theme in layout.THEMES.values():
+                rc, bar = layout.profile(root, theme)
+                self.assertIn("<name>Browse</name>", rc.read_text())
+                pin = next(line.split(" = ")[1] for line in bar.read_text().splitlines()
+                           if line.startswith("launcher_item_app = "))
+                self.assertIn(f"Icon={theme.icon}\n", (root / pin.lstrip("/")).read_text())
+
     def test_restart_safe_windows(self):
         sample = """<openbox_config>
 <desktops><number>1</number><names><!--example--></names></desktops>
@@ -29,14 +52,16 @@ class Layout(unittest.TestCase):
 
     def test_pin_only_shipped_apps(self):
         sample = "launcher_item_app = x.desktop\nlauncher_item_app = y.desktop\npanel_size = 100% 30\n"
-        for ember in (True, False):
-            panel = layout.panel(sample, ember)
-            self.assertEqual(layout.panel(panel, ember), panel)
+        for theme in layout.THEMES.values():
+            panel = layout.panel(sample, theme)
+            self.assertEqual(layout.panel(panel, theme), panel)
             self.assertIn("taskbar_mode = single_desktop", panel)
             self.assertIn("taskbar_name = 0", panel)
             self.assertIn("launcher_item_app = agent-garrett.desktop", panel)
             self.assertNotIn("multi_desktop", panel)
             self.assertEqual(panel.count("launcher_item_app = "), len(layout.PINS))
-            self.assertIn("launcher_item_app = meshtor-home.desktop", panel)
+            self.assertIn(f"launcher_item_app = /usr/local/share/meshtor/{theme.variant}-home.desktop", panel)
+            self.assertIn(f"taskbar_name_active_font_color = {theme.accent} 100", panel)
+            self.assertEqual("launcher_icon_asb = 100 -100 0" in panel, theme.variant == "garrett")
             self.assertIn("task_thumbnail = 0", panel)
             self.assertNotIn("x.desktop", panel)

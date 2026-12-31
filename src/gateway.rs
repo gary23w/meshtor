@@ -331,7 +331,7 @@ fn retryable(kind: arti_client::ErrorKind, initial_onion: bool) -> bool {
 
 // Both attempts share one deadline, isolation group and exact destination.
 // No browser data is available here. Reserve time for recovery if the first
-// onion rendezvous hangs without ever producing an error.
+// onion rendezvous or HTTPS setup hangs without producing an error.
 async fn bounded_dial<T, F>(
     retry: &AtomicBool,
     initial_onion: bool,
@@ -340,13 +340,14 @@ async fn bounded_dial<T, F>(
 where
     F: std::future::Future<Output = std::result::Result<T, arti_client::ErrorKind>>,
 {
-    let first = initial_onion.then_some(Duration::from_secs(20));
-    timed_dial(retry, first, LIMIT, connect).await
+    let first = initial_onion.then_some(Duration::from_secs(12));
+    timed_dial(retry, first, initial_onion, LIMIT, connect).await
 }
 
 async fn timed_dial<T, F>(
     retry: &AtomicBool,
     first: Option<Duration>,
+    initial_onion: bool,
     budget: Duration,
     mut connect: impl FnMut() -> F,
 ) -> Option<T>
@@ -362,9 +363,7 @@ where
         };
         match result {
             Ok(stream) => Some(stream),
-            Err(kind)
-                if retryable(kind, first.is_some()) && retry.swap(false, Ordering::Relaxed) =>
-            {
+            Err(kind) if retryable(kind, initial_onion) && retry.swap(false, Ordering::Relaxed) => {
                 connect().await.ok()
             }
             Err(_) => None,
@@ -387,13 +386,19 @@ async fn first_dial(
         prefs.optimistic();
     }
     let retry = AtomicBool::new(true);
-    bounded_dial(&retry, host.ends_with(".onion"), || async {
+    let connect = || async {
         group
             .connect_with_prefs((host, port), &prefs)
             .await
             .map_err(|err| err.kind())
-    })
-    .await
+    };
+    if optimistic {
+        // Only the user-submitted first HTTPS stream. Cancel a stalled
+        // circuit build before retrying, never duplicate the TLS handshake.
+        timed_dial(&retry, Some(Duration::from_secs(8)), false, LIMIT, connect).await
+    } else {
+        bounded_dial(&retry, host.ends_with(".onion"), connect).await
+    }
 }
 
 async fn deliver(request: oneshot::Receiver<Delivery>, stream: Option<arti_client::DataStream>) {
@@ -865,6 +870,7 @@ mod tests {
         let got = timed_dial(
             &retry,
             Some(Duration::from_millis(5)),
+            true,
             Duration::from_secs(1),
             || {
                 assert_eq!(active.fetch_add(1, Ordering::Relaxed), 0);
@@ -886,9 +892,30 @@ mod tests {
         assert_eq!(count, 2);
         assert_eq!(active.load(Ordering::Relaxed), 0);
         assert!(!retry.load(Ordering::Relaxed));
-        let expired =
-            timed_dial::<u8, _>(&retry, None, Duration::from_millis(5), std::future::pending).await;
+        let expired = timed_dial::<u8, _>(
+            &retry,
+            None,
+            false,
+            Duration::from_millis(5),
+            std::future::pending,
+        )
+        .await;
         assert_eq!(expired, None);
+    }
+
+    #[tokio::test]
+    async fn early_tls_deadline_preserves_onion_retry_boundary() {
+        let retry = AtomicBool::new(true);
+        let got = timed_dial::<u8, _>(
+            &retry,
+            Some(Duration::from_millis(5)),
+            false,
+            Duration::from_secs(1),
+            || std::future::ready(Err(arti_client::ErrorKind::OnionServiceConnectionFailed)),
+        )
+        .await;
+        assert_eq!(got, None);
+        assert!(retry.load(Ordering::Relaxed));
     }
 
     #[tokio::test]

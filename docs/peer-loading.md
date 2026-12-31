@@ -1,6 +1,14 @@
 # Can peers reduce loading time?
 
+Sites can now [opt in to public asset packs](site-images.md). Readers fetch the complete signed pack on Global and explicitly open the site with it. The live origin must approve the exact pack before the browser can use it. The [new trials](site-images-live.md) separate setup traffic, ordinary Tor browsing, participating pages and time to discover peers.
+
+The [Global pages implementation](global-pages.md) lets readers fetch a signed public page from up to three compatible neighbors at a time. The [live scaling results](global-scaling.md) measure transfers of the same page with different numbers of providers and simultaneous readers, alongside separate browser visits over Tor.
+
 For ordinary browsing, the size of Global does not determine page speed. [MeshTor Web](../rootfs/usr/local/lib/meshtor/destinations.py) asks [the local gateway](../src/gateway.rs) for an isolated route. The browser's origin connections go over Arti. Public peers do not fetch the user's URL or relay their browsing session. A new user can open a website before finding a neighbor.
+
+In 0.6.3, [user-created Tor Internets](../rootfs/usr/local/lib/meshtor/hub.py) can share a collection signed by that Internet's owner. The [file scheduler](../rootfs/usr/local/lib/meshtor/library.py) can request different blocks from up to three providers for larger transfers. This needs available members sharing the same collection. A request is visible to the peer serving it. Ordinary tabs never advertise their visits to find a matching copy.
+
+See [the peer transfer results](atlas-preview.md#peer-transfers) and [the live onion navigation measurements](onion-navigation.md) for the difference between fetching shared files and waiting for a site's first connection.
 
 ## Reading preview
 

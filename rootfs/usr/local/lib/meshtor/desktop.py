@@ -28,6 +28,9 @@ NAV = (("Home", "go-home-symbolic"), ("Applications", "view-grid-symbolic"),
        ("Studio", "applications-engineering-symbolic"), ("Software", "system-software-install-symbolic"),
        ("Privacy", "security-high-symbolic"), ("Shortcuts", "input-keyboard-symbolic"),
        ("Settings", "preferences-system-symbolic"))
+DEVICES = (("Display", "video-display-symbolic", "resolution screen refresh rate monitor"),
+           ("Graphics", "applications-graphics-symbolic", "gpu acceleration rendering buffering"),
+           ("Sound", "audio-volume-high-symbolic", "volume mute audio speakers microphone"))
 
 
 def row(space=9):
@@ -71,7 +74,7 @@ def button(title, action, icon=None, css="action"):
     item = style(Gtk.Button(), css)
     content = row(10)
     if icon:
-        pack(content, glyph(icon))
+        item.glyph = pack(content, glyph(icon))
     if title:
         pack(content, label(title, "caption"), True)
     item.add(content)
@@ -87,27 +90,73 @@ def grid(box, columns, items):
     return pack(box, g)
 
 
-def mesh(area, cr, accent):
+class AppResults:
+    """Reuse buttons only while the current Applications page is open."""
+    def __init__(self, box, columns):
+        self.columns = columns
+        self.empty = pack(box, label(""))
+        self.empty.set_no_show_all(True)
+        self.grid = grid(box, columns, [])
+        self.cells = []
+        self.count = 0
+
+    def reset(self, items, loading):
+        self.empty.set_visible(not items)
+        if not items:
+            self.empty.set_text("Loading applications…" if loading else "No matching apps. Open Software to add more.")
+        for cell, _, _ in self.cells[len(items):self.count]:
+            cell.hide()
+            cell.action = None
+        self.count = min(self.count, len(items))
+
+    def put(self, i, title, action, icon):
+        icon = icon or "application-x-executable-symbolic"
+        if i == len(self.cells):
+            cell = style(Gtk.Button(), "action")
+            box = row(10)
+            image = pack(box, glyph(icon))
+            caption = pack(box, label(title, "caption"), True)
+            cell.add(box)
+            cell.connect("clicked", lambda b: b.action and b.action())
+            self.grid.attach(cell, i % self.columns, i // self.columns, 1, 1)
+            self.cells.append((cell, image, caption))
+            box.show_all()
+        cell, image, caption = self.cells[i]
+        if image.get_icon_name()[0] != icon:
+            image.set_from_icon_name(icon, Gtk.IconSize.BUTTON)
+        if caption.get_text() != title:
+            caption.set_text(title)
+        if cell.get_tooltip_text() != title:
+            cell.set_tooltip_text(title)
+            cell.get_accessible().set_name(title)
+        cell.action = action
+        cell.show()
+        self.count = i + 1
+
+
+def mesh(area, cr, accent, garrett=False):
     """Rasterize once per widget size and colour, even while typing."""
     import cairo
     w, h = area.get_allocated_width(), area.get_allocated_height()
-    if not (0 < w*h <= 2_000_000):
-        draw_mesh(cr, accent, w, h)
+    if w < 1 or h < 1:
         return
-    key = (w, h, accent)
+    if w*h > 2_000_000:
+        draw_mesh(cr, accent, w, h, garrett)
+        return
+    key = (w, h, accent, garrett)
     if getattr(area, "_mesh_key", None) != key:
         surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
-        draw_mesh(cairo.Context(surface), accent, w, h)
+        draw_mesh(cairo.Context(surface), accent, w, h, garrett)
         area._mesh_pixels, area._mesh_key = surface, key
     cr.set_source_surface(area._mesh_pixels, 0, 0)
     cr.paint()
 
 
-def draw_mesh(cr, accent, w, h):
+def draw_mesh(cr, accent, w, h, garrett):
     color = Gdk.RGBA()
     color.parse(accent)
     def ink(alpha):
-        cr.set_source_rgba(color.red, color.green, color.blue, alpha)
+        cr.set_source_rgba(color.red, color.green, color.blue, alpha * (.68 if garrett else 1))
     cr.set_line_width(1)
     for x in range(0, w, 16):
         for y in range(10, h, 16):
@@ -127,7 +176,7 @@ def draw_mesh(cr, accent, w, h):
             for p in ((i+1, j), (i+1, j+1), (i, j+1)):
                 cr.line_to(*point(*p))
             cr.close_path()
-            cr.set_source_rgba(.05, .045, .055, .74)
+            cr.set_source_rgba(.05, .05, .05, .74)
             cr.fill_preserve()
             ink(min(1, i/9) * (.35 + .43*math.exp(-((i-16)**2/40 + (j-8)**2/26))))
             cr.stroke()
@@ -137,6 +186,16 @@ def draw_mesh(cr, accent, w, h):
             ink(alpha)
             cr.arc(x, y, radius, 0, 2*math.pi)
             cr.fill()
+    if garrett:
+        # Reuse the outlined silhouette already bundled for the taskbar.
+        icons = Gtk.IconTheme.get_default()
+        if icons.has_icon("agent-garrett"):
+            size = min(w, h, 256)
+            mark = icons.load_icon("agent-garrett", size, Gtk.IconLookupFlags.FORCE_SIZE)
+            mono = mark.copy()
+            mark.saturate_and_pixelate(mono, 0, False)
+            Gdk.cairo_set_source_pixbuf(cr, mono, round((w - size) * .80), h - size + 5)
+            cr.paint()
     return False
 
 
@@ -249,17 +308,16 @@ class Desktop:
         if hasattr(self, "cached"):
             self.cached.clear()
         large, contrast = self.prefs
+        palette = appearance.THEMES[name]
+        bg, panel, raised, edge = palette.bg, palette.panel, palette.raised, palette.edge
+        accent, fg, soft = palette.accent, palette.text, palette.muted
         if contrast:
-            colors = ("#000000", "#080808", "#151515", "#f6f6f6", "#ffe151", "#ffffff", "#ffffff")
-        elif name == "Standard":
-            colors = ("#09141e", "#10212f", "#162f3e", "#254250", "#72edc2", "#f1faff", "#aec9dc")
-        else:
-            colors = ("#100d10", "#1b1518", "#2c1c1d", "#3c2929", "#ff8039", "#fff1e3", "#c9b7b1")
-        bg, panel, raised, edge, self.accent, fg, soft = colors
-        accent = self.accent
+            bg, panel, raised, edge = "#000000", "#080808", "#151515", "#f6f6f6"
+            accent, fg, soft = "#ffe151", "#ffffff", "#ffffff"
+        self.accent = accent
         size = (15 if self.compact else 17) if large else (12 if self.compact else 14)
         pad = 7 if self.compact else 11
-        font = "Chakra Petch" if name == "0rcus" else "DejaVu Sans"
+        font = palette.heading
         if hasattr(self, "rail"):
             self.rail.set_size_request((170 if self.compact else 210) if large else
                                        (149 if self.compact else 182), -1)
@@ -273,6 +331,8 @@ class Desktop:
         .top {{padding:{pad+5}px {pad*2}px;}}
         entry {{background:{panel};color:{fg};border:1px solid {edge};border-radius:7px;min-height:32px;}}
         entry:focus {{border-color:{accent};box-shadow:none;}}
+        entry selection, checkbutton check:checked {{background:{accent};color:{bg};border-color:{accent};}}
+        checkbutton {{color:{fg};}}
         .footer {{padding:10px 22px;border-top:1px solid {edge};}}
         button {{background:{panel};color:{fg};border:1px solid {edge};padding:{pad}px;
                  border-radius:7px; box-shadow:none; transition:none;}}
@@ -295,21 +355,33 @@ class Desktop:
         .key {{font:bold {max(11,size-2)}px 'DejaVu Sans';letter-spacing:1px;}}
         .block {{font:bold {size+1}px 'DejaVu Sans';color:{fg};}}
         .fine {{font:{max(11,size-1)}px 'DejaVu Sans';color:{soft};}}
-        button.primary {{background:{accent};border-color:{accent};color:#0b080a;}}
+        button.primary {{background:{accent};border-color:{accent};color:{bg};}}
         button.primary:focus {{outline-color:#101010;}}
-        button.primary:hover {{background:{fg};}}
+        button.primary:hover {{background:{soft if accent == fg else fg};}}
         button.primary label {{font-weight:bold;}}
         button.tile {{padding:{pad+2}px;}}
         button.desk {{padding:7px {pad}px; background:{panel}; border-radius:6px;}}
         button.desk:hover {{background:{raised};border-color:{accent};}}
         button.desk image {{color:{accent};}}
+        .devices .hero {{padding:{pad+4}px;}}
+        .devices button:disabled, .devices switch:disabled {{opacity:0.55;}}
+        .devices switch:checked, .devices scale highlight {{background:{accent};color:{bg};}}
+        .devices switch slider {{background:{fg};}}
+        .devices switch:checked slider {{background:{panel};}}
+        .devices scale {{padding:10px;}}
+        .devices scale trough, .devices scale highlight {{min-height:6px;border:0;border-radius:6px;padding:0;}}
+        .devices scale trough {{background:{edge};}}
+        .devices scale slider {{background:{fg};border:1px solid {bg};min-width:18px;min-height:18px;margin:-7px;}}
+        .devices switch:focus, .devices scale:focus {{outline:2px solid {accent};}}
         """.encode())
         if hasattr(self, "logo"):
             self.icon()
             self.window.queue_draw()
+        if self.page == "Settings":
+            self.mark_theme()
 
     def icon(self):
-        path = "/usr/share/pixmaps/meshtor" + ("-standard" if self.theme == "Standard" else "") + ".png"
+        path = appearance.THEMES[self.theme].icon
         self.window.set_icon_from_file(path)
         size = 26 if self.compact else 32
         self.logo.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(path, size, size))
@@ -352,11 +424,15 @@ class Desktop:
         else:
             flag = "TOR READY"
             note = "Web access is ready." if n else "Browse now while peers connect."
-        self.indicator.set_text(f"{peers}    ·    {flag}")
+        def update_label(widget, value):
+            if widget.get_text() != value:
+                widget.set_text(value)
+
+        update_label(self.indicator, f"{peers}    ·    {flag}")
         if self.page == "Home":
-            self.network.set_text(title)
-            self.detail.set_text(note)
-            self.flag.set_text(flag + ("   ·   " if self.compact else "     ·     ") + peers.upper())
+            update_label(self.network, title)
+            update_label(self.detail, note)
+            update_label(self.flag, flag + ("   ·   " if self.compact else "     ·     ") + peers.upper())
 
     def message(self, title, text, confirm=False):
         dialog = Gtk.MessageDialog(transient_for=self.window, modal=True,
@@ -426,21 +502,23 @@ class Desktop:
             return False
         return True
 
-    def go(self, page, searching=False):
+    def go(self, page, searching=False, device=None):
         if self.batch:
             GLib.source_remove(self.batch)
             self.batch = None
-        self.page = page
-        self.location.set_text(page)
+        self.results = None
+        if self.page != page:
+            if self.page in self.nav:
+                self.nav[self.page].get_style_context().remove_class("active")
+            self.page = page
+            self.location.set_text(page)
+            self.nav[page].get_style_context().add_class("active")
         if not searching:
             self.search.set_text("")
             self.pending_open = None
         if self.search_pending:
             GLib.source_remove(self.search_pending)
             self.search_pending = None
-        for name, item in self.nav.items():
-            ctx = item.get_style_context()
-            (ctx.add_class if name == page else ctx.remove_class)("active")
         # Bound retained widgets to two screens. Never cache searches,
         # app listings, project paths, verification jobs or settings.
         previous = self.content
@@ -449,7 +527,7 @@ class Desktop:
             self.content = column(12)
             self.stack.add(self.content)
             {"Home": self.home, "Applications": self.applications, "Studio": self.studio,
-             "Shortcuts": self.keyboard, "Settings": self.settings,
+             "Shortcuts": self.keyboard, "Settings": lambda: self.settings(device),
              "Privacy": self.privacy, "Software": self.software}[page]()
             if page in ("Home", "Shortcuts"):
                 self.cached[page] = self.content
@@ -487,7 +565,7 @@ class Desktop:
         self.detail = pack(heading, label("", "fine", True))
         scene = Gtk.DrawingArea()
         scene.set_size_request(int(self.width * (.235 if self.compact else .30)), 100 if self.compact else 142)
-        scene.connect("draw", lambda area, cr: mesh(area, cr, self.accent))
+        scene.connect("draw", lambda area, cr: mesh(area, cr, self.accent, self.theme == "Agent Garrett"))
         pack(banner, scene)
         self.connection()
         pack(self.content, label("QUICK LAUNCH", "key"))
@@ -529,6 +607,9 @@ class Desktop:
             ("In the launcher", (("Search apps", "Ctrl+K"), ("Quick launch in order", "1 – 6"),
                                  ("Open Agent Garrett", "Ctrl+G"), ("Open Web", "Ctrl+L"),
                                  ("Privacy", "F1"), ("Return to Home", "Esc"))),
+            ("Text and clipboard", (("Copy", "Ctrl+C"), ("Paste", "Ctrl+V"),
+                                    ("Cut", "Ctrl+X"), ("Select all", "Ctrl+A"),
+                                    ("Copy in Terminal", "Ctrl+Shift+C"), ("Paste in Terminal", "Ctrl+Shift+V"))),
             ("In MeshTor Web", (("Address or search", "Ctrl+L"), ("Find on page", "Ctrl+F"),
                                 ("New tab", "Ctrl+T"), ("Close tab", "Ctrl+W"),
                                 ("Next tab", "Ctrl+Tab"), ("New window", "Ctrl+N"),
@@ -593,13 +674,15 @@ class Desktop:
         if entry.get_text() or self.page == "Applications":
             def apply():
                 self.search_pending = None
-                if (self.page != "Applications" or
-                        self.visible_results != self.result_key(self.matches())):
+                if self.page != "Applications" or self.results.columns != (2 if self.compact else 3):
                     self.go("Applications", True)
+                else:
+                    items = self.matches()
+                    if self.visible_results != self.result_key(items):
+                        self.show_results(items)
                 return False
-            # Keep native editing immediate and coalesce expensive grid changes.
-            # Enter resolves against the live text, even before this timeout.
-            self.search_pending = GLib.timeout_add(135, apply)
+            # Let GTK paint the keystroke first. Enter always uses the live text.
+            self.search_pending = GLib.timeout_add(32, apply, priority=GLib.PRIORITY_DEFAULT_IDLE)
 
     def open_first(self, *_):
         if self.search.get_text().strip():
@@ -619,11 +702,13 @@ class Desktop:
     def matches(self):
         q = self.search.get_text().strip().casefold()
         items = []
+        device_match = None
         for title, command, icon in [
             ("MeshTor Web", ["web"], "web-browser-symbolic"),
             ("Terminal", ["xfce4-terminal"], "utilities-terminal-symbolic"),
             ("Games", ["games"], "applications-games-symbolic"),
             ("Orbit catch", ORBIT, "media-playback-start-symbolic"),
+            ("Rain benchmark", ["rain"], "utilities-system-monitor-symbolic"),
             ("Files", ["pcmanfm", str(HOME)], "folder-symbolic"),
             ("Tools", ["tools"], "applications-utilities-symbolic"),
             *((("Chat", ["chat"], "mail-message-new-symbolic"),
@@ -631,6 +716,14 @@ class Desktop:
             if q in title.casefold():
                 items.append((title, lambda c=command: self.run(*c), icon))
         if q:
+            for title, icon, keywords in DEVICES:
+                caption = title + " settings"
+                if q in f"{title.casefold()} {keywords}" or q == caption.casefold():
+                    entry = (caption, lambda t=title: self.go("Settings", device=t), icon)
+                    if q in keywords.split() or q in (title.casefold(), caption.casefold(), "refresh rate"):
+                        device_match = entry
+                    else:
+                        items.append(entry)
             for title, icon in NAV:
                 if q in title.casefold() and title != "Applications":
                     items.append((title, lambda n=title: self.go(n), icon))
@@ -641,30 +734,35 @@ class Desktop:
             if (q or not puzzle) and q in keywords:
                 items.append((name, lambda a=app: self.launch_app(a), None))
         items.sort(key=lambda item: not item[0].casefold().startswith(q))
+        if device_match:
+            items.insert(0, device_match)
         return items
 
     def result_key(self, items):
         return self.index_version, self.compact, tuple((title, icon) for title, _, icon in items)
 
     def applications(self):
-        items = self.matches()
-        self.visible_results = self.result_key(items)
         pack(self.content, label("Installed apps     ·     Enter opens the first result", "fine", True))
-        if not items:
-            message = "Loading applications…" if self.apps is None else "No matching apps. Open Software to add more."
-            pack(self.content, label(message))
-            return
-        columns = 2 if self.compact else 3
-        results = grid(self.content, columns, [])
+        self.results = AppResults(self.content, 2 if self.compact else 3)
+        self.show_results(self.matches())
+
+    def show_results(self, items):
+        if self.batch:
+            GLib.source_remove(self.batch)
+            self.batch = None
+        self.visible_results = self.result_key(items)
+        results = self.results
+        results.reset(items, self.apps is None)
+        self.scroll.get_vadjustment().set_value(0)
         start = 0
 
         def more():
             nonlocal start
-            for name, fn, icon in items[start:start+12]:
-                b = button(name, fn, icon or "application-x-executable-symbolic")
-                b.set_tooltip_text(name)
-                results.attach(b, start % columns, start // columns, 1, 1)
-                b.show_all()
+            # Rebind every visible action in one turn. Only construction of
+            # additional rows can be deferred between frames.
+            limit = max(results.count, start + 2 * results.columns)
+            for name, fn, icon in items[start:limit]:
+                results.put(start, name, fn, icon)
                 start += 1
             if start == len(items):
                 self.batch = None
@@ -863,19 +961,41 @@ class Desktop:
                 "Live changes disappear at shutdown. On installed systems, lock the desktop when away. Boot files remain readable."):
             pack(self.content, label(text, "fine", True))
 
-    def settings(self):
+    def mark_theme(self):
+        # Keep keyboard focus and scroll position when either picker changes.
+        for key, item in self.content.themes.items():
+            selected = key == self.theme
+            ctx = item.get_style_context()
+            ctx.remove_class("action" if selected else "primary")
+            ctx.add_class("primary" if selected else "action")
+            item.get_accessible().set_description("Current desktop theme" if selected else "Use this theme")
+            item.glyph.set_from_icon_name("object-select-symbolic" if selected else "preferences-color-symbolic",
+                                         Gtk.IconSize.BUTTON)
+
+    def settings(self, device=None):
+        if device:
+            from devices_ui import DevicePanel
+            self.content.themes = {}
+            DevicePanel(self, device)
+            return
         pack(self.content, label("Desktop theme", "heading"))
 
         def theme(name):
+            if self.theme == name:
+                return
             try:
                 appearance.write(name)
                 self.apply(name)
-                self.go("Settings")
             except OSError:
                 self.message("Appearance", "Could not save the desktop theme.")
-        grid(self.content, 2, [button(t, lambda n=t: theme(n),
-                                     "object-select-symbolic" if self.theme == t else "preferences-color-symbolic",
-                                     "primary" if self.theme == t else "action") for t in appearance.THEMES])
+        self.content.themes = {
+            key: button(title, lambda n=key: theme(n), "preferences-color-symbolic")
+            for key, title in appearance.CHOICES.items()}
+        self.mark_theme()
+        grid(self.content, 3, self.content.themes.values())
+        pack(self.content, label("DEVICES", "key"))
+        grid(self.content, 3, [button(title, lambda t=title: self.go("Settings", device=t), icon)
+                               for title, icon, _ in DEVICES])
         if INSTALLED:
             pack(self.content, label("LOCAL LOGIN", "key"))
             grid(self.content, 2, [
@@ -901,12 +1021,13 @@ class Desktop:
             check.connect("toggled", changed, i)
         grid(self.content, 2, [
             button("Screen reader", lambda: self.run("mesh-speech"), "audio-volume-high-symbolic"),
-            button("Sound", lambda: self.run("pavucontrol"), "audio-card-symbolic"),
+            button("Keyboard shortcuts", lambda: self.go("Shortcuts"), "input-keyboard-symbolic")])
+        pack(self.content, label("SYSTEM", "key"))
+        grid(self.content, 2, [
             button("Wi-Fi", lambda: self.term("wifi"), "network-wireless-symbolic"),
             button("Controller", lambda: self.run("jstest-gtk"), "input-gaming-symbolic"),
-            button("Graphics", lambda: self.term("mesh-graphics"), "video-display-symbolic"),
+            button("Rain benchmark", lambda: self.run("rain"), "media-playback-start-symbolic"),
             button("Performance", lambda: self.term("htop"), "computer-symbolic")])
-        pack(self.content, button("Keyboard shortcuts", lambda: self.go("Shortcuts"), "input-keyboard-symbolic"))
 
 
 def main():

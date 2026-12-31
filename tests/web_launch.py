@@ -75,6 +75,13 @@ SUBMIT = """(() => {
 class Launch(Browser):
     commit = readable = None
 
+    def load(self, target):
+        # The gateway releases an onion navigation after stream setup.
+        # For public HTTPS this can precede the remote connection.
+        if self.lease_ms == -1:
+            self.lease_ms = ms(self.action_start)
+        super().load(target)
+
     def failed(self, view, event, uri, error):
         if self.site == view and not error.matches(WK.network_error_quark(), WK.NetworkError.CANCELLED):
             # Numeric codes only. Never record URIs, errors containing hostnames or page text.
@@ -156,6 +163,10 @@ def main():
         targets = [("torweb", "https://www.torproject.org/"), targets[1], ("debonion", mirror)]
         if "--reverse" in sys.argv:
             targets.reverse()
+    if "--global-scale" in sys.argv:
+        targets = [(k, u) for k, u in targets if k in ("tor", "onion", "torweb")]
+        targets = [(k, u) for k, u in targets if not any(x.startswith("--first-") for x in sys.argv)
+                   or "--first-" + k in sys.argv]
     for label, url in targets:
         pictures = quick and label != "deblight"
         if "--compare-images" in sys.argv:
@@ -175,15 +186,29 @@ def main():
             b.entry.set_text(url)
         b.visible_bytes = None
         initial = traffic()
-        start = time.monotonic()
+        b.lease_ms = -1
+        b.action_start = start = time.monotonic()
         if label == "form":
             b.site.evaluate_javascript(SUBMIT, -1, "MeshTorBenchmark", None, None, None, None)
         else:
             b.entry.emit("activate")
             if label == "search" and b.search_button.get_visible():
                 b.search_button.clicked()
+        limit = 100 if "--compare-images" in sys.argv else 52
+        if "--repeat-onion" in sys.argv and label in ("onion", "duck", "debonion"):
+            # Re-enter only the fixed library URL while still waiting. Never
+            # repeat a form, search, redirect or an already released request.
+            repeats = replaced = 0
+            for _ in range(2):
+                if wait(lambda: not b.pending, 1.25) or b.entry.get_text() != url:
+                    break
+                pending = b.pending
+                b.entry.emit("activate")
+                repeats += 1
+                replaced += int(b.pending is not pending)
+            report("repeat-" + label, repeats, replaced)
         loaded = wait(lambda: b.site and not b.pending and not b.site.is_loading() and
-                      (b.commit or b.notice.get_visible()), 100 if "--compare-images" in sys.argv else 52)
+                      (b.commit or b.notice.get_visible()), max(0, limit - (time.monotonic() - start)))
         if loaded and label in ("search", "duck", "form") and b.commit and not b.fault:
             wait(lambda: b.readable, max(0, 52 - (time.monotonic() - start)))
         elapsed = ms(start)
@@ -205,6 +230,7 @@ def main():
             wait(lambda: b.readable, .5)
             report("text-" + label, round((b.readable - start) * 1000) if b.readable else -1)
         if "--meter" in sys.argv:
+            report("lease-" + label, b.lease_ms)
             responses = [item.get_response() for item in b.outstanding]
             report("open-" + label, len(responses), sum(r is None for r in responses),
                    sum(bool(r and (r.get_mime_type() or "").startswith("image/")) for r in responses))

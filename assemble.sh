@@ -11,7 +11,9 @@ done
 cd "$(dirname "$0")"
 export src=$PWD bin="$PWD/out/bin"
 out="$PWD/out"
-iso=meshtor-os-0.6.2-amd64.iso
+version=$(<rootfs/etc/meshtor-version)
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid MeshTor OS version" >&2; exit 1; }
+iso="meshtor-os-$version-amd64.iso"
 for file in live games meshtor; do test -f "$bin/$file"; done
 for file in "$iso" SHA256SUMS packages.txt; do
     if [[ -e "$out/$file" || -L "$out/$file" ]]; then
@@ -67,8 +69,9 @@ chroot root apt-get -qy --no-install-recommends install \
     grub-efi-amd64-bin dosfstools e2fsprogs gdisk fdisk squashfs-tools \
     sudo i3lock xss-lock console-setup whiptail \
     geany neovim python3-msgpack xfce4-terminal xarchiver galculator atril at-spi2-core orca python3-gi-cairo \
-    libglib2.0-bin alsa-utils pipewire-audio pavucontrol firmware-amd-graphics \
-    firmware-intel-graphics firmware-mediatek mesa-utils xinput x11-utils fonts-dejavu-extra \
+    libglib2.0-bin alsa-utils pipewire-audio pipewire-bin wireplumber pavucontrol sound-theme-freedesktop firmware-amd-graphics \
+    firmware-intel-graphics firmware-nvidia-graphics firmware-mediatek mesa-utils xinput x11-utils fonts-dejavu-extra \
+    libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libsdl2-2.0-0 python3-opengl \
     speech-dispatcher-espeak-ng libatk-adaptor mesa-vulkan-drivers vulkan-tools joystick \
     jstest-gtk tcc libc6-dev make libgtk-3-bin wmctrl \
     librsvg2-common adwaita-icon-theme-legacy scrot fonts-noto-color-emoji ristretto

@@ -1,14 +1,28 @@
 @font-face{font-family:Chakra;src:url("/display.ttf") format("truetype");font-weight:700;font-display:swap}
 @font-face{font-family:Rajdhani;src:url("/labels.ttf") format("truetype");font-weight:600;font-display:swap}
-:root{color-scheme:dark;--bg:#0a0607;--bg2:#140a0d;--panel:#170d10;--line:#392329;--ink:#ece4da;--mut:#b2a49c;--ember:#ff6a1f;--hot:#ff491b;--light:#ffb35c;--halo:#36150d;--heading:Chakra,"Liberation Sans",sans-serif;--label:Rajdhani,"Liberation Sans",sans-serif}
+:root{
+ color-scheme:dark;--bg:#0a141f;--bg2:#0d1c29;--panel:#112331;--line:#274352;--ink:#eff7fc;--mut:#acbfcd;
+ --ember:#76f2c7;--hot:#43cbad;--light:#a4ffe2;--halo:#103441;--heading:"Liberation Sans",sans-serif;--label:var(--heading);
+ --globe-ink:#6de4c0;--globe-light:#dbfff6;--globe-core:#071920;--globe-deep:#103945;--globe-rim:#195658
+}
+body[data-theme="Agent Garrett"]{
+ --bg:#000000;--bg2:#080808;--panel:#0d0d0d;--line:#494949;--ink:#ffffff;--mut:#bdbdbd;
+ --ember:#ffffff;--hot:#ffffff;--light:#ffffff;--halo:#1c1c1c;
+ --globe-ink:#e0e0e0;--globe-light:#ffffff;--globe-core:#000000;--globe-deep:#202020;--globe-rim:#505050
+}
+body[data-theme="0rcus"]{
+ --bg:#0a0607;--bg2:#140a0d;--panel:#170d10;--line:#392329;--ink:#ece4da;--mut:#b2a49c;
+ --ember:#ff6a1f;--hot:#ff491b;--light:#ffb35c;--halo:#36150d;--heading:Chakra,"Liberation Sans",sans-serif;--label:Rajdhani,"Liberation Sans",sans-serif;
+ --globe-ink:#ff6a1f;--globe-light:#ffd699;--globe-core:#10090a;--globe-deep:#49170c;--globe-rim:#832907
+}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-body[data-theme="Standard"]{--bg:#0a141f;--bg2:#0d1c29;--panel:#112331;--line:#274352;--ink:#eff7fc;--mut:#acbfcd;--ember:#76f2c7;--hot:#43cbad;--light:#a4ffe2;--halo:#103441;--heading:"Liberation Sans",sans-serif;--label:"Liberation Sans",sans-serif}
 body[data-color="mint"]{--page:#76f2c7}
 body[data-color="sky"]{--page:#96caff}
 body[data-color="lilac"]{--page:#cbb1fc}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Liberation Sans",Arial,sans-serif;overflow-wrap:anywhere}
-body[data-theme="Standard"] #home img{filter:hue-rotate(142deg)}
+body:not([data-theme="0rcus"]) #home img{filter:hue-rotate(142deg)}
+body[data-theme="Agent Garrett"] #home img{filter:grayscale(1) brightness(2)}
 .wrap{max-width:1160px;padding:0 clamp(18px,5vw,52px);margin:auto}
 h1,h2,p{margin:0}
 #bundle{margin:24px 0}
@@ -82,7 +96,7 @@ body[data-page="device"] .copy{width:100%}
 .actions,#tools{gap:12px;flex-wrap:wrap}
 .actions{margin-top:25px}
 .actions button,.primary{padding:12px 20px;border:1px solid var(--ember);background:var(--bg);color:var(--light);text-transform:uppercase}
-button.primary{background:linear-gradient(120deg,var(--ember),var(--hot));color:#090608;font-weight:700}
+button.primary{background:linear-gradient(120deg,var(--ember),var(--hot));color:#000;font-weight:700}
 .actions button:hover,button.primary:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 0 24px color-mix(in srgb,var(--ember) 25%, transparent)}
 .strip{font-size:14px;letter-spacing:.055em;background:var(--bg2);border-bottom:1px solid var(--line)}
 .connections{gap:10px 26px;min-height:52px;padding-block:6px;color:var(--mut);flex-wrap:wrap}
@@ -128,7 +142,7 @@ kbd{font-size:13px;padding:0 5px;border:1px solid var(--line)}
 footer{padding:10px 0 35px;color:var(--mut);font-size:14px}
 #notice{padding:10px 5%;color:#ffbfad;background:#471916}
 dialog{width:min(500px,94vw);max-height:90vh;color:var(--ink);background:var(--bg2);border:1px solid var(--line);border-top:2px solid var(--ember);padding:24px;overflow-wrap:anywhere}
-dialog::backdrop{background:#040304ca}
+dialog::backdrop{background:#000000ca}
 dialog label,dialog p,dialog code,#fields>button{display:block;margin:14px 0}
 dialog input:not([type=checkbox]),textarea,dialog select{display:block;margin-top:4px;width:100%}
 textarea{min-height:86px;resize:vertical}

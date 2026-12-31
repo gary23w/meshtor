@@ -77,7 +77,18 @@ class Profiles(unittest.TestCase):
                 args = live_pair.command(local, count, single=count == 1)
                 self.assertIn("virtio-keyboard-pci", args)
                 self.assertIn("virtio-tablet-pci", args)
-                self.assertNotIn("-drive", args)
+                # No writable or persistent device. The single desktop's
+                # dedicated I/O thread needs an explicit CD attachment.
+                self.assertNotIn("-blockdev", args)
+                if count == 1:
+                    self.assertEqual(args.count("-drive"), 1)
+                    self.assertEqual(args[args.index("-drive")+1],
+                                     f"media=cdrom,format=raw,if=none,id=live,file={local},readonly=on")
+                    self.assertIn("scsi-cd,drive=live,bus=scsi0.0,bootindex=1", args)
+                    self.assertNotIn("-cdrom", args)
+                else:
+                    self.assertNotIn("-drive", args)
+                    self.assertEqual(args[args.index("-cdrom")+1], str(local))
         self.assertFalse(local.exists())
         with live_pair.boot_media(image, stage=False) as local:
             self.assertEqual(local, image)

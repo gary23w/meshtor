@@ -192,8 +192,8 @@ def protections(b, live=False):
     report("script-setting", int(not settings.get_enable_javascript()))
     area = b.outside
     width, height = area.get_allocated_width(), area.get_allocated_height()
-    report("viewport", int((b.site.get_allocated_width(), b.site.get_allocated_height())
-                          == viewport(width, height)))
+    expected = viewport(width, height) if b.rounded else (width, height)
+    report("viewport", int((b.site.get_allocated_width(), b.site.get_allocated_height()) == expected))
     b.site.load_html("<title>safe</title><script>document.title='unsafe'</script>", url)
     settle(.5)
     report("inert", int(b.site.get_title() == "safe"))

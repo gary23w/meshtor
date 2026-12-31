@@ -16,6 +16,8 @@ from hub import BAD_DATA, Hub
 STATIC = Path(__file__).resolve().parent / "browser"
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
          "/collection.js": ("collection.js", "text/javascript"),
+         "/bulletins.js": ("bulletins.js", "text/javascript"),
+         "/bulletins.css": ("bulletins.css", "text/css"),
          "/display.ttf": ("../../../share/fonts/meshtor/ChakraPetch-Bold.ttf", "font/ttf"),
          "/labels.ttf": ("../../../share/fonts/meshtor/Rajdhani-SemiBold.ttf", "font/ttf"),
          "/globe.js": ("globe.js", "text/javascript"), "/sites.json": ("sites.json", "application/json"),
@@ -93,10 +95,12 @@ class Handler(BaseHTTPRequestHandler):
         data = (STATIC / name).read_bytes()
         if self.path == "/":
             data = data.replace(b"__REQUEST_KEY__", self.server.token.encode())
+            # Paint the saved palette before the first state request completes.
+            data = data.replace(b"<body>", f'<body data-theme="{appearance.read()}">'.encode())
         self.reply(200, data, mime)
 
     def do_POST(self):
-        if not (self.valid() and self.path in ("/api", "/publish", "/collection")
+        if not (self.valid() and self.path in ("/api", "/publish", "/collection", "/public-page")
                 and self.headers.get_all("Origin") == ["http://" + self.server.host]
                 and self.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
                 and self.headers.get_all("Content-Type") == ["application/json"]
@@ -105,18 +109,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403)
         try:
             size = int(self.headers["Content-Length"])
-            limit = {"/publish": 1600000, "/collection": 11500000}.get(self.path, 8192)
+            limit = {"/publish": 1600000, "/collection": 11500000, "/public-page": 2600000}.get(self.path, 8192)
             if not 1 <= size <= limit:
                 return self.reply(413)
             data = json.loads(self.rfile.read(size))
-            if self.path != {"publish": "/publish", "library-publish": "/collection"}.get(data["action"], "/api"):
+            if self.path != {"publish": "/publish", "library-publish": "/collection",
+                             "global-publish": "/public-page"}.get(data["action"], "/api"):
                 return self.reply(400)
             if data["action"] == "browser-gate":
                 return self.json(self.server.hub.browser_gate())
             if data["action"] == "indicator":
                 return self.json(self.server.hub.indicator())
             if data["action"] == "state":
-                return self.json(dict(self.server.hub.state(), theme=appearance.read()))
+                return self.json(dict(self.server.hub.state(), theme=appearance.read(),
+                                      themes=list(appearance.CHOICES.items())))
             if data["action"] == "appearance":
                 try:
                     appearance.write(data["theme"])
@@ -144,7 +150,10 @@ def main():
                 # Block on incoming pieces while transferring, instead of
                 # continuously polling the desktop during an idle publication.
                 room = hub.room
-                if room and any(s.fetching or s.sharing for s in (hub.edition, hub.collection)):
+                updating = hub.board.subscriptions.worker is not None
+                if hub.public and (hub.board.fetching or hub.board.sharing or updating):
+                    room = hub.public
+                if room and (updating or any(s.fetching or s.sharing for s in (hub.edition, hub.collection, hub.board))):
                     try:
                         select.select([room.sock], [], [], .25)
                     except (OSError, ValueError):

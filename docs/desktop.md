@@ -26,13 +26,33 @@
 
 ### Choose an appearance
 
-**0rcus** is the default, inspired by [0rcus](https://0rcus.vercel.app/). To switch to the blue and mint palette, select **Use Standard** on the launcher or open **Internets**, choose the sliders at the top right and select **Switch to Standard theme**. Use the same control to switch back. The launcher, wallpaper, window borders, panel and local start page update together. Already open MeshTor tools keep their colors until reopened. Third-party websites and applications control their own designs.
+MeshTor OS starts in **Peaceful**, the blue and mint theme previously called Standard. Open **Settings → Desktop theme** or **Internets → Personal settings → Desktop theme** to choose **Agent Garrett** for white on black, **0rcus** for orange on charcoal, or **Peaceful** to switch back.
+
+The launcher, wallpaper, window borders, taskbar, MeshTor Web and local start page update together. Reopen other MeshTor tools to see the new colors. Websites and third-party applications control their own designs.
 
 The choice stays in `~/.config/meshtor/appearance`. A live session discards it at shutdown. An installation keeps it on the encrypted root filesystem. The desktop choice stays local. The **Page accent** on a hosted Internet belongs to its signed page. The 0rcus design uses locally bundled [Chakra Petch](../rootfs/usr/local/share/fonts/meshtor/chakrapetch-OFL.txt) and [Rajdhani](../rootfs/usr/local/share/fonts/meshtor/rajdhani-OFL.txt).
+
+### Display, graphics and sound
+
+Open **Home → Settings** and choose **Display**, **Graphics** or **Sound**. You can also press **Ctrl+K** in Home and search for `resolution`, `gpu` or `volume`.
+
+**Display** lists the active screens and the resolutions and refresh rates each one reports. Choose a screen, resolution and rate, then select **Apply display**. Choose **Keep changes** within 15 seconds. If the picture disappears, wait for the previous mode to return. **Revert** restores it immediately. **Preferred mode** selects the screen’s recommendation for you to try. **Forget saved modes** returns to automatic selection at the next sign-in. If necessary, boot with **Safe graphics** to skip mode changes.
+
+**Graphics** shows the OpenGL renderer. Turn off **Hardware acceleration** to request software rendering for Garrett, Web and Rain. **GPU compositing in Web** controls Web separately when acceleration is available. Reopen the affected apps after a change. **Window buffering** takes effect while the desktop is running. Leave it on **Automatic** unless you see redraw problems while dragging windows. Try the [Rain benchmark](graphics.md) at 120 or 200 FPS without changing the display rate.
+
+**Sound** lets you choose the default output, adjust volume, mute and play a test sound. If an input device is available, you can also select it, set the input level or mute the microphone. Choose **Refresh devices** after plugging in a device. Open **Advanced mixer** for individual apps, ports and profiles. The [VM launcher](build.md#trying-a-build) supports playback only.
+
+On installed systems, confirmed display and graphics choices stay in your account. An unavailable display mode falls back to automatic selection. WirePlumber manages audio settings. Live sessions discard changes at shutdown.
 
 ### Browse onion sites
 
 MeshTor OS opens **MeshTor Web** from **Internets**, the `web` command and desktop HTTP/HTTPS links. The [small browser](../rootfs/usr/local/lib/meshtor/web.py) uses Debian’s WebKitGTK engine. It opens your selected local page without contacting a search provider. Use **Ctrl+L** to enter a full v3 onion address or an HTTPS hostname. Use the field **inside** the page for private `.mesh` names. **Alt+Home** closes the site and returns to Internets. **Ctrl+R** retries a page and **Esc** stops a slow connection.
+
+### Copy and paste
+
+Select text and use **Ctrl+C**, then focus the destination and use **Ctrl+V**. MeshTor Web also has **Copy** and **Paste** buttons beside the address bar. Right-click in a text field for editing commands. Chat lets you copy messages from its read-only history. In Terminal use **Ctrl+Shift+C** and **Ctrl+Shift+V**. **Ctrl+C** in Terminal interrupts a command.
+
+The VM has its own clipboard. For an optional one-time text transfer, install `python3-tk` alongside the [QEMU helper](../tools/live_pair.py) on the host and start it with `--single --clipboard`. Copy the text first, click **Host → VM** or **VM → Host** in the separate **MeshTor VM clipboard** window, then paste in the destination. Each click transfers up to 16 KiB of plain UTF-8 text. No clipboard is synchronized in the background. Copied text can stay available to programs on either side after a transfer. Avoid sharing passwords or private keys.
 
 ### Privacy in MeshTor Web
 
@@ -42,6 +62,7 @@ Press **F10** to open the **Page** menu. Checkmarks show the permissions in the 
 | --- | --- |
 | Open a site | Creates a [disposable WebKit session](https://webkitgtk.org/reference/webkit2gtk/2.42.3/ctor.WebsiteDataManager.new_ephemeral.html) and a temporary local SOCKS5 listener with a separate [Arti isolation group](https://docs.rs/arti-client/0.44.0/arti_client/struct.TorClient.html#method.isolated_client). |
 | Navigate within the same scheme and hostname | Reuses the session, in-memory data and eligible Tor connections. Cookies can identify you during this session. |
+| Enable **Round page size for privacy** | Centers the page in a smaller area with standardized dimensions. Ordinary tabs use all available space by default, so websites can see the exact viewport size. Garrett tool tabs keep rounding enabled. |
 | Turn off **Third-party HTTPS resources** | Restricts the site to its own resources. Some styles, images and sign-ins may stop working. |
 | Turn off **JavaScript and media** or use **Text only** | Disables scripts and third-party requests. Text only also removes images and forms. **Ctrl+I** toggles images separately in ordinary browsing. Save unfinished forms before changing settings that reload the page. |
 | Change scheme or hostname | Starts a new site session with the tab’s permission settings. Cross-site form submissions and unsolicited pop-ups are restricted. |
@@ -50,7 +71,7 @@ Press **F10** to open the **Page** menu. Checkmarks show the permissions in the 
 
 The [browser](../rootfs/usr/local/lib/meshtor/web.py) uses UTC and English language preferences. It disables WebRTC, WebGL and Web Audio, rejects third-party cookies and refuses certificate exceptions. Its [content policy](../rootfs/usr/local/lib/meshtor/destinations.py) blocks downloadable fonts and restricts frames, with a narrow exception for verification widgets. The [gateway](../src/gateway.rs) limits plain HTTP in Web to the selected onion host. Losing the private route stops browsing.
 
-**MeshTor Web does not match Tor Browser’s fingerprinting protection.** WebKitGTK has a distinct fingerprint. The viewport margins do not hide every screen or hardware attribute. With scripts allowed, canvas readback and other device signals can still identify you. Even without scripts, servers can observe request headers, TLS characteristics and behavior. The [Tor Project describes its own protections](https://support.torproject.org/tor-browser/features/fingerprinting-protections/) and [recommends Tor Browser for anonymity](https://support.torproject.org/tor-browser/security/using-tor-with-other-browsers/). This release has no independent security audit.
+**MeshTor Web does not match Tor Browser’s fingerprinting protection.** WebKitGTK has a distinct fingerprint. Even with page size rounding, some screen and hardware attributes remain visible. With scripts allowed, canvas readback and other device signals can still identify you. Even without scripts, servers can observe request headers, TLS characteristics and behavior. The [Tor Project describes its own protections](https://support.torproject.org/tor-browser/features/fingerprinting-protections/) and [recommends Tor Browser for anonymity](https://support.torproject.org/tor-browser/security/using-tor-with-other-browsers/). This release has no independent security audit.
 
 Open **Internets** and press `/` or click **Find a site**. This filters the 19 bundled [destinations and sources](../rootfs/usr/local/lib/meshtor/browser/sites.json) on the device. Select a site to inspect the complete address, compare it with the publisher's current address, then choose **Open via Tor**. Sources include the [Tor Project](https://onion.torproject.org/), [Debian](https://onion.debian.org/), [The Guardian](https://www.theguardian.com/help/insideguardian/2022/may/30/guardian-launches-tor-onion-service), [Proton](https://proton.me/tor) and [Riseup](https://riseup.net/security/network-security/tor). A listing does not guarantee availability, safety or future ownership.
 
@@ -87,6 +108,8 @@ Installing packages executes code with administrative privileges. Use trusted pa
 **Games** opens The Sunless Reach, hosting and joining a multiplayer world, and 40 installed puzzles. Use **Next** for more puzzles. Multiplayer games and classic hosted rooms use their own ID and password. Keep those credentials separate from private network codes.
 
 ## Commands
+
+Run `status --version` in Terminal to confirm the MeshTor OS version, even while offline.
 
 Open **Terminal** and type the command directly. `meshtor` alone lists the available tools.
 

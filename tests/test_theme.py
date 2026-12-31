@@ -20,6 +20,21 @@ from hub import Hub
 
 
 class Desktop(unittest.TestCase):
+    def test_startup_and_saved_themes(self):
+        with tempfile.TemporaryDirectory() as home, patch("appearance.path", return_value=Path(home) / "appearance"):
+            self.assertEqual(appearance.read(), "Standard")
+            self.assertEqual(appearance.CHOICES[appearance.read()], "Peaceful")
+            self.assertFalse(appearance.path().exists())
+            for key in ("0rcus", "Agent Garrett", "Standard"):
+                appearance.write(key)
+                self.assertEqual(appearance.read(), key)
+                self.assertEqual(appearance.path().read_bytes(), (key + "\n").encode("ascii"))
+            for broken in (b"", b"0rcus", b"unknown\n", b"\xff", b"Agent Garrett\nextra"):
+                appearance.path().write_bytes(broken)
+                self.assertEqual(appearance.read(), "Standard")
+            garrett = appearance.THEMES["Agent Garrett"]
+            self.assertEqual((garrett.bg, garrett.text, garrett.accent), ("#000000", "#ffffff", "#ffffff"))
+
     def test_published_onion_addresses(self):
         data = json.loads((portal.STATIC / "sites.json").read_text())
         self.assertGreaterEqual(len(data), 15)
@@ -55,17 +70,23 @@ class Desktop(unittest.TestCase):
                 body = res.read()
                 conn.close()
                 return res.status, json.loads(body) if body else None
-            self.assertEqual(request(dict(action="state"))[1]["theme"], "0rcus")
-            change = dict(action="appearance",theme="Standard")
+            initial = request(dict(action="state"))[1]
+            self.assertEqual(initial["theme"], "Standard")
+            self.assertEqual(dict(initial["themes"]), appearance.CHOICES)
+            change = dict(action="appearance",theme="Agent Garrett")
             self.assertEqual(request(change,"wrong")[0], 403)
             self.assertEqual(request(dict(action="appearance",theme="../x"))[0], 400)
+            self.assertEqual(request(dict(action="appearance",theme=[]))[0], 400)
             self.assertFalse(appearance.path().exists())
-            self.assertEqual(request(change)[0], 200)
-            self.assertEqual(appearance.read(), "Standard")
-            self.assertEqual(request(dict(action="state"))[1]["theme"], "Standard")
-            self.assertEqual(hub.state(), original)
-            self.assertEqual(request(dict(action="appearance",theme="0rcus"))[0], 200)
-            self.assertEqual(appearance.read(), "0rcus")
+            for key in ("Agent Garrett", "0rcus", "Standard"):
+                self.assertEqual(request(dict(action="appearance",theme=key)), (200, {"theme":key}))
+                self.assertEqual(appearance.read(), key)
+                self.assertEqual(request(dict(action="state"))[1]["theme"], key)
+                conn = http.client.HTTPConnection(server.host, timeout=3)
+                conn.request("GET", "/")
+                self.assertIn(f'<body data-theme="{key}">'.encode(), conn.getresponse().read())
+                conn.close()
+                self.assertEqual(hub.state(), original)
 
     def test_all_portal_assets_bundled(self):
         for asset, _ in portal.FILES.values():

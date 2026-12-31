@@ -1,0 +1,2 @@
+# Only the active local desktop may open this optional, dedicated port.
+SUBSYSTEM=="virtio-ports", ATTR{name}=="meshtor.clipboard", TAG+="uaccess"

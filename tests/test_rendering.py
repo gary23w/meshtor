@@ -11,9 +11,111 @@ sys.path.insert(0, str(ROOT / "rootfs/usr/local/lib/meshtor"))
 sys.path.insert(0, str(ROOT / "tools"))
 import rendering
 import live_pair
+import vm_clipboard
 
 
 class Rendering(unittest.TestCase):
+    @patch.dict(os.environ, {"DISPLAY": ":13"}, clear=True)
+    @patch("live_pair.shutil.which", return_value="/usr/bin/glxinfo")
+    @patch("live_pair.Path.is_file", return_value=True)
+    @patch("live_pair.os.access", return_value=True)
+    @patch("live_pair.subprocess.run")
+    def test_wsl_bridge_requires_verified_acceleration(self, run, access, library, tool):
+        def output(text):
+            return subprocess.CompletedProcess([], 0, stdout=text)
+        cpu = output(b"OpenGL renderer string: llvmpipe")
+        hardware = output(b"direct rendering: Yes\nAccelerated: yes\nOpenGL renderer string: D3D12 (GPU)")
+        run.side_effect = [cpu, hardware]
+        self.assertEqual(live_pair.host_environment(True)["GALLIUM_DRIVER"], "d3d12")
+        self.assertNotIn("GALLIUM_DRIVER", os.environ)
+        primary = output(hardware.stdout.replace(b"GPU", b"Test Graphics 2"))
+        with patch.dict(os.environ, {"MESHTOR_HOST_DISPLAY": "Test Graphics 2"}):
+            run.side_effect = [cpu, primary]
+            selected = live_pair.host_environment(True)
+            self.assertEqual(selected["MESA_D3D12_DEFAULT_ADAPTER_NAME"], "Test Graphics 2")
+            self.assertNotIn("MESHTOR_HOST_DISPLAY", selected)
+            # Ambiguous adapter names or failed probes must not force a driver.
+            for mismatch in (hardware, cpu, subprocess.TimeoutExpired("glxinfo", 3)):
+                run.side_effect = [cpu, mismatch, hardware]
+                selected = live_pair.host_environment(True)
+                self.assertEqual(selected["GALLIUM_DRIVER"], "d3d12")
+                self.assertNotIn("MESA_D3D12_DEFAULT_ADAPTER_NAME", selected)
+            run.side_effect = [hardware]
+            self.assertNotIn("MESA_D3D12_DEFAULT_ADAPTER_NAME", live_pair.host_environment(True))
+            with patch.dict(os.environ, {"MESA_D3D12_DEFAULT_ADAPTER_NAME": "Test Graphics 1"}):
+                run.side_effect = [cpu, hardware]
+                self.assertEqual(live_pair.host_environment(True)["MESA_D3D12_DEFAULT_ADAPTER_NAME"],
+                                 "Test Graphics 1")
+        for fail in (cpu, output(b"Accelerated: no\nD3D12"), subprocess.TimeoutExpired("glxinfo", 3)):
+            run.side_effect = [cpu, fail]
+            self.assertNotIn("GALLIUM_DRIVER", live_pair.host_environment(True))
+        run.side_effect = [hardware]
+        self.assertNotIn("GALLIUM_DRIVER", live_pair.host_environment(True))
+        run.reset_mock()
+        self.assertNotIn("GALLIUM_DRIVER", live_pair.host_environment(False))
+        with patch.dict(os.environ, {"GALLIUM_DRIVER": "llvmpipe"}):
+            self.assertEqual(live_pair.host_environment(True)["GALLIUM_DRIVER"], "llvmpipe")
+        access.return_value = False
+        self.assertNotIn("GALLIUM_DRIVER", live_pair.host_environment(True))
+        run.assert_not_called()
+
+    def test_auto_graphics_rejects_software_on_any_adapter(self):
+        direct = b"direct rendering: yes\naccelerated: yes\n"
+        for name in (b"llvmpipe", b"softpipe", b"swrast", b"basic render driver", b"swiftshader"):
+            self.assertFalse(live_pair.accelerated(direct + name))
+        self.assertTrue(live_pair.accelerated(direct + b"integrated graphics"))
+        self.assertFalse(live_pair.accelerated(b""))
+        self.assertFalse(live_pair.accelerated(b"direct rendering: yes\n"))
+
+    def test_vm_does_not_exceed_available_cpus(self):
+        for count, expected in ((None, 1), (1, 1), (2, 2), (4, 3), (8, 4)):
+            with patch("live_pair.os.cpu_count", return_value=count):
+                cmd = live_pair.command("sample.iso", 1, single=True)
+                self.assertEqual(cmd[cmd.index("-smp")+1], str(expected))
+
+    @patch.dict(os.environ, {}, clear=True)
+    def test_direct_windows_only_for_accelerated_virtio(self):
+        for virtio in (True, False):
+            for has_gl in (True, False):
+                self.assertEqual(rendering.retain_windows(virtio, has_gl), not (virtio and has_gl))
+        os.environ["MESHTOR_WINDOW_BACKING"] = "1"
+        self.assertTrue(rendering.retain_windows(True, True))
+        os.environ["MESHTOR_WINDOW_BACKING"] = "0"
+        self.assertFalse(rendering.retain_windows(False, True))
+
+    @patch("live_pair.window", side_effect=[101, 101, 102])
+    @patch("live_pair.subprocess.check_output", return_value="1600/423x950/251+0+0")
+    @patch("live_pair.c.CDLL")
+    def test_native_window_keeps_the_boot_scale(self, library, screens, window):
+        x11 = library.return_value
+        x11.XOpenDisplay.return_value = 7
+        live_pair.arrange([333])
+        x11.XMoveWindow.assert_called_once_with(7, 101, 160, 48)
+        x11.XMoveResizeWindow.assert_not_called()
+        live_pair.arrange([333, 444])
+        self.assertEqual(x11.XMoveResizeWindow.call_count, 2)
+        x11.XMoveWindow.assert_called_once()
+
+    def test_clipboard_is_explicit_and_uses_a_private_socket(self):
+        for single in (True, False):
+            self.assertNotIn("clipboard", " ".join(live_pair.command("live.iso", 1, single)))
+        cmd = live_pair.command("live.iso", 1, True, clipboard="/tmp/private/test", offline=True)
+        self.assertIn("socket,id=clip,path=/tmp/private/test,server=on,wait=off", cmd)
+        self.assertIn("virtserialport,chardev=clip,name=" + vm_clipboard.PORT, cmd)
+        self.assertNotIn("-netdev", cmd)
+
+    def test_clipboard_accepts_only_bounded_utf8_text(self):
+        for text in ("two lines\nΩ and ☕", "x" * vm_clipboard.MAX_TEXT):
+            encoded = vm_clipboard.encode(text)
+            self.assertEqual(encoded.count(b"\n"), 1)
+            self.assertEqual(vm_clipboard.decode(encoded), text)
+        for text in ("", "a\0b", "Ω" * vm_clipboard.MAX_TEXT):
+            with self.assertRaises(ValueError):
+                vm_clipboard.encode(text)
+        for frame in (b"TEXT @@\n", b"TEXT YQ==", b"GET\n", b"TEXT /w==\n", b"TEXT AA==\n"):
+            with self.assertRaises(ValueError):
+                vm_clipboard.decode(frame)
+
     @patch.dict(os.environ, {}, clear=True)
     @patch("rendering.os.access", return_value=True)
     @patch("rendering.subprocess.run")
@@ -47,3 +149,46 @@ class Rendering(unittest.TestCase):
             self.assertEqual(cmd[cmd.index("-vga")+1], "none" if hardware else "virtio")
             self.assertIn("gl=on" if hardware else "gl=off", cmd[cmd.index("-display")+1])
         self.assertNotIn("virtio-vga-gl", live_pair.command("sample.iso", 2))
+
+    def test_one_gib_guest(self):
+        with patch("live_pair.os.cpu_count", return_value=8):
+            one = live_pair.command("sample.iso", 1, single=True, memory_mib=1024)
+            self.assertEqual(one[one.index("-m")+1], "1024")
+            self.assertEqual(one[one.index("-smp")+1], "4")
+            pair = live_pair.command("sample.iso", 1)
+            self.assertEqual(pair[pair.index("-m")+1], "3072")
+            self.assertEqual(pair[pair.index("-smp")+1], "3")
+
+    def test_single_desktop_reads_live_media_off_the_display_thread(self):
+        one = live_pair.command("/tmp/preview,1.iso", 1, single=True, memory_mib=1024)
+        self.assertIn("iothread,id=media", one)
+        self.assertIn("virtio-scsi-pci,id=scsi0,iothread=media", one)
+        self.assertIn("scsi-cd,drive=live,bus=scsi0.0,bootindex=1", one)
+        self.assertEqual(one[one.index("-drive")+1],
+                         "media=cdrom,format=raw,if=none,id=live,file=/tmp/preview,,1.iso,readonly=on")
+        self.assertIn("-mem-prealloc", one)
+        self.assertNotIn("-mem-prealloc", live_pair.command("sample.iso", 1, single=True))
+        pair = live_pair.command("sample.iso", 2, memory_mib=1024)
+        self.assertNotIn("-mem-prealloc", pair)
+        self.assertEqual(pair[pair.index("-cdrom")+1], "sample.iso")
+
+    def test_native_refresh_needs_advertised_mode(self):
+        header = "DP-1 connected primary 1920x1080+0+0\n"
+        self.assertIsNone(rendering.choose_mode(header + "   1920x1080  60.00*+\n   1280x720 120.00", False))
+        self.assertIsNone(rendering.choose_mode(header + "   1920x1080  144.00*+ 120.00", False))
+        query = header + "   1920x1080  60.00*+ 119.88 144.00"
+        self.assertEqual(rendering.choose_mode(query, False), ("DP-1", "1920x1080", 119.88))
+        self.assertIsNone(rendering.choose_mode(query + "\nDP-2 connected 1920x1080+1920+0", False))
+        virtual = "Virtual-1 connected 720x400+0+0\n   720x400 60.00*"
+        self.assertIsNone(rendering.choose_mode(virtual, False))
+        self.assertEqual(rendering.choose_mode(virtual, True), ("Virtual-1", "1280x800_120", None))
+
+    @patch("rendering.subprocess.run")
+    def test_virtual_mode_falls_back(self, run):
+        def command(argv, **_):
+            code = int("--mode" in argv and "1280x800_120" in argv)
+            return subprocess.CompletedProcess(argv, code, stdout="Virtual-1 connected 640x480+0+0\n")
+        run.side_effect = command
+        rendering.configure_display(True)
+        attempts = [call.args[0][-1] for call in run.call_args_list if "--mode" in call.args[0]]
+        self.assertEqual(attempts, ["1280x800_120", "1280x800"])

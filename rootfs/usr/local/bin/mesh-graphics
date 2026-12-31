@@ -1,15 +1,32 @@
 #!/bin/sh
 printf '\nGraphics and game support\n\n'
-if [ "${MESHTOR_ACCELERATED:-0}" = 1 ] && [ "${MESHTOR_SOFTWARE_RENDERING:-0}" != 1 ]; then
+timeout 3 xrandr --current 2>/dev/null | awk '
+    $2 == "connected" { output = $1 }
+    /[0-9][*]/ {
+        for (i = 2; i <= NF; ++i)
+            if ($i ~ /[*]/) {
+                sub(/[*+]+$/, "", $i)
+                printf "%s    %s    %s Hz\n", output, $1, $i
+            }
+    }'
+if [ -e /sys/module/virtio_gpu ]; then
+    printf 'Virtual display. Host presentation and monitor refresh can limit visible frames.\n'
+fi
+printf '\n'
+if /usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, "/usr/local/lib/meshtor"); import rendering; sys.exit(not rendering.accelerated())'; then
     printf 'Session detected accelerated OpenGL. Web can composite on demand.\n'
     printf 'For display problems try MESHTOR_SOFTWARE_RENDERING=1 web\n\n'
 else
     printf 'Web is using software rendering in this session.\n\n'
 fi
-glxinfo -B 2>/dev/null || printf 'OpenGL unavailable.\n'
+timeout 5 glxinfo -B 2>/dev/null || printf 'OpenGL unavailable or timed out.\n'
 printf '\nVulkan devices\n'
-vulkaninfo --summary 2>/dev/null | grep -E 'deviceType|deviceName|driverName'
+timeout 5 vulkaninfo --summary 2>/dev/null | grep -E 'deviceType|deviceName|driverName'
 printf '\nSoftware rendering works without a supported GPU but may run slowly.\n'
 printf 'Use Settings to test a controller and configure sound.\n'
-printf '\nPress Enter to close. '
+printf '\nR tests 120 FPS. H tests 200 FPS. Press Enter to close. '
 read -r answer
+case "$answer" in
+    r|R) exec /usr/local/bin/rain ;;
+    h|H) exec /usr/local/bin/rain --target 200 ;;
+esac

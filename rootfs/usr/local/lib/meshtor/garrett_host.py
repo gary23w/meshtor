@@ -9,12 +9,15 @@ LIB = Path(__file__).resolve().parent
 sys.path.insert(0, str(LIB))
 from garrett_account import PORT
 from garrett_update import program
+import rendering
 
 PROGRAM = program()
 
 
 def environment(profile, channel=None):
     env = os.environ.copy()
+    if rendering.software():
+        env["LIBGL_ALWAYS_SOFTWARE"] = "1"
     for key in list(env):
         if key.startswith(("NL_", "MESHTOR_GARRETT_")) or key.lower().endswith("_proxy"):
             env.pop(key)
@@ -62,26 +65,25 @@ def start(profile):
     window.set_default_size(544, 500)
     window.set_position(Gtk.WindowPosition.CENTER)
     css = Gtk.CssProvider()
-    standard = appearance.read() == "Standard"
-    accent, bg, panel, edge = (("#76f2c7", "#081622", "#112331", "#2c4354") if standard else
-                               ("#ff873f", "#110e11", "#211719", "#443033"))
+    theme = appearance.THEMES[appearance.read()]
+    accent, bg, panel, edge = theme.accent, theme.bg, theme.panel, theme.edge
     css.load_from_data(f"""
-        window, viewport, scrolledwindow {{ background:{bg};color:#faf4ef;border:0; }}
-        #detail {{color:#cdc4c4;}}
+        window, viewport, scrolledwindow {{ background:{bg};color:{theme.text};border:0; }}
+        #detail {{color:{theme.muted};}}
         #tag {{color:{accent};font:bold 11px 'DejaVu Sans';letter-spacing:1px;}}
-        #name {{font:bold 26px 'Chakra Petch';}}
+        #name {{font:bold 26px '{theme.heading}';}}
         #permissions {{background:{panel};border:1px solid {edge};border-radius:9px;padding:10px;}}
         #actions {{border-top:1px solid {edge};padding:14px 20px;}}
-        button {{background:{panel};border:1px solid {edge};padding:9px;color:#faf4ef;}}
+        button {{background:{panel};border:1px solid {edge};padding:9px;color:{theme.text};}}
         button:focus, button:hover {{border-color:{accent};}}
         #actions button, #actions button label {{font-weight:normal;transition:none;}}
-        #start {{background:{accent};border-color:{accent};color:#110f13;}}
-        #start:hover {{background:#fff1e3;}}
+        #start {{background:{accent};border-color:{accent};color:{bg};}}
+        #start:hover {{background:{theme.muted if theme.text == accent else theme.text};}}
         #stop-control {{border-color:{accent};color:{accent};}}
-        #stop-control:hover {{background:{accent};color:#110f13;}}
-        #stop-control:disabled {{background:{panel};border-color:{edge};color:#a19a9d;}}
-        checkbutton {{color:#faf4ef;padding:4px;}}
-        checkbutton:disabled {{color:#a19a9d;}}
+        #stop-control:hover {{background:{accent};color:{bg};}}
+        #stop-control:disabled {{background:{panel};border-color:{edge};color:#999999;}}
+        checkbutton {{color:{theme.text};padding:4px;}}
+        checkbutton:disabled {{color:#999999;}}
         checkbutton check:checked {{color:{bg};background:{accent};border-color:{accent};}}
     """.encode())
     Gtk.StyleContext.add_provider_for_screen(window.get_screen(), css, 700)

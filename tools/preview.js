@@ -3,7 +3,7 @@ const example = {title:"Orchard",intro:"Welcome to the community garden.",color:
                  pages:{"garden.mesh":{label:"Garden",body:"Soil moisture 42% · Next watering at dusk"}}};
 const records = [{id:"local",name:"Orchard"}];
 const directory = [{id:"example",name:"Workshop",locked:false}];
-const demo = {theme:"0rcus",generation:1,active:"global",mode:"global",globalPeers:3,peers:1,
+const demo = {theme:themes[0][0],themes,generation:1,active:"global",mode:"global",globalPeers:3,peers:1,
               ready:true,connected:true,web:true,records,directory,alias:"",start:"home.mesh"};
 function resetPreview() {
   demo.mode = $("demoMode").value;
@@ -20,7 +20,10 @@ function resetPreview() {
 }
 resetPreview();
 $("demoMode").onchange=()=>{resetPreview();refresh();};
-$("palette").onclick=()=>{demo.theme=demo.theme==="Standard"?"0rcus":"Standard";refresh();};
+$("palette").onclick=()=>{
+  demo.theme = themes[(themes.findIndex(([key])=>key===demo.theme)+1) % themes.length][0];
+  refresh();
+};
 async function api(action,d={}) {
   switch(action) {
     case "state": return structuredClone(demo);

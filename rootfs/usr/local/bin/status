@@ -1,5 +1,9 @@
 #!/usr/bin/python3
 import socket,sys
+if sys.argv[1:] == ["--version"]:
+    from pathlib import Path
+    print("MeshTor OS", Path("/etc/meshtor-version").read_text().strip())
+    sys.exit()
 s=socket.socket(socket.AF_UNIX)
 s.settimeout(2)
 try:

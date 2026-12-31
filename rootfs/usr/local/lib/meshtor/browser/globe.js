@@ -1,9 +1,9 @@
 // Static orthographic illustration. No location, network or peer data.
-function drawGlobe(standard) {
+function drawGlobe() {
   const c = document.getElementById("globe").getContext("2d");
-  const ink = standard ? "#6de4c0" : "#ff6a1f";
-  const light = standard ? "#dbfff6" : "#ffd699";
-  const deep = standard ? "#103945" : "#49170c";
+  const style = getComputedStyle(document.body);
+  const color = name => style.getPropertyValue("--globe-" + name).trim();
+  const ink = color("ink"), light = color("light");
   const rad = Math.PI / 180;
   const circle = (x,y,r,fill) => {
     c.beginPath(); c.arc(x,y,r,0,2*Math.PI); c.fillStyle=fill; c.fill();
@@ -35,8 +35,8 @@ function drawGlobe(standard) {
   }
   c.setLineDash([]);
   const ball=c.createRadialGradient(60,-45,6,0,0,221);
-  ball.addColorStop(0,standard?"#071920":"#10090a"); ball.addColorStop(.86,deep);
-  ball.addColorStop(.98,standard?"#195658":"#832907"); ball.addColorStop(1,ink);
+  ball.addColorStop(0,color("core")); ball.addColorStop(.86,color("deep"));
+  ball.addColorStop(.98,color("rim")); ball.addColorStop(1,ink);
   circle(0,0,221,ball);
   const project=(lon,lat)=>{
     const a=(lon-16)*rad, b=lat*rad;
@@ -90,7 +90,7 @@ function drawGlobe(standard) {
     c.beginPath();c.moveTo(x,y);c.quadraticCurveTo((x+u)/2,(y+v)/2-height,u,v);
     c.strokeStyle=light+"b0";c.lineWidth=1.6;c.stroke();
     for(const [i,j] of [[x,y],[u,v]]){
-      circle(i,j,14,ink+"33");circle(i,j,7,ink);circle(i,j,3.6,"#fff9e7");
+      circle(i,j,14,ink+"33");circle(i,j,7,ink);circle(i,j,3.6,"#ffffff");
     }
   }
   c.beginPath();c.ellipse(0,5,399,66,-.12,-1,4.11);

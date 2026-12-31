@@ -8,6 +8,7 @@ import threading
 import time
 from contextlib import suppress
 
+import bulletins
 import editions
 import library
 import networks
@@ -23,6 +24,7 @@ class Stream:
         self.sock = socket.socket(socket.AF_UNIX)
         self.buffer = b""
         self.peers = set()
+        self.capable = set()
         self.ready = False
         try:
             self.sock.settimeout(1)
@@ -47,7 +49,9 @@ class Stream:
             if fields[0] == "READY":
                 self.ready = True
             elif fields[0] == "PEERS":
-                self.peers = {item.split(":")[0] for item in fields[1].split()}
+                pairs = [item.partition(":") for item in fields[1].split()]
+                self.peers = {peer for peer, _, _ in pairs}
+                self.capable = {peer for peer, _, flag in pairs if flag == "1"}
             elif fields[0] == "IN":
                 yield fields[1:]
             elif fields[0] in ("PRIVATE", "INVALID"):
@@ -86,6 +90,7 @@ class Hub:
         self.requests = {}
         self.edition = editions.Edition()
         self.collection = library.Library()
+        self.board = bulletins.Board()
 
     @property
     def record(self):
@@ -128,6 +133,8 @@ class Hub:
         if stream:
             stream.close()
             setattr(self, name, None)
+        if name in ("public", "room"):
+            self.board = bulletins.Board()
         if name == "room":
             self.view = None
             self.last_ask = 0
@@ -158,12 +165,18 @@ class Hub:
         if not self.public:
             self.public = Stream(self.control, "FIND")
         old = self.public.peers
-        for _, direct, payload in self.public.lines():
-            if direct == "0":
+        enabled = self.active == "global" and self.web()
+        for peer, direct, payload in self.public.lines():
+            if direct == "1" and enabled:
+                with suppress(*BAD_DATA):
+                    self.board.receive_public(self.public, peer, payload, now)
+            elif direct == "0":
                 with suppress(*BAD_DATA):
                     key, ad = pages.read_listing(payload, wall)
                     if (key in self.ads or len(self.ads) < 96) and key not in self.records:
                         self.ads[key] = ad
+        if enabled:
+            self.board.tick(self.public, now)
         if self.owner and self.record["listed"] and self.room and self.room.ready and self.public.peers:
             if self.public.peers - old or now - self.last_ad >= 22:
                 self.public.post("*", pages.listing(self.record, wall))
@@ -299,6 +312,7 @@ class Hub:
                         peers=len(self.room.peers) if self.room else 0,
                         globalPeers=len(self.public.peers) if self.public else 0,
                         records=owned, directory=listings, edition=self.edition.status(),
+                        board=self.board.status() if self.active == self.mode == "global" and self.web() else None,
                         collection=self.collection.status())
 
     def persist(self, key, record):
@@ -314,6 +328,13 @@ class Hub:
             require(data.get("generation") == self.generation, "Another window switched Internets. Refresh first.")
             key = self.active
             record = self.record.copy()
+            if isinstance(action, str) and action.startswith("global-"):
+                require(key == self.mode == "global" and self.web() and self.public and self.public.ready,
+                        "Wait for Global or enable web access.")
+                result = self.board.change_public(data)
+                if action not in ("global-read", "global-image", "global-images", "global-saved"):
+                    self.wake.set()
+                return result
             if isinstance(action, str) and action.startswith("library-"):
                 require(key != "global" and not self.offline, "Choose a Tor Internet first.")
                 op = action.removeprefix("library-")
@@ -403,5 +424,6 @@ class Hub:
                     self.generation = secrets.token_hex(12)
                     self.edition = editions.Edition()
                     self.collection = library.Library()
+                    self.board = bulletins.Board()
                 self.routes()
             return {}

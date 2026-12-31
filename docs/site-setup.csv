@@ -1,0 +1,5 @@
+version,test,vm,peers,elapsed_ms,rx_bytes,tx_bytes
+after,public,1,2,4492,468068,57938
+after,public,2,2,6895,458976,35148
+after,images,1,2,2799,458320,34656
+after,images,2,2,3463,460818,37734

@@ -7,6 +7,8 @@
 <title>MeshTor · Internets</title>
 <link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/bulletins.css">
+<script defer src="/bulletins.js"></script>
 <script defer src="/globe.js"></script>
 <script defer src="/collection.js"></script>
 <script defer src="/app.js"></script>
@@ -104,6 +106,31 @@
     <section id="directory">
       <div class="heading"><h2>Discover Internets</h2><span id="count"></span></div>
       <div id="list"></div>
+    </section>
+    <section id="publicPages" hidden aria-labelledby="boardHeading">
+      <div class="heading">
+        <h2 id="boardHeading">Global pages</h2>
+        <div class="publicButtons">
+          <button type="button" id="publishAssets">Share site assets</button>
+          <button type="button" id="publishGlobal">Publish a page</button>
+        </div>
+      </div>
+      <p class="publicNote">Independent pages from direct peers. Each copy is signed, but authors can be anyone.
+        Getting a page tells its providers which copy you want. Sharing is a separate choice.</p>
+      <div id="subscriptions" aria-label="Site subscriptions"></div>
+      <div id="publicList"></div>
+      <article id="publicReader" hidden aria-labelledby="publicTitle">
+        <div class="heading"><h3 id="publicTitle"></h3><button id="clearGlobal" type="button">Clear</button></div>
+        <details><summary>Verify this copy</summary>
+          <p>Compare this ID with the publisher over a trusted channel. Anyone can reuse a title.</p>
+          <code id="publicID"></code>
+        </details>
+        <progress id="publicProgress" aria-label="Verified page bytes"></progress>
+        <p id="publicStatus" role="status"></p>
+        <div id="publicActions"></div>
+        <div id="publicText" tabindex="0" dir="auto"></div>
+        <div id="publicImage"></div>
+      </article>
     </section>
     <footer id="hint"></footer>
   </div>

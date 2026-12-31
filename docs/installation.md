@@ -4,18 +4,18 @@
 
 ## Verify the download
 
-Download the [0.6.2 ISO](https://github.com/gary23w/meshtor/releases/download/v0.6.2/meshtor-os-0.6.2-amd64.iso) and [SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.6.2/SHA256SUMS). Open a terminal in the download folder and run the command for your system.
+Download the [0.6.3 ISO](https://github.com/gary23w/meshtor/releases/download/v0.6.3/meshtor-os-0.6.3-amd64.iso) and [SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.6.3/SHA256SUMS). Open a terminal in the download folder and run the command for your system.
 
 | System | Command |
 | --- | --- |
-| Windows PowerShell | `Get-FileHash .\meshtor-os-0.6.2-amd64.iso -Algorithm SHA256` |
-| Linux | `sha256sum meshtor-os-0.6.2-amd64.iso` |
-| macOS | `shasum -a 256 meshtor-os-0.6.2-amd64.iso` |
+| Windows PowerShell | `Get-FileHash .\meshtor-os-0.6.3-amd64.iso -Algorithm SHA256` |
+| Linux | `sha256sum meshtor-os-0.6.3-amd64.iso` |
+| macOS | `shasum -a 256 meshtor-os-0.6.3-amd64.iso` |
 
 Compare all 64 characters with the ISO entry in SHA256SUMS. Uppercase and lowercase are equivalent. If they differ, discard the download.
 
 ```text
-05e94fa28093bbf921e6fc3c2242358045320321b53b00150549c8e37bf72018  meshtor-os-0.6.2-amd64.iso
+6c4e34c06aa41e22027a810bda60acdbfe8e00fcc3166c0dbd8f48ec793d17eb  meshtor-os-0.6.3-amd64.iso
 ```
 
 The ISO is unsigned. Matching hashes help detect corruption. For stronger assurance, check the value through an independent trusted source. Someone who replaces both the ISO and the checksum can make them match.
@@ -81,7 +81,7 @@ The [network list](../rootfs/usr/local/lib/meshtor/networks.py) saves up to 64 n
 
 ## Updating Agent Garrett
 
-The [0.6.2 release](release-0.6.2.md) includes Agent Garrett 1.1.79. You can update Garrett independently of the OS.
+The [0.6.3 release](release-0.6.3.md) includes Agent Garrett 1.1.79. You can update Garrett independently of the OS.
 
 In a regular **MeshTor Web** tab, open [Agent Garrett downloads](https://gary23w.github.io/agent-garrett/) and click **Upgrade Garrett on MeshTor OS**. You can also use **Upgrade Agent Garrett** in the MeshTor OS section. Wait for **Done**. An open app can finish its work. The launcher uses the updated version the next time you open Garrett.
 
@@ -93,8 +93,8 @@ Each upgrade uses the signed Agent Garrett APT repository through MeshTor and ch
 
 ## Updating a system
 
-**Moving to MeshTor OS 0.6.2** requires new boot media. If you already use 0.6.1, [update Garrett with one click](#updating-agent-garrett) to get the same app without reinstalling the OS. If you only want to update Garrett on an installed 0.6.0 system, use the [one-time setup](#updating-agent-garrett) above and keep your current installation. There is no in-place OS upgrade. The browser, portal and gateway ship together. Copying the browser alone leaves it without its private connection service.
+**Moving to MeshTor OS 0.6.3** requires new boot media. There is no in-place OS upgrade. Updating Agent Garrett alone leaves the operating system unchanged. The 0.6.3 ISO includes the same verified Garrett 1.1.79 package as 0.6.2. Run `status --version` on 0.6.3 to check the booted version.
 
 **Live sessions** disappear at shutdown. Save anything you need to encrypted storage first. Download the ISO and SHA256SUMS from the same release. Verify the hash, write the ISO to fresh media and boot it. Keep the previous working image until you have tested the new one. You may need to enter Wi-Fi settings again. Booting the live OS does not change a standalone MeshTor installation.
 
-**Installed systems** can update Debian packages through MeshTor with `sudo apt update` and `sudo apt upgrade`. Reboot after kernel updates. MeshTor-specific programs and policy files come from the image and have no automatic update channel. Debian package updates alone will not upgrade an older installation to 0.6.2. Make a verified encrypted backup of your files, settings, saved network keys and invitations. Try 0.6.2 live before reinstalling. **Running the installer again erases the entire selected disk.**
+**Installed systems** can update Debian packages through MeshTor with `sudo apt update` and `sudo apt upgrade`. Reboot after kernel updates. MeshTor-specific programs and policy files come from the image and have no automatic update channel. Debian package updates alone will not upgrade an older installation to 0.6.3. Make a verified encrypted backup of your files, settings, saved network keys and invitations. Try 0.6.3 live before reinstalling. **Running the installer again erases the entire selected disk.**

@@ -9,8 +9,52 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
+
+
+def renderer(env):
+    tool = shutil.which("glxinfo") or shutil.which("glxinfo.x86_64-linux-gnu")
+    if not tool:
+        return b""
+    try:
+        result = subprocess.run([tool, "-B"], env={**env, "LC_ALL": "C"},
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return b""
+    return result.stdout.lower() if result.returncode == 0 else b""
+
+
+def accelerated(probe):
+    return (b"accelerated: yes" in probe and b"direct rendering: yes" in probe and
+            not any(name in probe for name in (b"llvmpipe", b"softpipe", b"swrast",
+                                                b"basic render driver", b"swiftshader")))
+
+
+def host_environment(virgl):
+    """Keep working drivers. Only probe the WSL bridge on a software renderer."""
+    env = dict(os.environ, GDK_BACKEND="x11", GSETTINGS_BACKEND="memory")
+    display = env.pop("MESHTOR_HOST_DISPLAY", "").strip()
+    overrides = ("GALLIUM_DRIVER", "MESA_LOADER_DRIVER_OVERRIDE", "LIBGL_ALWAYS_SOFTWARE",
+                 "LIBGL_ALWAYS_INDIRECT", "DRI_PRIME")
+    if (not virgl or any(key in env for key in overrides)
+            or not os.access("/dev/dxg", os.R_OK | os.W_OK)
+            or not Path("/usr/lib/wsl/lib/libd3d12.so").is_file()):
+        return env
+    current = renderer(env)
+    if not any(name in current for name in (b"llvmpipe", b"softpipe", b"swrast")):
+        return env
+    candidate = dict(env, GALLIUM_DRIVER="d3d12")
+    # The host can identify a single adapter driving the display. Verify the
+    # selection before using it, otherwise let the driver choose its default.
+    if display and "MESA_D3D12_DEFAULT_ADAPTER_NAME" not in env:
+        selected = dict(candidate, MESA_D3D12_DEFAULT_ADAPTER_NAME=display)
+        probe = renderer(selected)
+        if accelerated(probe) and b"d3d12" in probe and display.encode().lower() in probe:
+            return selected
+    probe = renderer(candidate)
+    return candidate if accelerated(probe) and b"d3d12" in probe else env
 
 
 @contextmanager
@@ -36,15 +80,62 @@ def boot_media(iso, *, stage=None):
         yield copy
 
 
-def command(iso, number, single=False, *, virgl=False):
+def audio_backend(env):
+    """Check the actual QEMU backend before boot. Never open a capture device."""
+    server = env.get("PULSE_SERVER") or "unix:" + env.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}") + "/pulse/native"
+    if not server.startswith("unix:/") or "," in server:
+        return None
+    backend = f"pa,id=speakers,server={server}"
+    try:
+        if not Path(server[5:]).is_socket():
+            return None
+        probe = subprocess.run(["qemu-system-x86_64", "-machine", "none", "-nodefaults",
+                                "-display", "none", "-audiodev", backend, "-monitor", "stdio"],
+                               input=b"quit\n", capture_output=True, timeout=3, env=env)
+        if probe.returncode == 0:
+            return backend
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
+def command(iso, number, single=False, *, virgl=False, clipboard=None, offline=False, memory_mib=3072,
+            audio=None):
     # Host GL presentation and guest 3D must agree. Keep the 2D backend
     # available for WSLg and other hosts where the GL bridge adds latency.
     graphics = ["-vga", "none", "-device", "virtio-vga-gl"] if virgl else ["-vga", "virtio"]
+    extra = []
+    if clipboard:
+        extra = ["-chardev", f"socket,id=clip,path={clipboard},server=on,wait=off",
+                 "-device", "virtio-serial-pci",
+                 "-device", "virtserialport,chardev=clip,name=meshtor.clipboard"]
+    if audio:
+        extra.extend(["-audiodev", audio, "-device", "intel-hda", "-device", "hda-output,audiodev=speakers"])
+    network = ["-nic", "none"] if offline else [
+        "-netdev", "user,id=mesh0", "-device",
+        f"virtio-net-pci,netdev=mesh0,romfile=,mac=52:54:00:17:3c:0{number}"]
+    available = os.cpu_count() or 1
+    cpus = 4 if single and available >= 6 else min(available, 3)
+    # The live root is a compressed, read-only CD. Demand reads during app
+    # startup should not share QEMU's main event loop with GTK and keyboard
+    # handling. Keep the two-machine fixtures on their original CD controller.
+    media = ["-boot", "d", "-cdrom", str(iso)]
+    if single:
+        escaped = str(iso).replace(",", ",,")
+        media = ["-object", "iothread,id=media",
+                 "-device", "virtio-scsi-pci,id=scsi0,iothread=media",
+                 "-drive", f"media=cdrom,format=raw,if=none,id=live,file={escaped},readonly=on",
+                 "-device", "scsi-cd,drive=live,bus=scsi0.0,bootindex=1"]
+        # Pay first-touch faults at boot for the small live profile only.
+        # Do not lock pages or reserve several GiB for a larger desktop.
+        if memory_mib <= 1024:
+            media.append("-mem-prealloc")
     return ["qemu-system-x86_64", "-name", f"MeshTor OS - Live {number}",
-            "-machine", "q35", "-enable-kvm", "-cpu", "host", "-m", "3072", "-smp", "3", *graphics,
+            "-machine", "q35", "-enable-kvm", "-cpu", "host", "-m", str(memory_mib),
+            "-smp", str(cpus), *graphics,
             "-display", f"gtk,zoom-to-fit={'off' if single else 'on'},gl={'on' if virgl else 'off'},grab-on-hover=off",
-            "-device", "virtio-keyboard-pci", "-device", "virtio-tablet-pci", "-boot", "d", "-cdrom", str(iso),
-            "-nic", f"user,model=virtio-net-pci,mac=52:54:00:17:3c:0{number}",
+            "-device", "virtio-keyboard-pci", "-device", "virtio-tablet-pci", *media,
+            *network, *extra,
             "-no-reboot", "-monitor", "none", "-serial", "none"]
 
 
@@ -84,6 +175,7 @@ def arrange(pids):
     display = function("XOpenDisplay", pointer, c.c_char_p)(None)
     if not display:
         raise RuntimeError("An X11 display is required")
+    move = function("XMoveWindow", integer, pointer, c.c_ulong, integer, integer)
     resize = function("XMoveResizeWindow", integer, pointer, c.c_ulong, integer, integer, c.c_uint, c.c_uint)
     sync = function("XSync", integer, pointer, integer)
     try:
@@ -99,8 +191,11 @@ def arrange(pids):
                 xid = window(i + 1, pid)
                 if xid:
                     if len(pids) == 1:
-                        w, h = min(1280, width-32), min(854, height-80)
-                        resize(display, xid, x + (width-w)//2, y + (height-h)//2, w, h)
+                        # With zoom-to-fit off, resizing the 720×400 console
+                        # compounds the scale across boot mode changes. Only
+                        # position it. Let QEMU use the guest's native size.
+                        move(display, xid, x + max(0, (width-1280)//2),
+                             y + max(0, (height-854)//2))
                     else:
                         resize(display, xid, *viewport(x, y, width, height, i))
                     sync(display, 0)
@@ -116,28 +211,56 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("iso", type=Path, nargs="?")
     parser.add_argument("--single", action="store_true", help="Open one desktop at its native size")
-    parser.add_argument("--virgl", action="store_true",
-                        help="Use guest VirGL and GTK GL on hosts with working 3D acceleration")
+    parser.add_argument("--memory-mib", type=int, default=3072, help="RAM per VM in MiB. Use 1024 for the 1 GiB test.")
+    backend = parser.add_mutually_exclusive_group()
+    backend.add_argument("--virgl", action="store_true",
+                         help="Use guest VirGL and GTK GL on hosts with working 3D acceleration")
+    backend.add_argument("--auto-graphics", action="store_true",
+                         help="Use VirGL when the host confirms hardware GL, otherwise VirtIO 2D")
+    parser.add_argument("--clipboard", action="store_true",
+                        help="Show buttons for one text transfer at a time with --single")
+    parser.add_argument("--offline", action="store_true", help="Test without a virtual network adapter")
+    parser.add_argument("--no-audio", action="store_true", help="Start without a virtual sound card")
     parser.add_argument("--arrange", nargs=2, type=int, metavar=("PID1", "PID2"),
                         help="Position an existing pair using its Linux QEMU process IDs")
     args = parser.parse_args()
+    if args.memory_mib <= 0:
+        parser.error("RAM per VM must be positive")
     for tool in ("xwininfo", "xprop", "xrandr"):
         if not shutil.which(tool):
             parser.error(f"Install {tool} on the host first")
     if args.arrange:
         return arrange(args.arrange)
+    if args.clipboard and not args.single:
+        parser.error("Use --single to share text with one VM only")
+    if args.clipboard:
+        try:
+            import tkinter
+        except ImportError:
+            parser.error("Install python3-tk on the host to transfer text")
     if not args.iso or not args.iso.is_file() or not os.environ.get("DISPLAY"):
         parser.error("Supply an ISO path from an X11 desktop")
     if os.geteuid() == 0 or not os.access("/dev/kvm", os.R_OK | os.W_OK):
         parser.error("Run as a normal user with KVM access")
-    env = dict(os.environ, GDK_BACKEND="x11", GSETTINGS_BACKEND="memory")
-    with boot_media(args.iso.resolve()) as media:
-        guests = [subprocess.Popen(command(media, i, args.single, virgl=args.virgl), env=env)
+    env = host_environment(args.virgl or args.auto_graphics)
+    virgl = args.virgl or (args.auto_graphics and accelerated(renderer(env)))
+    audio = None if args.no_audio else audio_backend(env)
+    print("Sound", "playback only" if audio else "no virtual sound card", flush=True)
+    print("Display", "VirGL" if virgl else "VirtIO 2D", flush=True)
+    with boot_media(args.iso.resolve()) as media, tempfile.TemporaryDirectory(prefix="mt-ui-", dir="/tmp") as ui:
+        port = str(Path(ui) / "clipboard") if args.clipboard else None
+        guests = [subprocess.Popen(command(media, i, args.single, virgl=virgl, audio=audio,
+                                           clipboard=port, offline=args.offline, memory_mib=args.memory_mib), env=env)
                   for i in ((1,) if args.single else (1, 2))]
         print("Linux QEMU PIDs", *(p.pid for p in guests), flush=True)
+        if port:
+            tool = Path(__file__).resolve().parents[1] / "rootfs/usr/local/lib/meshtor/vm_clipboard.py"
+            helper = subprocess.Popen([sys.executable, "-I", tool, port], env=env)
         arrange([p.pid for p in guests])
         for guest in guests:
             guest.wait()
+        if port:
+            helper.wait()
 
 
 if __name__ == "__main__":

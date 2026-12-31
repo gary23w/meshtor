@@ -2,9 +2,20 @@
 
 [All guides](README.md) · [Download MeshTor OS](../README.md)
 
-See [preview benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer tests.
+See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer tests.
 
 ## What we tested
+
+### Release 0.6.3 checks
+
+[Download and release notes](release-0.6.3.md) · [Graphics and peer transfer results](benchmarks.md)
+
+- **Automated checks** passed all 379 Rust and 220 Python tests. The browser interaction suite passed at 1280 × 800, 800 × 540, 360 × 740 and 320 × 568.
+- **ISO contents** passed the boot file and filesystem comparison. We built this image from the checked 0.6.2 filesystem with rebuilt MeshTor binaries, updated desktop files and five additional Debian packages. We regenerated the image with BIOS and UEFI boot entries. The bundled Garrett 1.1.79 files matched the signed Linux package. The ISO itself is unsigned.
+- **Live boot** worked in BIOS and UEFI QEMU/KVM guests. The UEFI guest reported version 0.6.3, an active firewall and Tor egress with zero direct peers. MeshTor Web loaded a full-width page, copied and pasted a URL and opened the Page menu with F10. The installed browser script and subscription manager matched the release sources.
+- **Graphics** worked through VirGL on an RTX 5070 and through Mesa software rendering. Rain ran alongside the bundled Garrett, MeshTor Web and Terminal on a diskless 1 GiB guest.
+- **Display settings** responded to 30 tab switches and 10 menu openings in a single release VM. The slowest tab change took 133 ms. Manual Revert restored the previous mode after a switch to 800 × 600. The timer restored the previous mode after a switch to 640 × 480. An earlier WSL freeze with multiple VMs did not recur during this sequence. Its cause remains unresolved.
+- **Installation** succeeded on a blank 13 GiB virtual disk with private networks selected. After reboot without the ISO, the disk passphrase and separate user login opened the encrypted desktop. The installed system reported 0.6.3 and the browser and subscription files matched the final image. Physical hardware was not tested.
 
 ### Release 0.6.2 checks
 

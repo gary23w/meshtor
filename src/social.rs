@@ -10,6 +10,70 @@ use tokio::{
 use zeroize::Zeroizing;
 
 pub(super) const MAX_LINE: usize = 48 * 1024;
+pub(super) const BULK_LINE: usize = 22 * 1024;
+pub(super) const BULK_BURST: usize = 112;
+
+pub(super) fn bulletin_line(line: &str) -> bool {
+    line.len() <= BULK_LINE
+        && line.starts_with("[\"global1\",")
+        && line.bytes().all(|c| (32..127).contains(&c))
+}
+// The local portal uses newline-delimited JSON. Across a negotiated link,
+// a piece is 00 P, compression flag, ordinal, 32-byte publication ID,
+// 8-byte request tag, and the bytes. Neither IDs nor payloads are logged.
+const PIECE: &str = "[\"global1\",\"piece\",";
+const BLOCK: usize = 16 * 1024;
+
+fn pack_piece(line: &str) -> Option<Vec<u8>> {
+    let (key, rest) = line
+        .strip_prefix(PIECE)?
+        .strip_prefix('"')?
+        .split_once("\",\"")?;
+    let (tag, rest) = rest.split_once("\",")?;
+    let (ordinal, rest) = rest.split_once(",\"")?;
+    let i = ordinal.parse::<u8>().ok()?;
+    if i >= 96 || i.to_string() != ordinal || key.len() != 64 || tag.len() != 16 {
+        return None;
+    }
+    let data = rest.strip_suffix("\"]")?;
+    let payload = data.strip_prefix('~').unwrap_or(data);
+    let bytes = data_encoding::BASE64.decode(payload.as_bytes()).ok()?;
+    if bytes.is_empty() || bytes.len() > BLOCK {
+        return None;
+    }
+    let mut frame = Vec::with_capacity(44 + bytes.len());
+    frame.extend([0, b'P', u8::from(data.starts_with('~')), i]);
+    frame.extend(HEXLOWER.decode(key.as_bytes()).ok()?);
+    frame.extend(HEXLOWER.decode(tag.as_bytes()).ok()?);
+    frame.extend(bytes);
+    Some(frame)
+}
+
+pub(super) fn unpack_piece(frame: &[u8]) -> Option<String> {
+    if !(45..=44 + BLOCK).contains(&frame.len())
+        || !frame.starts_with(b"\0P")
+        || frame[2] > 1
+        || frame[3] >= 96
+    {
+        return None;
+    }
+    let marker = if frame[2] == 1 { "~" } else { "" };
+    Some(format!(
+        "{PIECE}\"{}\",\"{}\",{},\"{marker}{}\"]",
+        HEXLOWER.encode(&frame[4..36]),
+        HEXLOWER.encode(&frame[36..44]),
+        frame[3],
+        data_encoding::BASE64.encode(&frame[44..])
+    ))
+}
+
+pub(super) fn wire_message(line: &str) -> Option<std::borrow::Cow<'_, [u8]>> {
+    match line.strip_prefix("\0G") {
+        Some(body) if body.starts_with(PIECE) => pack_piece(body).map(std::borrow::Cow::Owned),
+        _ => Some(std::borrow::Cow::Borrowed(line.as_bytes())),
+    }
+}
+
 pub(super) fn valid(body: &str, private: bool) -> bool {
     if !private {
         return clean(body);
@@ -90,21 +154,35 @@ pub(super) async fn connections(
 }
 
 fn deliver(n: &Network, to: &str, body: &str, ads: bool) -> (usize, usize) {
-    if !valid(body, n.private) || (ads && (n.private || to != "*")) {
+    // On FIND, broadcasts are still small directory listings. A public
+    // file message goes to exactly one negotiated Global neighbor.
+    let bulletin = ads && to != "*";
+    if (ads && (n.private || (!bulletin && bulletin_line(body))))
+        || if bulletin {
+            !bulletin_line(body)
+        } else {
+            !valid(body, n.private)
+        }
+    {
         return (0, 0);
     }
     let peers = n.peers.lock().unwrap();
     let mut eligible = 0;
     let mut sent = 0;
     for (id, p) in peers.iter() {
-        if to != "*" && (addr(id) != to || !p.modern) {
+        if to != "*" && (addr(id) != to || if bulletin { !p.bulletins } else { !p.modern }) {
             continue;
         }
         eligible += 1;
+        if bulletin && p.tx.capacity() <= 8 {
+            continue; // Leave room for chat, directory traffic and control messages.
+        }
         if p.tx
             .try_send((
-                to != "*",
-                if ads {
+                to != "*" && !ads,
+                if bulletin {
+                    format!("\0G{body}")
+                } else if ads {
                     format!("\0W{body}")
                 } else {
                     body.to_owned()
@@ -142,7 +220,10 @@ pub(super) async fn desktop(
     loop {
         let response = tokio::select! {
             _=tick.tick()=>{
-                let mut peers=n.peers.lock().unwrap().iter().map(|(id,p)|format!("{}:{}",addr(id),p.modern as u8)).collect::<Vec<_>>();
+                let mut peers=n.peers.lock().unwrap().iter().map(|(id,p)|{
+                    let capable = if ads { p.bulletins } else { p.modern };
+                    format!("{}:{}",addr(id),capable as u8)
+                }).collect::<Vec<_>>();
                 peers.sort();
                 if last.as_ref()==Some(&peers){continue}
                 let out=format!("PEERS\t{}\n",peers.join(" "));
@@ -327,6 +408,71 @@ mod tests {
         assert_eq!(decode(&text.to_lowercase()).unwrap(), raw);
         assert!(decode(&format!("A{}", &text[1..])).is_err());
         assert!(decode("lunch").is_err());
+    }
+    #[test]
+    fn binary_pieces_preserve_the_exact_portal_payload() {
+        let mut raw = vec![0u8; BLOCK];
+        for (i, byte) in raw.iter_mut().enumerate() {
+            *byte = (i % 256) as u8;
+        }
+        for marker in ["", "~"] {
+            let text = format!(
+                "{PIECE}\"{}\",\"{}\",95,\"{marker}{}\"]",
+                "ea".repeat(32),
+                "b5".repeat(8),
+                data_encoding::BASE64.encode(&raw)
+            );
+            let mut frame = wire_message(&format!("\0G{text}")).unwrap().into_owned();
+            assert_eq!(frame.len(), BLOCK + 44);
+            assert_eq!(unpack_piece(&frame).unwrap(), text);
+            assert!(unpack_piece(&frame[..44]).is_none());
+            frame.push(0);
+            assert!(unpack_piece(&frame).is_none());
+            frame.pop();
+            frame[3] = 96;
+            assert!(unpack_piece(&frame).is_none());
+            frame[3] = 0;
+            frame[2] = 2;
+            assert!(unpack_piece(&frame).is_none());
+            assert!(pack_piece(&text.replace(",95,", ",96,")).is_none());
+            assert!(pack_piece(&text.replace("b5b5", "not!")).is_none());
+        }
+        assert!(wire_message(&format!("\0G{PIECE}oops")).is_none());
+        assert_eq!(wire_message("hello").unwrap().as_ref(), b"hello");
+    }
+    #[test]
+    fn global_file_channel_requires_an_upgraded_neighbor_and_find() {
+        let mut node = local::network(Identity::generate());
+        let n = Arc::get_mut(&mut node).unwrap();
+        let id = [7; 16];
+        let to = addr(&id);
+        let (tx, mut rx) = mpsc::channel(24);
+        n.peers.lock().unwrap().insert(
+            id,
+            Peer {
+                onion: String::new(),
+                tx,
+                modern: true,
+                bulletins: false,
+                degree: 1,
+            },
+        );
+        let data = format!("[\"global1\",\"piece\",\"{}\"]", "a".repeat(21950));
+        assert!(bulletin_line(&data));
+        assert!(!bulletin_line(&format!("{data}\n")));
+        assert!(!bulletin_line(&format!("{data}{}", "a".repeat(700))));
+        assert_eq!(deliver(n, &to, &data, true), (0, 0)); // private
+        n.private = false;
+        assert_eq!(deliver(n, &to, &data, true), (0, 0)); // legacy
+        n.peers.lock().unwrap().get_mut(&id).unwrap().bulletins = true;
+        assert_eq!(deliver(n, "*", &data, true), (0, 0));
+        assert_eq!(deliver(n, "*", "[\"global1\",\"have\"]", true), (0, 0));
+        assert_eq!(deliver(n, &to, &data, false), (0, 0)); // chat
+        assert_eq!(deliver(n, &to, "ordinary message", true), (0, 0));
+        assert_eq!(deliver(n, &to, &data, true), (1, 1));
+        assert_eq!(rx.try_recv().unwrap(), (false, format!("\0G{data}")));
+        assert_eq!(deliver(n, "*", "listing", true), (1, 1));
+        assert_eq!(rx.try_recv().unwrap(), (false, "\0Wlisting".into()));
     }
     #[test]
     fn ui_fields_are_bounded() {

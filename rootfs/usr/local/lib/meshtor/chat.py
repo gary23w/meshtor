@@ -239,7 +239,7 @@ class Chat:
         self.link = Link("ROOM\n" + mode if self.private else "DESK")
         self.draw()
         self.compose.focus_set()
-        self.root.after(60, self.pump)
+        self.root.after(32, self.pump)
 
     def show_id(self):
         if self.me:
@@ -307,17 +307,20 @@ class Chat:
         if self.me:
             self.count.configure(text=f"●   {total} connected" if total else "○   Looking for peers",
                                  fg=MINT if total else GOLD)
-        for item in self.neighbors.winfo_children():
-            item.destroy()
-        for peer in sorted(self.peers):
-            supported = self.peers[peer]
-            name = short(peer) + ("   •" if peer in self.unread else "")
-            btn = button(self.neighbors, name if supported else name + "   v1",
-                         lambda p=peer: self.select(p), self.current == peer, anchor="w")
-            btn.config(pady=4, state="normal" if supported else "disabled")
-            btn.pack(fill="x", pady=1)
-        if not total:
-            label(self.neighbors, "Peers appear here when a link is ready.", DIM, 9, wraplength=180).pack(fill="x")
+        rows = [(peer, self.peers[peer], peer in self.unread, self.current == peer)
+                for peer in sorted(self.peers)]
+        if rows != getattr(self, "shown_peers", None):
+            self.shown_peers = rows
+            for item in self.neighbors.winfo_children():
+                item.destroy()
+            for peer, supported, unread, selected in rows:
+                name = short(peer) + ("   •" if unread else "")
+                btn = button(self.neighbors, name if supported else name + "   v1",
+                             lambda p=peer: self.select(p), selected, anchor="w")
+                btn.config(pady=4, state="normal" if supported else "disabled")
+                btn.pack(fill="x", pady=1)
+            if not total:
+                label(self.neighbors, "Peers appear here when a link is ready.", DIM, 9, wraplength=180).pack(fill="x")
         self.group.configure(bg=MINT if self.current == ALL else TILE,
                              fg=BG if self.current == ALL else TEXT,
                              text=self.room_name + ("    •" if ALL in self.unread else ""))
@@ -359,24 +362,42 @@ class Chat:
         self.compose.focus_set()
 
     def append(self, dest, name, body):
-        self.logs.setdefault(dest, collections.deque(maxlen=150)).append((time.strftime("%H:%M"), name, body))
+        if dest not in self.logs:
+            self.logs[dest] = collections.deque(maxlen=150)
+        history = self.logs[dest]
+        expired = history[0] if len(history) == history.maxlen else None
+        history.append((time.strftime("%H:%M"), name, body))
         self.logs.move_to_end(dest)
         while len(self.logs) > 12:
             old = next(k for k in self.logs if k not in (ALL, self.current))
             self.logs.pop(old)
         if dest == self.current:
-            self.render()
-        else:
+            # Preserve selection and scroll position when reading older messages.
+            follow = self.text.yview()[1] >= .999 or name == "You"
+            self.text.config(state="normal")
+            try:
+                if expired:
+                    # One header, the body and a blank line.
+                    lines = 3 + expired[2].count("\n")
+                    self.text.delete("1.0", f"{lines + 1}.0")
+                self.insert_message(*history[-1])
+            finally:
+                self.text.config(state="disabled")
+            if follow:
+                self.text.see("end")
+        elif dest not in self.unread:
             self.unread.add(dest)
             self.draw()
+
+    def insert_message(self, stamp, author, body):
+        tag = author if author in ("You", "MeshTor") else "Peer"
+        self.text.insert("end", f"{author}     {stamp}\n", (tag,), body + "\n\n", ())
 
     def render(self):
         self.text.config(state="normal")
         self.text.delete("1.0", "end")
-        for stamp, author, body in self.logs.get(self.current, ()):
-            tag = author if author in ("You", "MeshTor") else "Peer"
-            self.text.insert("end", f"{author}     {stamp}\n", tag)
-            self.text.insert("end", body + "\n\n")
+        for message in self.logs.get(self.current, ()):
+            self.insert_message(*message)
         self.text.config(state="disabled")
         self.text.see("end")
 
@@ -478,6 +499,8 @@ class Chat:
         self.link = Link("DESK")
 
     def pump(self):
+        # Yield to Tk input during bursts, even when messages keep arriving.
+        deadline = time.monotonic() + .004
         try:
             for _ in range(40):
                 try:
@@ -485,13 +508,18 @@ class Chat:
                 except queue.Empty:
                     break
                 self.handle(event)
+                if time.monotonic() >= deadline:
+                    break
             if self.private:
                 self.shelf.expire()
-                self.files_button.configure(text=f"Files  {len(self.shelf.offers)}")
+                count = len(self.shelf.offers)
+                if count != getattr(self, "shown_files", None):
+                    self.shown_files = count
+                    self.files_button.configure(text=f"Files  {count}")
         except (UnicodeError, ValueError, KeyError, TypeError, tk.TclError):
             self.status("Skipped an invalid message.", WARN)
         finally:
-            self.root.after(90, self.pump)
+            self.root.after(32 if self.link.lines.empty() else 4, self.pump)
 
     def send_event(self, dest, event):
         self.transmit(dest, json.dumps(event, separators=(",", ":")))

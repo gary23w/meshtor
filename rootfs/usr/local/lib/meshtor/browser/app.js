@@ -4,10 +4,11 @@ const token = document.querySelector('meta[name="request-key"]').content;
 const home = "home.mesh";
 const colors = ["mint","sky","amber","lilac"];
 let state, current = home, last = "", busy = false, serial = 0;
-let submit, editGeneration;
+let submit, editGeneration, drawnTheme;
 
 async function api(action, fields = {}, generation = state?.generation) {
-  const response = await fetch(action === "library-publish" ? "/collection" : action === "publish" ? "/publish" : "/api", {
+  const response = await fetch(action === "global-publish" ? "/public-page" :
+    action === "library-publish" ? "/collection" : action === "publish" ? "/publish" : "/api", {
     method:"POST", cache:"no-store", credentials:"omit",
     headers:{"Content-Type":"application/json","X-MeshTor":token},
     body:JSON.stringify({...fields,action,generation})
@@ -70,6 +71,12 @@ async function change(action, fields, generation = state.generation) {
     warn("");
     if (action === "preferences") last = "";
     await refresh();
+    if (action === "global-subscribe") {
+      // The hub starts the worker after accepting the subscription. Check
+      // once after its next tick, instead of waiting for the idle timer.
+      clearTimeout(timer);
+      timer = setTimeout(poll, 260);
+    }
   } finally { busy = false; }
 }
 function nav(key,name) {
@@ -122,21 +129,30 @@ function showSite(site) {
   $("destination").showModal();
   syncLibrary();
 }
+// These cards come only from the bundled catalogue. Reuse their SVGs and
+// handlers as the user narrows or clears the search.
+const siteCards = new WeakMap();
+function siteCard(item) {
+  if (siteCards.has(item)) return siteCards.get(item);
+  const choice = button("",() => showSite(item),"site");
+  const label = tag("span");
+  label.append(tag("strong",item.name),tag("small",item.description));
+  choice.append(symbol(item.category),label,tag("span","↗","arrow"));
+  choice.setAttribute("aria-haspopup","dialog");
+  siteCards.set(item,choice);
+  return choice;
+}
 function filterSites() {
   const query = $("filter").value.trim().toLowerCase();
   const set = catalogue.filter(site => (category === "All" || site.category === category)
-    && [site.name,site.description,site.category,site.url].some(part => part.toLowerCase().includes(query)));
+    && site.keywords.some(part => part.includes(query)));
   $("total").textContent = String(set.length).padStart(2,"0");
-  $("sites").replaceChildren();
-  for (const item of set.slice(0,expanded ? set.length : 6)) {
-    const choice = button("",() => showSite(item),"site");
-    const label = tag("span");
-    label.append(tag("strong",item.name),tag("small",item.description));
-    choice.append(symbol(item.category),label,tag("span","↗","arrow"));
-    choice.setAttribute("aria-haspopup","dialog");
-    $("sites").append(choice);
+  const visible = set.slice(0,expanded ? set.length : 6).map(siteCard);
+  if (!visible.length) visible.push(tag("p","No matching sites. Try another name or category."));
+  const sites = $("sites");
+  if (visible.length !== sites.childElementCount || visible.some((node,i) => sites.children[i] !== node)) {
+    sites.replaceChildren(...visible);
   }
-  if (!set.length) $("sites").append(tag("p","No matching sites. Try another name or category."));
   $("expand").hidden = set.length<=6;
   $("expand").textContent = expanded ? "Show fewer ↑" : "View all " + set.length + " sites ↓";
   for(const b of $("categories").children) b.setAttribute("aria-pressed",String(category === b.textContent));
@@ -146,6 +162,9 @@ async function loadSites() {
   if (!response.ok) throw new Error("Local library unavailable.");
   catalogue = (await response.json()).filter(site =>
     /^https?:\/\/(www\.)?[a-z2-7]{56}\.onion\/[a-z0-9/.-]*$/.test(site.url) && Object.hasOwn(icons,site.category));
+  for (const site of catalogue) {
+    site.keywords = [site.name,site.description,site.category,site.url].map(part => part.toLowerCase());
+  }
   for(const key of ["All",...Object.keys(icons)]) {
     $("categories").append(button(key,() => { category=key; expanded=false; filterSites(); }));
   }
@@ -274,9 +293,12 @@ function render() {
   const page = s.doc?.pages[current];
   if (!page) current = home;
   const heading = s.doc?.title || s.title;
-  if (document.body.dataset.theme !== s.theme) {
+  if (drawnTheme !== s.theme) {
     document.body.dataset.theme = s.theme;
-    drawGlobe(s.theme === "Standard");
+    drawGlobe();
+    drawnTheme = s.theme;
+    const picker = $("desktopTheme");
+    if (picker) picker.value = s.theme;
   }
   document.body.dataset.color = s.doc?.color || "amber";
   document.body.dataset.page = page ? "device" : base ? "home" : "private";
@@ -318,6 +340,7 @@ function render() {
   if (!base) tools.append(button("Leave",() => change("switch",{id:"global"})));
   renderCopy(!base && !offline && !page);
   renderCollection(!base && !offline && !page);
+  renderBoard(s.board);
   if (!base && !page && s.doc) {
     pages.append(section("Pages & devices",s.owner ? button("+ Add page",() => editPage()) : null));
     if (!Object.keys(s.doc.pages).length) pages.append(row("◇","No device pages yet",
@@ -347,8 +370,14 @@ async function refresh() {
   const id = ++serial;
   const fresh = await api("state");
   if (id !== serial) return;
-  const encoded = JSON.stringify(fresh);
-  if (last === encoded) return;
+  // A new block only changes the public reader. Do not rebuild navigation,
+  // the network switcher or the onion library at transfer speed.
+  const encoded = JSON.stringify({...fresh,board:undefined});
+  if (last === encoded) {
+    state.board = fresh.board;
+    renderBoard(fresh.board);
+    return;
+  }
   if (fresh.generation !== state?.generation || !state?.doc || last === "") {
     if (state && fresh.generation !== state.generation) {
       window.scrollTo(0,0);
@@ -449,13 +478,25 @@ function editPage(name) {
 function preferences() {
   const s = state;
   modal("Personal settings","Apply settings",d => change("preferences",d,editGeneration));
-  const theme = button("Switch to " + (s.theme === "Standard" ? "0rcus" : "Standard") + " theme",async () => {
-    await api("appearance",{theme:state.theme === "Standard" ? "0rcus" : "Standard"});
-    await refresh();
-    theme.textContent = "Switch to " + (state.theme === "Standard" ? "0rcus" : "Standard") + " theme";
-  });
-  $("fields").append(theme);
-  note("Changes the desktop and browser now. Other open MeshTor tools pick it up next time.");
+  // Leave this control unnamed so it never travels with network preferences.
+  const label = tag("label","Desktop theme");
+  const picker = tag("select");
+  picker.id = "desktopTheme";
+  for (const [key,title] of s.themes) picker.append(new Option(title,key,false,key === s.theme));
+  picker.onchange = async () => {
+    picker.disabled = true;
+    $("error").textContent = "";
+    try {
+      await api("appearance",{theme:picker.value});
+      await refresh();
+    } catch (err) {
+      picker.value = state.theme;
+      $("error").textContent = err.message;
+    } finally { picker.disabled = false; }
+  };
+  label.append(picker);
+  $("fields").append(label);
+  note("Applies immediately. Reopen other MeshTor tools to see the new colors.");
   field("Personal name · optional","alias","text",s.alias);
   if (s.active === "global") {
     field("Welcome text","intro","textarea",s.doc.intro,320);
@@ -526,7 +567,11 @@ async function poll() {
   if (!busy) {
     try { await refresh(); }
     catch (err) {
-      if (state) { state.edition = state.collection = null; renderCollection(false); }
+      if (state) {
+        state.board = state.edition = state.collection = null;
+        renderBoard(null);
+        renderCollection(false);
+      }
       if (state) renderCopy(false);
       if (state?.connected) {
         state.connected = false;
@@ -540,7 +585,11 @@ async function poll() {
   // Match the local hub's 250 ms tick briefly at startup. The gateway itself
   // revokes browser access, independently of this status refresh.
   const starting = !state?.connected && performance.now() - started < 45000;
-  timer = setTimeout(poll, document.hidden ? 5000 : [state?.edition,state?.collection].some(item => item?.sync && !item.complete) ? 90 : starting ? 250 : 2200);
+  const downloading = state?.board?.current;
+  const updating = state?.board?.subscriptions?.some(feed => feed.sync);
+  timer = setTimeout(poll, document.hidden ? 5000 :
+    updating || (downloading?.sync && !downloading.complete) ? 120 :
+    [state?.edition,state?.collection].some(item => item?.sync && !item.complete) ? 90 : starting ? 250 : 2200);
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
 poll();

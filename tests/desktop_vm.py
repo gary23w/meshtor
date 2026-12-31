@@ -20,7 +20,7 @@ def exercise(desktop):
             or "meshtor.owner" in Path("/proc/cmdline").read_text().split()):
         return False
     pages = [name for name, _ in NAV] + ["Home"]
-    steps = pages + ["Standard", "0rcus"] * 3 + ["end"]
+    steps = pages + ["Agent Garrett", "0rcus", "Standard"] * 3 + ["end"]
     latencies = []
     report("start")
     def step():

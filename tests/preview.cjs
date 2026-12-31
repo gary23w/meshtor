@@ -16,7 +16,7 @@ async function test() {
     await page.goto(pathToFileURL(ui).href);
     page.setDefaultTimeout(2500);
     await page.waitForSelector(".site");
-    assert.equal(await page.locator("body").getAttribute("data-theme"),"0rcus");
+    assert.equal(await page.locator("body").getAttribute("data-theme"),"Standard");
     for (const [width,height] of [[1280,800],[800,540],[360,740],[320,568]]) {
       await page.setViewportSize({width,height});
       await page.evaluate(()=>document.fonts.ready);
@@ -38,8 +38,27 @@ async function test() {
     assert.equal(await page.locator(".site").count(),19);
     await page.click("#categories button:text-is('News')");
     assert.equal(await page.locator(".site").count(),4);
+    await page.click("#settings");
+    const picker = page.locator("#desktopTheme");
+    assert.deepEqual(await picker.locator("option").allTextContents(),["Peaceful","Agent Garrett","0rcus"]);
+    assert.equal(await picker.inputValue(),"Standard");
+    await page.fill('[name="alias"]',"Unsaved name");
+    for (const theme of ["Agent Garrett","0rcus","Standard"]) {
+      await picker.selectOption(theme);
+      await page.waitForSelector(`body[data-theme="${theme}"]`);
+      assert.equal(await page.inputValue('[name="alias"]'),"Unsaved name");
+      assert.equal(await page.evaluate(()=>new FormData(document.getElementById("editor")).has("theme")),false);
+      if (theme==="Agent Garrett") {
+        assert.deepEqual(await page.evaluate(()=>{
+          const body = getComputedStyle(document.body);
+          return [body.color,body.backgroundColor];
+        }),["rgb(255, 255, 255)","rgb(0, 0, 0)"]);
+      }
+    }
+    await page.click("#close");
     await page.click("#palette");
-    await page.waitForSelector('body[data-theme="Standard"]');
+    await page.waitForSelector('body[data-theme="Agent Garrett"]');
+    await page.screenshot({path:path.resolve(__dirname,"../out/page-garrett.png")});
     await page.selectOption("#switcher","local");
     await page.waitForSelector('body[data-page="private"]');
     await page.click(".site >> nth=0");

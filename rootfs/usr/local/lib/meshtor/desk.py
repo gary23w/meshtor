@@ -5,18 +5,14 @@ import tkinter as tk
 import appearance
 
 FONT = "DejaVu Sans"
-STANDARD = appearance.read() == "Standard"
-
-
-def palette(standard):
-    if standard:
-        return ("#0a141f", "#112331", "#274352", "#183040", "#76f2c7",
-                "#ffca82", "#eff7fc", "#acbfcd", "#96caff", "#ff9f99", FONT)
-    return ("#0a0607", "#170d10", "#4b2b27", "#271519", "#ff792e",
-            "#ffb35c", "#ece4da", "#bfaea4", "#ffc789", "#ff9984", "Chakra Petch")
-
-
-BG, PANEL, LINE, TILE, MINT, GOLD, TEXT, DIM, BLUE, WARN, HEADING = palette(STANDARD)
+THEME = appearance.THEMES[appearance.read()]
+BG, PANEL, LINE, TILE = THEME.bg, THEME.panel, THEME.edge, THEME.raised
+MINT, TEXT, DIM, HEADING = THEME.accent, THEME.text, THEME.muted, THEME.heading
+GOLD, BLUE, WARN = {
+    "standard": ("#ffca82", "#96caff", "#ff9f99"),
+    "garrett": ("#ffffff", "#dddddd", "#ffffff"),
+    "ember": ("#ffb35c", "#ffc789", "#ff9984"),
+}[THEME.variant]
 
 
 def init(root, title, width, height):
@@ -26,11 +22,45 @@ def init(root, title, width, height):
     height = min(height, root.winfo_screenheight() - 78)
     root.geometry(f"{width}x{height}+{max(0,(root.winfo_screenwidth()-width)//2)}"
                   f"+{max(0,(root.winfo_screenheight()-height)//2-20)}")
-    root._icon = tk.PhotoImage(file="/usr/share/pixmaps/meshtor-standard.png" if STANDARD else "/usr/share/pixmaps/meshtor.png")
+    root._icon = tk.PhotoImage(file=THEME.icon)
     root.iconphoto(True, root._icon)
     root.option_add("*Font", "{DejaVu Sans} 10")
     root.option_add("*selectBackground", LINE)
     root.option_add("*selectForeground", TEXT)
+    text_menus(root)
+
+
+def text_menus(root):
+    """Provide the same edit menu on chat history and input fields."""
+    menu = tk.Menu(root, tearoff=False, bg=PANEL, fg=TEXT,
+                   activebackground=MINT, activeforeground=BG)
+
+    def popup(event):
+        widget = event.widget
+        widget.focus_set()
+        menu.delete(0, "end")
+        readonly = str(widget["state"]) != "normal"
+        masked = isinstance(widget, tk.Entry) and bool(widget["show"])
+        for title, key, action in (("Cut", "X", "Cut"), ("Copy", "C", "Copy"),
+                                   ("Paste", "V", "Paste"), ("Select all", "A", "SelectAll")):
+            if (readonly and action in ("Cut", "Paste")) or (masked and action in ("Cut", "Copy")):
+                continue
+            menu.add_command(label=title, accelerator="Ctrl+" + key,
+                             command=lambda a=action: widget.event_generate("<<" + a + ">>"))
+        if event.num == 3:
+            menu.tk_popup(event.x_root, event.y_root)
+        else:
+            menu.tk_popup(widget.winfo_rootx() + 10, widget.winfo_rooty() + 10)
+        return "break"
+
+    def select_all(event):
+        event.widget.event_generate("<<SelectAll>>")
+        return "break"
+
+    for kind in ("Entry", "Text"):
+        for binding in ("<Button-3>", "<Shift-F10>", "<Menu>"):
+            root.bind_class(kind, binding, popup)
+        root.bind_class(kind, "<Control-a>", select_all)
 
 
 def box(parent, bg=None, **kw):
@@ -46,7 +76,7 @@ def button(parent, title, action, accent=False, **kw):
     return tk.Button(parent, text=title, command=action, relief="flat", bd=0,
                      font=(FONT, 10, "bold" if accent else "normal"),
                      cursor="hand2", padx=12, pady=8, bg=MINT if accent else TILE,
-                     fg=BG if accent else TEXT, disabledforeground="#6e8798",
+                     fg=BG if accent else TEXT, disabledforeground="#777777",
                      highlightthickness=1, highlightbackground=LINE, highlightcolor=BLUE,
                      activebackground=BLUE, activeforeground=BG, **kw)
 

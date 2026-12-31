@@ -32,6 +32,157 @@ class WebStart(unittest.TestCase):
         b.allow_scripts = b.third_party = True
         b.network("a" * 24, False, True)
 
+    def test_browser_only_starts_the_portal_while_still_requested(self):
+        b = self.b
+        b.install_portal = MagicMock()
+        b.start_portal()
+        b.portal, b.closed = None, True
+        b.start_portal()
+        b.install_portal.assert_not_called()
+        b.closed = False
+        b.start_portal()
+        b.install_portal.assert_called_once_with()
+
+    def test_public_images_require_a_fresh_explicit_portal_action(self):
+        b = self.b
+        b.enabled = b.images = True
+        b.open = MagicMock()
+        request = MagicMock()
+        data = {"generation": "b" * 24, "publicImages": {}}
+        def fire():
+            request.get_js_value.return_value.to_string.return_value = json.dumps(data)
+            b.message(None, request)
+        with patch("webassets.prepare", return_value=("https://www.example.org", 0, "", [])) as prep:
+            fire()
+            data["generation"] = b.generation
+            b.tabs = MagicMock(managed=True)
+            fire()
+            b.tabs = None
+            b.reading = True
+            fire()
+            b.images = b.reading = False
+            fire()
+            b.images = True
+            b.portal.get_uri.return_value = "https://www.example.org/"
+            fire()
+            prep.assert_not_called()
+            b.portal.get_uri.return_value = self.module.HOME
+            fire()
+            b.open.assert_called_once_with("https://www.example.org/", reset=True)
+
+    def test_site_image_approval_is_consumed_once(self):
+        import time
+        b, view, decision = self.b, MagicMock(), MagicMock()
+        root = "https://www.example.org"
+        pack = (root, time.time() + 300, "v1=" + "a"*64, [b"test"])
+        response = decision.get_response.return_value
+        response.get_status_code.return_value = 200
+        response.get_mime_type.return_value = "text/html"
+        response.get_uri.return_value = root + "/"
+        response.get_http_headers.return_value.get_list.side_effect = {
+            "MeshTor-Images": pack[2], "Cache-Control": "public, max-age=12"}.get
+        decision.get_request.return_value.get_http_method.return_value = "GET"
+        b.site = view
+        b.images = b.enabled = b.submitted_get = True
+        install = view.get_user_content_manager.return_value.add_style_sheet
+        for attr, val in [("images", False), ("reading", True), ("enabled", False),
+                          ("tabs", MagicMock(managed=True)), ("submitted_get", False)]:
+            b.image_pack = pack
+            with patch.object(b, attr, val):
+                b.image_response(view, decision)
+            self.assertIsNone(b.image_pack)
+            install.assert_not_called()
+        b.image_pack = pack
+        b.image_response(view, decision)
+        b.image_response(view, decision)
+        install.assert_called_once()
+        self.assertIsNone(b.image_pack)
+
+    def test_cache_only_the_engine_feature_list(self):
+        web = self.module
+        features = web.WK.Settings.get_all_features.return_value
+        features.get_length.return_value = 2
+        blocked, unrelated = MagicMock(), MagicMock()
+        blocked.get_identifier.return_value = "AsyncClipboardAPI"
+        unrelated.get_identifier.return_value = "Other"
+        features.get.side_effect = [blocked, unrelated]
+        self.assertEqual(web.blocked_features(), (blocked,))
+        self.assertEqual(web.blocked_features(), (blocked,))
+        web.WK.Settings.get_all_features.assert_called_once_with()
+
+    def test_full_page_and_optional_centered_margins(self):
+        area = MagicMock()
+        area.get_allocated_width.return_value = 1280
+        area.get_allocated_height.return_value = 658
+        allocation = MagicMock()
+        for rounded, expected in [(False, (0, 0, 1280, 658)), (True, (40, 29, 1200, 600))]:
+            toggle = MagicMock()
+            toggle.get_active.return_value = rounded
+            self.b.size_changed(toggle)
+            self.b.position(area, MagicMock(), allocation)
+            self.assertEqual((allocation.x, allocation.y, allocation.width, allocation.height), expected)
+        self.assertEqual(self.b.outside.queue_resize.call_count, 2)
+
+    def test_edit_commands_only_target_the_focused_editor(self):
+        b = self.b
+        b.window, b.find, b.site = MagicMock(), MagicMock(), MagicMock()
+        for editor in (b.entry, b.find):
+            b.window.get_focus.return_value = editor
+            self.assertTrue(b.edit("Paste"))
+            editor.emit.assert_called_once_with("paste-clipboard")
+        b.site.execute_editing_command.assert_not_called()
+        b.window.get_focus.return_value = b.site
+        self.assertTrue(b.edit("Copy"))
+        b.site.execute_editing_command.assert_called_once_with("Copy")
+        b.window.get_focus.return_value = b.portal
+        self.assertFalse(b.edit("Paste"))
+        b.site = None
+        self.assertTrue(b.edit("Paste"))
+        b.portal.execute_editing_command.assert_called_once_with("Paste")
+        b.tabs = MagicMock(managed=True)
+        self.assertFalse(b.edit("Copy"))
+        b.portal.execute_editing_command.assert_called_once_with("Paste")
+
+    def test_local_menu_only_offers_text_editing(self):
+        view, web = MagicMock(), self.module
+        web.text_menu(view)
+        callbacks = dict(call.args for call in view.connect.call_args_list)
+        self.assertNotIn("mouse-target-changed", callbacks)
+        click = callbacks["button-release-event"]
+        event = MagicMock(type=web.Gdk.EventType.BUTTON_RELEASE, button=1)
+        self.assertFalse(click(view, event))
+        web.Gtk.Menu.assert_not_called()
+        event.button = 3
+        items = {}
+        web.Gtk.MenuItem.new_with_label.side_effect = lambda label: items.setdefault(label, MagicMock())
+        self.assertTrue(click(view, event))
+        self.assertEqual(list(items), ["Cut", "Copy", "Paste", "Select all"])
+        view.execute_editing_command.assert_not_called()
+        items["Paste"].connect.call_args.args[1](None)
+        view.execute_editing_command.assert_called_once_with("Paste")
+
+    def test_link_menu_rejects_local_files_and_stale_targets(self):
+        view, web, hit, open_tab = MagicMock(), self.module, MagicMock(), MagicMock()
+        web.text_menu(view, links=True, open_tab=open_tab)
+        callbacks = dict(call.args for call in view.connect.call_args_list)
+        event = MagicMock(type=web.Gdk.EventType.BUTTON_RELEASE, button=3)
+        hit.context_is_link.return_value = True
+        for uri in ("file:///etc/hosts", "https://example.org/", None):
+            items = {}
+            web.Gtk.MenuItem.new_with_label.side_effect = lambda label: items.setdefault(label, MagicMock())
+            if uri is None:
+                callbacks["load-changed"](view, None)
+            else:
+                hit.get_link_uri.return_value = uri
+                callbacks["mouse-target-changed"](view, hit, 0)
+            callbacks["button-release-event"](view, event)
+            if uri and uri.startswith("https:"):
+                items["Open link in new tab"].connect.call_args.args[1](None)
+                open_tab.assert_called_once_with(view, uri)
+            else:
+                self.assertNotIn("Open link in new tab", items)
+                self.assertNotIn("Copy link address", items)
+
     def click_download(self, *, source=None, document=None, link=None, target=None, status=200,
                        button=1, method="GET", gesture=True, redirect=False, enabled=True,
                        popup=False, scripted=False, local=False, reading=False, age=1,
@@ -212,6 +363,101 @@ class WebStart(unittest.TestCase):
         b.tabs.add.assert_not_called()
         b.new_tab(b.site, "https://example.org")
         b.tabs.add.assert_called_once_with("https://example.org", source=b)
+
+    def test_only_last_submitted_path_uses_the_pending_onion_connection(self):
+        b, site = self.b, self.module.SEARCH_PAGE
+        b.enabled = True
+        b.attach, b.clear_wait = MagicMock(), MagicMock()
+        owner, worker = MagicMock(), b.pool.submit.return_value
+        worker.result.return_value = owner, "local-test-proxy"
+        b.open(site)
+        b.open(site)
+        b.open(site + "?q=first")
+        worker.add_done_callback.call_args.args[0](worker)
+        ready, *args = self.glib.idle_add.call_args.args
+        ready(*args)
+        b.open(site + "?q=last")
+        b.open(site + "?q=last")
+        b.pool.submit.assert_called_once_with(
+            self.module.site_route, b.generation, self.module.site_key(site)[1], True, 443, confirm=False)
+        b.drop_site.assert_called_once()
+        b.site.load_uri.assert_not_called()
+        b.entry.is_focus.return_value = True
+        b.entry.get_text.return_value = "unsubmitted"
+        owner.recv.return_value = b"R"
+        self.assertTrue(b.revoked())
+        b.site.load_uri.assert_called_once_with(site + "?q=last")
+        self.assertIsNone(b.pending_key)
+        self.assertIsNone(b.preparing)
+
+    def test_pending_onion_is_bound_to_one_origin_session_and_policy(self):
+        b, site = self.b, self.module.SEARCH_PAGE
+        b.enabled = True
+        subdomain = site.replace("https://", "https://other.")
+        for target, flags in ((subdomain, {}), (site.replace("https:", "http:"), {}),
+                              (site, {"hops": 1}), (site, {"reset": True}),
+                              (site, {"scripts": False}), ("https://www.debian.org/", {})):
+            b.pending = None
+            b.pool.submit.reset_mock()
+            b.open(site)
+            b.open(target, **flags)
+            self.assertEqual(b.pool.submit.call_count, 2)
+        for field, new in (("generation", "b" * 24), ("third_party", False),
+                           ("reading", True), ("tabs", MagicMock(managed=True))):
+            b.pending = None
+            b.pool.submit.reset_mock()
+            b.open(site)
+            with patch.object(b, field, new):
+                b.open(site)
+            self.assertEqual(b.pool.submit.call_count, 2)
+
+    def test_stop_and_network_switch_discard_pending_onion_destination(self):
+        b, site = self.b, self.module.SEARCH_PAGE
+        del b.drop_site
+        b.clear_wait, b.hide_find, b.timing, b.options = (MagicMock() for _ in range(4))
+        b.watch = b.owner = None
+        b.enabled = True
+        b.attach = MagicMock()
+        b.open(site)
+        worker = b.pending
+        worker.cancelled.return_value = False
+        worker.exception.return_value = None
+        owner = MagicMock()
+        worker.result.return_value = owner, "local-test-proxy"
+        b.stop()
+        worker.cancel.assert_called_once()
+        self.assertIsNone(b.pending_key)
+        self.assertIsNone(b.preparing)
+        b.ready(worker, self.module.site_key(site), True)
+        owner.close.assert_called_once()
+        b.attach.assert_not_called()
+        b.pool.submit.return_value = MagicMock()
+        b.open(site)
+        next_owner = MagicMock()
+        b.pending.result.return_value = next_owner, "local-test-proxy"
+        b.ready(b.pending, self.module.site_key(site), True)
+        b.open(site + "?q=last")
+        b.network("b" * 24, True, False)
+        self.assertIsNone(b.preparing)
+        self.assertIsNone(b.pending_key)
+        self.assertIsNone(b.pending)
+        next_owner.close.assert_called_once()
+        b.attach.return_value.load_uri.assert_not_called()
+
+    def test_only_script_enabled_ordinary_onion_warms_empty_renderer(self):
+        b = self.b
+        for host, scripts, managed, warm in (
+                ("example.org", True, False, False), ("test.onion", False, False, False),
+                ("test.onion", True, True, False), ("test.onion", True, False, True)):
+            b.attach, b.pending, b.tabs = MagicMock(), MagicMock(), MagicMock(managed=managed)
+            b.pending.result.return_value = MagicMock(), "test-proxy"
+            b.ready(b.pending, ("https", host), scripts)
+            view = b.attach.return_value
+            view.load_uri.assert_not_called()
+            self.assertEqual(view.evaluate_javascript.called, warm)
+            if warm:
+                view.evaluate_javascript.assert_called_once_with(
+                    "void 0", -1, "MeshTorWarm", None, None, None, None)
 
     def test_only_start_request_on_ready_for_current_group(self):
         b = self.b

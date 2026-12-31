@@ -2,7 +2,14 @@
 
 Run only on a private 1600x950 Xvfb with the disposable UI probe. The script
 uses XTest for real host input and polls the host framebuffer. No network,
-guest clipboard, credentials or persistent profile are involved.
+guest clipboard, credentials or persistent profile are involved. Add --rain
+to sample visible motion, then type in a terminal over the same scene.
+Use --rain-minute for a second, minute-long run with 42 seconds of typing.
+Use --harness after harness_load.py has reported HARNESS READY.
+Use --garrett-rain on a fresh diskless, offline guest to measure the app,
+or --garrett-work to type into the unsaved local endpoint field and a terminal.
+Use --apps for launch, Web scrolling and navigation on an offline guest.
+Use --web with the offline web_interaction.py fixture already in front.
 """
 import ctypes as c
 import os
@@ -29,7 +36,10 @@ class XImage(c.Structure):
 
 
 def run():
-    if (os.environ.get("DISPLAY") != ":187" or sys.argv[1:] != ["--disposable"] or
+    if (os.environ.get("DISPLAY") != ":187" or
+            sys.argv[1:] not in (["--disposable"], ["--disposable", "--rain"], ["--disposable", "--rain-minute"],
+                                 ["--disposable", "--apps"], ["--disposable", "--web"], ["--disposable", "--harness"],
+                                 ["--disposable", "--garrett-rain"], ["--disposable", "--garrett-work"]) or
             not re.fullmatch(r"/run/meshtor-pair\.[a-zA-Z0-9]{8}/display", str(Path.cwd())) or
             os.environ.get("XAUTHORITY") != str(Path.cwd() / "auth") or not Path("peer1.sock").is_socket()):
         raise SystemExit("Use a disposable display.")
@@ -92,7 +102,8 @@ def run():
     def summary(name, values):
         valid = sorted(v for v in values if v > 0)
         print(name, "ms", *values, "median", statistics.median(valid) if valid else -1,
-              "misses", len(values)-len(valid), flush=True)
+              "p95", valid[(95 * len(valid) - 1) // 100] if valid else -1,
+              "worst", valid[-1] if valid else -1, "misses", len(values)-len(valid), flush=True)
 
     def typing(name, rect):
         key("m")
@@ -102,6 +113,216 @@ def run():
             times.append(measure(rect, lambda: key("w" if j % 2 == 0 else "BackSpace")))
             time.sleep(.095)
         summary(name, times)
+
+    if sys.argv[-1] in ("--apps", "--web"):
+        from app_latency import exercise, web_interaction
+        try:
+            probe = exercise if sys.argv[-1] == "--apps" else web_interaction
+            probe(key, move, click, pixels, measure)
+        finally:
+            bind(x, "XCloseDisplay", n, ptr)(d)
+        return
+
+    if len(sys.argv) == 3:
+        # Give the launcher time to appear after the graphics mode switch.
+        # The sampled QEMU region excludes the terminal and pointer and is
+        # independent of guest swap or paint measurements.
+        time.sleep(2.5)
+        if "--harness" not in sys.argv:
+            move(157, 151)
+            click()
+            time.sleep(.45)
+
+        def motion_sample(name, seconds, terminal=None, rect=(1120, 300, 104, 96), second=None):
+            last_pixels = pixels(*rect)
+            other = pixels(*second) if second else None
+            start = previous = next_key = time.perf_counter()
+            prior = start
+            gaps = []
+            times, responses = [], []
+            waiting = None
+            count = 0
+            while time.perf_counter() - start < seconds:
+                if terminal and next_key < start + seconds - .05 and time.perf_counter() >= next_key:
+                    if waiting is not None:
+                        responses.append(-1)
+                    waiting = pixels(*terminal)
+                    sent = time.perf_counter()
+                    key("w" if count % 2 == 0 else "BackSpace")
+                    count += 1
+                    next_key = sent + .125
+                current = pixels(*rect)
+                if current != last_pixels:
+                    now = time.perf_counter()
+                    times.append((now - previous) * 1000)
+                    previous, last_pixels = now, current
+                if second:
+                    patch = pixels(*second)
+                    if patch != other:
+                        now = time.perf_counter()
+                        gaps.append((now - prior) * 1000)
+                        prior, other = now, patch
+                if waiting is not None:
+                    changed = pixels(*terminal)
+                    if changed != waiting and sum(a != b for a, b in zip(waiting, changed)) > 120:
+                        responses.append(round((time.perf_counter() - sent) * 1000, 1))
+                        waiting = None
+                time.sleep(.002)
+            elapsed = time.perf_counter() - start
+            print(name, "visible updates/s", round(len(times) / elapsed, 1),
+                  "p95 ms", round(sorted(times)[int(.95 * len(times))], 1) if times else "frozen",
+                  "worst gap ms", round(max(max(times, default=0), (start + elapsed - previous) * 1000), 1),
+                  "keys", count, flush=True)
+            if second:
+                print("Garrett visible updates/s", round(len(gaps) / elapsed, 1),
+                      "worst gap ms", round(max(max(gaps, default=0), (start + elapsed - prior) * 1000), 1),
+                      flush=True)
+                if not gaps:
+                    raise RuntimeError("No visible Garrett updates")
+            if terminal:
+                if waiting is not None:
+                    responses.append(-1)
+                summary("terminal under load", responses)
+                if not responses or -1 in responses:
+                    raise RuntimeError("Incomplete terminal response")
+            if not times:
+                raise RuntimeError("No visible rain in the guest")
+
+        if "--harness" in sys.argv:
+            def check_desktop():
+                # A blank output can still report high in-guest swap rates.
+                if len(set(pixels(20, 50, 1220, 18))) < 10:
+                    raise RuntimeError("No desktop visible on the host")
+
+            try:
+                check_desktop()
+                move(122, 702)
+                key("m")
+                time.sleep(.2)
+                # The load terminal runs cat, so the echo starts at column one.
+                motion_sample("Rain beside Garrett", 42, (640, 325, 116, 70),
+                              (98, 255, 90, 120), (398, 131, 85, 87))
+                check_desktop()
+            finally:
+                bind(x, "XCloseDisplay", n, ptr)(d)
+            return
+
+        if sys.argv[-1] in ("--garrett-rain", "--garrett-work"):
+            key("Control_L", "Alt_L", "t")
+            time.sleep(2.2)
+            for letter in "garrett --local":
+                key({"-": "minus", " ": "space"}.get(letter, letter))
+                time.sleep(.08)
+            key("Return")
+            time.sleep(6)
+            # Fresh profile, light theme. Open Settings, Models, then Dark.
+            for xx, yy in ((360, 56), (361, 169), (171, 21)):
+                move(xx, yy)
+                click()
+                time.sleep(.55)
+            time.sleep(1.1)
+            for x0, y0 in ((331, 57), (332, 165)):
+                blue, green, red = pixels(x0, y0, 1, 1)[:3]
+                if not (red < blue < green and 25 < green < 65):
+                    raise RuntimeError("Expected the dark Settings and Models tabs")
+            motion_sample("Garrett Models at rest", 7.5, rect=(55, 315, 112, 109))
+            if "--garrett-work" in sys.argv:
+                # Fresh offline local mode. Avoid the Save button entirely.
+                # Compare the actual strokes of a letter with and without it.
+                # A blinking caret or moving rain must not count as a response.
+                move(871, 482)
+                click()
+                time.sleep(.25)
+                key("m")
+                time.sleep(.3)
+                threshold = bytes(int(x > 85) for x in range(256))
+
+                def field():
+                    return pixels(649, 469, 244, 26)[2::4].translate(threshold)
+
+                empty = field()
+                key("w")
+                time.sleep(.25)
+                letter = field()
+                key("BackSpace")
+                time.sleep(.25)
+                restored = field()
+                strokes = [i for i, value in enumerate(letter) if value and not empty[i] and not restored[i]]
+                if len(strokes) < 15 or len({i % 244 for i in strokes}) < 5:
+                    raise RuntimeError("Could not identify a typed letter in Garrett")
+
+                def coverage():
+                    sample = field()
+                    return sum(sample[j] for j in strokes) / len(strokes)
+
+                responses = []
+                for i in range(48):
+                    writing = i % 2 == 0
+                    previous = coverage()
+                    start = time.perf_counter()
+                    key("w" if writing else "BackSpace")
+                    latency = -1
+                    while time.perf_counter() - start < .125:
+                        # Matching an old frame after a missed event is not a
+                        # fast echo. Require an actual transition for this key.
+                        lit = coverage()
+                        if ((writing and previous < .25 and lit > .75) or
+                                (not writing and previous > .75 and lit < .25)):
+                            latency = round(1000 * (time.perf_counter() - start), 1)
+                            break
+                        previous = lit
+                        time.sleep(.002)
+                    responses.append(latency)
+                    time.sleep(max(0, start + .125 - time.perf_counter()))
+                summary("Garrett Models field", responses)
+                key("Escape")
+                key("Control_L", "Alt_L", "t")
+                time.sleep(1.7)
+                key("m")
+                time.sleep(.4)
+                # Openbox puts the second terminal in the lower right.
+                # Keep the animation probe in the exposed left margin.
+                motion_sample("Garrett with terminal", 6, (616, 304, 84, 22), (55, 315, 112, 109))
+                if -1 in responses:
+                    raise RuntimeError("Incomplete Garrett field response")
+            bind(x, "XCloseDisplay", n, ptr)(d)
+            return
+
+        key("Control_L", "k")
+        time.sleep(.3)
+        for letter in "rain":
+            key(letter)
+            time.sleep(.08)
+        time.sleep(.25)
+        key("Return")
+        time.sleep(2.3)
+        motion_sample("rain", 2.5)
+        key("Control_L", "Alt_L", "t")
+        time.sleep(1.7)
+        key("m")
+        time.sleep(.48)
+        motion_sample("rain with terminal", 3, (155, 48, 84, 22))
+        if "--rain-minute" in sys.argv:
+            # Clear the scratch line and close the test terminal. At the
+            # default window size the 60 s button sits left of Run again.
+            key("Control_L", "u")
+            key("Control_L", "d")
+            time.sleep(4.75)
+            move(1075, 81)
+            click()
+            time.sleep(2.5)
+            move(1060, 650)
+            motion_sample("minute at rest", 6)
+            key("Control_L", "Alt_L", "t")
+            time.sleep(1.8)
+            key("m")
+            time.sleep(.48)
+            motion_sample("minute with terminal", 42, (155, 48, 84, 22))
+            key("Control_L", "u")
+            key("Control_L", "d")
+            time.sleep(11.5)
+        bind(x, "XCloseDisplay", n, ptr)(d)
+        return
 
     move(157, 151)
     click()

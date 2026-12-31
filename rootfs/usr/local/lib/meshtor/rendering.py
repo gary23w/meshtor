@@ -1,6 +1,110 @@
 """A session-local graphics capability hint. Never persist adapter details."""
 import os
+from pathlib import Path
+import re
 import subprocess
+from typing import NamedTuple
+
+from durable import save_preference
+
+
+class Preferences(NamedTuple):
+    hardware: bool = True
+    web: bool = True
+    backing: str = "auto"
+
+
+def path():
+    return Path.home() / ".config" / "meshtor" / "graphics"
+
+
+def preferences():
+    try:
+        with path().open("rb") as file:
+            data = file.read(7)
+        if re.fullmatch(rb"[01][01](auto|0|1)", data):
+            return Preferences(data[0:1] == b"1", data[1:2] == b"1", data[2:].decode())
+    except OSError:
+        pass
+    return Preferences()
+
+
+def save(prefs):
+    if prefs.backing not in ("auto", "0", "1"):
+        raise ValueError("Unknown window buffering option")
+    save_preference(path(), f"{int(prefs.hardware)}{int(prefs.web)}{prefs.backing}".encode())
+
+
+def software():
+    return os.getenv("MESHTOR_SOFTWARE_RENDERING") == "1" or not preferences().hardware
+
+
+def choose_mode(query, virtio):
+    """Pick a startup mode for a single active output, keeping native resolution."""
+    outputs = [line.split() for line in query.splitlines() if " connected " in line]
+    if len(outputs) != 1:
+        return None
+    output = outputs[0][0]
+    mode = next((m[1] for t in outputs[0]
+                 if (m := re.fullmatch(r"(\d+x\d+)[+-]\d+[+-]\d+", t))), None)
+    if not mode:
+        return None
+    width, height = map(int, mode.split("x"))
+    if virtio and output == "Virtual-1" and (width < 1024 or height < 680 or mode == "1280x800"):
+        return output, "1280x800_120", None
+    # Native panels only get a rate explicitly listed for the current mode.
+    for row in query.splitlines():
+        fields = row.split()
+        if not fields or fields[0] != mode or "*" not in row:
+            continue
+        rates = [v for v in fields[1:] if re.fullmatch(r"\d+(?:\.\d+)?[*+]*", v)]
+        current = next((float(v.rstrip("*+")) for v in rates if "*" in v), None)
+        if not current or current >= 119:
+            return None
+        faster = [float(v.rstrip("*+")) for v in rates if float(v.rstrip("*+")) > current]
+        if faster:
+            return output, mode, min(faster, key=lambda hz: (hz < 119, abs(hz - 120)))
+    return None
+
+
+def add_virtual_mode(xrandr, name):
+    clock = {"1280x800_120": "167.53", "1280x800": "83.50"}[name]
+    xrandr("--newmode", name, clock, "1280", "1352", "1480", "1680",
+           "800", "803", "809", "831", "-hsync", "+vsync")
+    xrandr("--addmode", "Virtual-1", name)
+
+
+def configure_display(virtio):
+    def xrandr(*args):
+        return subprocess.run(["xrandr", *args], capture_output=True, text=True, timeout=2,
+                              env={**os.environ, "LC_ALL": "C"})
+
+    try:
+        query = xrandr("--query").stdout
+        choice = choose_mode(query, virtio)
+        if not choice:
+            return
+        output, mode, rate = choice
+        if rate is not None:
+            xrandr("--output", output, "--mode", mode, "--rate", str(rate))
+            return
+        # Only VirtIO gets synthetic timings. Some hosts reject custom modes.
+        for name in (mode, "1280x800"):
+            if not any(row.split()[:1] == [name] for row in query.splitlines()):
+                add_virtual_mode(xrandr, name)
+            if xrandr("--output", output, "--mode", name).returncode == 0:
+                return
+        xrandr("--output", output, "--mode", "1280x768")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+
+
+def retain_windows(virtio, has_gl):
+    """Keep drag backing on physical displays and software-only guests."""
+    override = os.environ.get("MESHTOR_WINDOW_BACKING") or preferences().backing
+    if override in ("0", "1"):
+        return override == "1"
+    return not (virtio and has_gl)
 
 
 def detect():
@@ -22,6 +126,7 @@ def detect():
 
 
 def accelerated():
-    return (os.getenv("MESHTOR_ACCELERATED") == "1" and
+    prefs = preferences()
+    return (prefs.hardware and prefs.web and os.getenv("MESHTOR_ACCELERATED") == "1" and
             os.getenv("MESHTOR_SOFTWARE_RENDERING") != "1" and
             os.getenv("WEBKIT_DISABLE_DMABUF_RENDERER") != "1")
