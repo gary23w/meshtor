@@ -31,6 +31,80 @@ class WebStart(unittest.TestCase):
         b.allow_scripts = b.third_party = True
         b.network("a" * 24, False, True)
 
+    def click_download(self, *, source=None, document=None, link=None, target=None, status=200,
+                       button=1, method="GET", gesture=True, redirect=False, enabled=True,
+                       popup=False, scripted=False, local=False, reading=False, age=1,
+                       active=True, managed=False, release=True, uid=1000, euid=1000):
+        b, web = self.b, self.module
+        b.site = view = MagicMock()
+        b.tabs = MagicMock(managed=managed)
+        b.tabs.current.return_value = b if active else None
+        b.enabled, b.reading, b.scripts = enabled, reading, True
+        b.scope = ("https", "gary23w.github.io")
+        b.upgrade_click = b.upgrade_link = None
+        source = source or web.GARRETT_DOWNLOADS
+        view.get_uri.return_value = source
+        page = view.get_main_resource.return_value
+        page.get_uri.return_value = document or source
+        page.get_response.return_value.get_status_code.return_value = status
+        hit, decision = MagicMock(), MagicMock()
+        link = link or web.GARRETT_UPGRADES[0]
+        hit.context_is_link.return_value = True
+        hit.get_link_uri.return_value = link
+        self.glib.get_monotonic_time.return_value = 10000
+        b.upgrade_target(view, hit, 0)
+        if release:
+            self.assertFalse(b.upgrade_release(view, MagicMock(button=button)))
+        self.glib.get_monotonic_time.return_value += age
+        action = decision.get_navigation_action.return_value
+        action.get_navigation_type.return_value = (web.WK.NavigationType.OTHER if scripted
+                                                   else web.WK.NavigationType.LINK_CLICKED)
+        action.is_user_gesture.return_value = gesture
+        action.is_redirect.return_value = redirect
+        action.get_mouse_button.return_value = button
+        request = action.get_request.return_value
+        request.get_uri.return_value = target or link
+        request.get_http_method.return_value = method
+        kind = web.WK.PolicyDecisionType.NEW_WINDOW_ACTION if popup else web.WK.PolicyDecisionType.NAVIGATION_ACTION
+        with patch.object(os, "getuid", return_value=uid), patch.object(os, "geteuid", return_value=euid):
+            self.assertTrue(b.decide(view, decision, kind, local))
+        return decision
+
+    def test_garrett_upgrade_requires_one_click_and_runs_only_the_local_updater(self):
+        web = self.module
+        base = "https://gary23w.github.io/agent-garrett/"
+        for source, link in ((base, base + "?upgrade=meshtor#meshtor"),
+                             (base + "#meshtor", base + "meshtor.html"),
+                             (base + "?upgrade=meshtor#meshtor", base + "meshtor.html")):
+            with self.subTest(source=source):
+                launch = web.Gio.Subprocess.new
+                launch.reset_mock()
+                decision = self.click_download(source=source, link=link)
+                decision.ignore.assert_called_once_with()
+                decision.use.assert_not_called()
+                self.b.decide(self.b.site, decision, web.WK.PolicyDecisionType.NAVIGATION_ACTION, False)
+                decision.use.assert_called_once_with()
+                launch.assert_called_once_with(
+                    ["/usr/bin/python3", "-I", "-B", "/usr/local/lib/meshtor/garrett_update.py"],
+                    web.Gio.SubprocessFlags.STDOUT_SILENCE | web.Gio.SubprocessFlags.STDERR_SILENCE)
+
+    def test_download_links_cannot_launch_from_other_pages_or_automatic_navigation(self):
+        web = self.module
+        base = web.GARRETT_DOWNLOADS
+        other = "https://gary23w.github.io/other/"
+        for case in (dict(gesture=False), dict(redirect=True), dict(scripted=True), dict(enabled=False),
+                     dict(release=False), dict(button=2), dict(popup=True), dict(local=True),
+                     dict(managed=True), dict(active=False), dict(method="POST"), dict(status=404),
+                     dict(reading=True), dict(uid=0, euid=0), dict(euid=0), dict(age=2_000_001),
+                     dict(source=other), dict(document=other), dict(source=base + "?upgrade=other"),
+                     dict(source=base.replace("https:", "http:")), dict(source=base.replace(".io/", ".io.example/")),
+                     dict(source=base.replace("https://", "https://name@")),
+                     dict(link=base + "meshtor.html?url=other"), dict(link=base + "?upgrade=meshtor"),
+                     dict(link=web.GARRETT_UPGRADES[0], target=web.GARRETT_UPGRADES[1])):
+            with self.subTest(**case):
+                self.click_download(**case)
+                web.Gio.Subprocess.new.assert_not_called()
+
     def test_window_polls_once_and_never_reuses_a_late_permission(self):
         with patch.object(self.module, "ThreadPoolExecutor") as pool:
             gate = self.module.WindowGate()

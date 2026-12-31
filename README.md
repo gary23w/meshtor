@@ -417,6 +417,14 @@ For two side-by-side live VMs on Linux or WSLg, install QEMU with GTK support, `
 
 Use `-nic none` in place of the networking option for an offline trial. To try the installer, add a **new, empty** virtual disk to this example. Run `qemu-img create -f qcow2 meshtor-test.qcow2 24G` in a fresh directory and add `-drive file=meshtor-test.qcow2,format=qcow2,if=virtio` to QEMU. Select the installer from the ISO. After setup powers off, remove the `-cdrom` argument and change `-boot d` to `-boot c`. Keep the same virtual disk. Physical storage and Wi-Fi hardware remain untested.
 
+### Updating Agent Garrett
+
+In a regular **MeshTor Web** tab, open [Agent Garrett downloads](https://gary23w.github.io/agent-garrett/) and click **Upgrade Garrett on MeshTor OS**. You can also use **Upgrade Agent Garrett** in the MeshTor OS section. Wait for **Done**. An open app can finish its work. The launcher uses the updated version the next time you open Garrett.
+
+The original 0.6.0 ISO predates the button. On an encrypted installation from that image, the owner can [enable upgrades once](https://gary23w.github.io/agent-garrett/meshtor.html#setup). The setup package checks for the original browser and launcher before adding support. Restart MeshTor Web afterward. Builds that already include this updater need no setup.
+
+Each upgrade uses the signed Agent Garrett APT repository through MeshTor and checks the new executable before switching versions. The app files live under `~/.local/share/meshtor/garrett` for each Linux user. The existing profile, proxy settings and desktop permissions stay in effect. Updates in a live session last until shutdown. This updates only Agent Garrett.
+
 ### Updating a system
 
 **Moving to MeshTor OS 0.6.0** requires new boot media. There is no in-place OS upgrade. The browser, portal and gateway ship together. Copying the browser alone leaves it without its private connection service.

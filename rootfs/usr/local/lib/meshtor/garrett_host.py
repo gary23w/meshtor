@@ -8,8 +8,9 @@ import tempfile
 LIB = Path(__file__).resolve().parent
 sys.path.insert(0, str(LIB))
 from garrett_account import PORT
+from garrett_update import program
 
-PROGRAM = "/opt/agent-garrett/bin/agent-garrett"
+PROGRAM = program()
 
 
 def environment(profile, channel=None):
@@ -191,7 +192,10 @@ def start(profile):
                 state["temp"] = temporary
                 channel = Path(temporary.name) / "desktop"
                 state["channel"] = Session(channel, Editor(channel) if edit.get_active() else None)
-            command = [PROGRAM, "--local"] if source == local else [PROGRAM]
+            # The launcher may already have been open when an upgrade finished.
+            command = [program()]
+            if source == local:
+                command.append("--local")
             state["app"] = subprocess.Popen(command, env=environment(profile, channel),
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except (OSError, ValueError, KeyError):

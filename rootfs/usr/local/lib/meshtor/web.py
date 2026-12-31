@@ -35,6 +35,14 @@ def start_sites():
 # search shell can finish loading without ever rendering search results.
 SEARCH_PAGE = start_sites()["DuckDuckGo"]
 
+GARRETT_DOWNLOADS = "https://gary23w.github.io/agent-garrett/"
+GARRETT_PAGES = (GARRETT_DOWNLOADS, GARRETT_DOWNLOADS + "?upgrade=meshtor")
+GARRETT_UPGRADES = (GARRETT_PAGES[1] + "#meshtor", GARRETT_DOWNLOADS + "meshtor.html")
+
+
+def downloads_page(uri):
+    return bool(uri) and uri.partition("#")[0] in GARRETT_PAGES
+
 
 def navigation_address(text):
     """Upgrade the old built-in bookmark and search URLs, preserving exact query bytes."""
@@ -239,6 +247,7 @@ class Browser:
         self.site = None
         self.zoom_level = 1.0
         self.scope = self.owner = self.watch = self.pending = None
+        self.upgrade_link = self.upgrade_click = None
         self.preparing = None
         self.scripts = False
         # Normal sites start in compatibility mode. The assistant's read-only
@@ -582,6 +591,9 @@ class Browser:
         if not local:
             view.get_settings().set_auto_load_images(self.images and not self.reading)
             view.connect("context-menu", self.context_menu)
+            if self.scope == ("https", "gary23w.github.io") and not (self.tabs and self.tabs.managed):
+                view.connect("mouse-target-changed", self.upgrade_target)
+                view.connect("button-release-event", self.upgrade_release)
         view.set_zoom_level(self.zoom_level)
         controller = view.get_find_controller()
         controller.connect("found-text", self.found)
@@ -804,6 +816,46 @@ class Browser:
             self.tell("Tor is still connecting. Press Enter in the address bar to try again.")
         return False
 
+    def upgrade_target(self, view, hit, _modifiers):
+        if view == self.site:
+            uri = hit.get_link_uri() if hit.context_is_link() else None
+            self.upgrade_link = uri if uri in GARRETT_UPGRADES else None
+
+    def upgrade_release(self, view, event):
+        # A navigation gesture alone can be inherited by page scripts. Match the
+        # native pointer event and the link WebKit hit before navigation, once.
+        self.upgrade_click = None
+        if (self.upgrade_link and event.button == 1 and view == self.site and self.enabled
+                and not self.reading and downloads_page(view.get_uri())):
+            resource = view.get_main_resource()
+            if resource and downloads_page(resource.get_uri()):
+                response = resource.get_response()
+                if response and response.get_status_code() == 200:
+                    self.upgrade_click = (self.upgrade_link, GLib.get_monotonic_time())
+        return False
+
+    def upgrade_requested(self, view, action, request, kind):
+        click, self.upgrade_click = self.upgrade_click, None
+        return (click is not None and self.enabled and not self.closed and not self.reading
+                and view == self.site and self.scope == ("https", "gary23w.github.io")
+                and (not self.tabs or (not self.tabs.managed and self.tabs.current() == self))
+                and kind == WK.PolicyDecisionType.NAVIGATION_ACTION
+                and action.get_navigation_type() == WK.NavigationType.LINK_CLICKED
+                and action.is_user_gesture() and not action.is_redirect()
+                and action.get_mouse_button() == 1 and request.get_http_method() == "GET"
+                and request.get_uri() == click[0] and click[0] in GARRETT_UPGRADES
+                and 0 <= GLib.get_monotonic_time() - click[1] <= 2_000_000
+                and os.getuid() == os.geteuid() != 0)
+
+    def upgrade_garrett(self):
+        # No shell, browser arguments, URI, or site-supplied package location.
+        try:
+            Gio.Subprocess.new(
+                ["/usr/bin/python3", "-I", "-B", "/usr/local/lib/meshtor/garrett_update.py"],
+                Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)
+        except GLib.Error:
+            self.tell("Could not open the Agent Garrett updater.")
+
     def decide(self, view, decision, kind, local):
         if not local and view != self.site:
             decision.ignore()
@@ -827,6 +879,10 @@ class Browser:
                 decision.use()
             else:
                 decision.ignore()
+            return True
+        if self.upgrade_requested(view, action, request, kind):
+            decision.ignore()
+            self.upgrade_garrett()
             return True
         if not popup and self.enabled and self.scripts and self.third_party and verification_frame(uri):
             # The CSP admits this exact frame. The response guard prevents it
@@ -1012,6 +1068,7 @@ class Browser:
             old, self.site = self.site, None
             old.stop_loading()
             old.destroy()
+        self.upgrade_link = self.upgrade_click = None
         self.scripts, self.scope, self.requested = False, None, None
         self.submitted_get = self.retry_route = False
 
@@ -1113,6 +1170,7 @@ class Browser:
                 self.tell()
             if view == self.site:
                 if event == WK.LoadEvent.STARTED:
+                    self.upgrade_link = self.upgrade_click = None
                     self.link_list = (None, None, [])
                 if event in (WK.LoadEvent.REDIRECTED, WK.LoadEvent.COMMITTED):
                     self.submitted_get = False
@@ -1311,6 +1369,7 @@ class WebTabs:
     def switched(self, book, box, index):
         previous = self.current()
         if previous:
+            previous.upgrade_click = None
             previous.timing.popdown()
             previous.options.popdown()
 
