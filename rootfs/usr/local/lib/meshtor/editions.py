@@ -282,13 +282,20 @@ class Edition:
                 continue
             if now - self.response.get(peer, (0, start))[1] < max(.75, first):
                 continue
-            batch = {j: job for j, job in self.pending.items() if job[0] == peer}
-            if len(batch) > 8 or any(self.attempts.get(j, 0) != 1 for j in batch):
-                continue
-            self.rescued = True
-            self.late = batch
-            self.cancel(peer, now + 6)
-            return
+            if self.rescue(peer, now):
+                return
+
+    def rescue(self, peer, now):
+        batch = {j: job for j, job in self.pending.items() if job[0] == peer}
+        if len(batch) > 8 or any(self.attempts.get(j, 0) != 1 for j in batch):
+            return False
+        self.rescued = True
+        self.late = batch
+        self.cancel(peer, now + 6)
+        return True
+
+    def seconds(self, peer, now):
+        return self.speeds.get(peer, 1.5)
 
     def schedule(self, available, missing, now):
         return available[:1 if len(self.meta["hashes"]) <= 4 else 3]
@@ -338,7 +345,7 @@ class Edition:
                 if not missing or space <= 0:
                     return
                 if (turn and peer != providers[0]
-                        and self.speeds.get(peer, 1.5) > 2 * self.speeds.get(providers[0], 1.5)):
+                        and self.seconds(peer, now) > 2 * self.seconds(providers[0], now)):
                     continue
                 count = self.allowance(peer, now, min(space, 4, len(missing)))
                 if not count:

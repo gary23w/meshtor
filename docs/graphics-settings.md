@@ -13,6 +13,10 @@ Open **Home → Settings**. Choose **Display** to change what your screen shows,
 3. Choose **Keep changes** within 15 seconds. **Revert** restores the previous mode immediately. If the screen goes blank, wait for automatic rollback.
 4. To return to automatic settings at next sign-in, use **Forget saved modes**. If a saved mode causes trouble at startup, boot **Safe graphics**.
 
+Check **Preview** against the confirmation dialog. Both show the mode being tested. In this example, the desktop stays at 4:3 and the extra width becomes side margins. The [single-window VirGL launcher](build.md#trying-a-build) handles this on the host. Other viewers have their own scaling controls.
+
+![Loom shows a 4:3 preview centered in a wide VM window](loom-display-fit.png)
+
 The [desktop startup code](../rootfs/usr/local/bin/live-desktop) checks display settings before starting Home and the taskbar. [Automatic selection](../rootfs/usr/local/lib/meshtor/rendering.py) keeps the native panel resolution and uses advertised refresh rates. It leaves multi-display layouts alone. Only the VirtIO `Virtual-1` display gets a synthetic 1280 × 800 timing. A live session discards changes at shutdown.
 
 ## Check which renderer is active
@@ -28,7 +32,7 @@ The [desktop startup code](../rootfs/usr/local/bin/live-desktop) checks display 
 | Trails while dragging windows | Try **Window buffering**. Start with **Automatic**. This setting applies immediately. |
 | Stuttering while typing | Run [Rain](graphics.md) alongside Terminal. Compare frame times with the same window size before and after each change. |
 
-On accelerated VirtIO, **Automatic** keeps a copy of Home for quick redraws when another window moves away. Other apps avoid that extra copy. Web draws the local Internets dashboard in software on VirtIO. Websites remain eligible for GPU compositing when enabled. This keeps the dashboard from competing with other apps for GPU time when it is covered.
+On accelerated VirtIO, **Automatic** keeps copies of Home and Tools so switching back to them takes less redraw work. Web draws the local Internets dashboard in software on VirtIO. Websites remain eligible for GPU compositing when enabled. This keeps the dashboard from competing with other apps for GPU time when it is covered.
 
 `rain --minute` targets 120 frames per second. `rain --target 200 --minute` requests a five-millisecond frame budget. The benchmark leaves your display refresh rate alone. A virtual machine can draw more frames than its host window shows.
 

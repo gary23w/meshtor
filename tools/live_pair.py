@@ -7,6 +7,7 @@ import ctypes as c
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -149,8 +150,26 @@ def audio_backend(env):
     return None
 
 
+def fit_display(env, directory):
+    """Build a GTK 3 module in the private session directory, for QEMU alone."""
+    source = Path(__file__).resolve().parent / "qemu" / "fit.c"
+    module = Path(directory) / "meshtor-fit.so"
+    try:
+        flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "gobject-2.0"],
+                                        env=env, text=True, timeout=5, stderr=subprocess.PIPE)
+        subprocess.run(["cc", "-shared", "-O2", "-fPIC", str(source), "-o", str(module),
+                        *shlex.split(flags), "-l:libgtk-3.so.0"], check=True, timeout=15,
+                       env=env, stderr=subprocess.PIPE)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        print("Using native QEMU sizing. Install gcc, pkg-config and libglib2.0-dev for "
+              "proportional resizing with GTK 3.", file=sys.stderr, flush=True)
+        return env, False
+    modules = os.pathsep.join(filter(None, [env.get("GTK_MODULES"), str(module)]))
+    return dict(env, GTK_MODULES=modules), True
+
+
 def command(iso, number, single=False, *, virgl=False, clipboard=None, offline=False, memory_mib=DEFAULT_MEMORY_MIB,
-            audio=None, early_fences=False):
+            audio=None, early_fences=False, fit=False):
     # Host GL presentation and guest 3D must agree. Keep the 2D backend
     # available for WSLg and other hosts where the GL bridge adds latency.
     gpu = "virtio-vga-gl,early-fences=on" if early_fences else "virtio-vga-gl"
@@ -184,7 +203,7 @@ def command(iso, number, single=False, *, virgl=False, clipboard=None, offline=F
     return ["qemu-system-x86_64", "-name", f"MeshTor OS - Live {number}",
             "-machine", "q35", "-enable-kvm", "-cpu", "host", "-m", str(memory_mib),
             "-smp", str(cpus), *graphics,
-            "-display", f"gtk,zoom-to-fit={'off' if single else 'on'},gl={'on' if virgl else 'off'},grab-on-hover=off",
+            "-display", f"gtk,zoom-to-fit={'on' if fit or not single else 'off'},gl={'on' if virgl else 'off'},grab-on-hover=off",
             "-device", "virtio-keyboard-pci", "-device", "virtio-tablet-pci", *media,
             *network, *extra,
             "-no-reboot", "-monitor", "none", "-serial", "none"]
@@ -242,9 +261,8 @@ def arrange(pids):
                 xid = window(i + 1, pid)
                 if xid:
                     if len(pids) == 1:
-                        # With zoom-to-fit off, resizing the 720×400 console
-                        # compounds the scale across boot mode changes. Only
-                        # position it. Let QEMU use the guest's native size.
+                        # The GTK module sets its own initial size. Leave
+                        # the native fallback alone during boot mode changes.
                         move(display, xid, x + max(0, (width-1280)//2),
                              y + max(0, (height-854)//2))
                     else:
@@ -302,12 +320,13 @@ def main():
     print("Display", "VirGL" if virgl else "VirtIO 2D", flush=True)
     with boot_media(args.iso.resolve()) as media, tempfile.TemporaryDirectory(prefix="mt-ui-", dir="/tmp") as ui:
         port = str(Path(ui) / "clipboard") if args.clipboard else None
+        guest_env, fit = fit_display(env, ui) if args.single and virgl else (env, False)
         # The media and socket paths are absolute. Keep QEMU's working
         # directory off the Windows file bridge along with the staged ISO.
         guests = [subprocess.Popen(command(media, i, args.single, virgl=virgl, audio=audio,
-                                           early_fences=args.early_fences,
+                                           early_fences=args.early_fences, fit=fit,
                                            clipboard=port, offline=args.offline, memory_mib=args.memory_mib),
-                                    cwd=ui, env=env)
+                                    cwd=ui, env=guest_env)
                   for i in ((1,) if args.single else (1, 2))]
         print("Linux QEMU PIDs", *(p.pid for p in guests), flush=True)
         if port:

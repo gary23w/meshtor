@@ -27,6 +27,8 @@ class Stream:
         self.peers = set()
         self.capable = set()
         self.relays = set()
+        self.link_costs = {}
+        self.web_busy = False
         self.ready = False
         try:
             self.sock.settimeout(1)
@@ -55,6 +57,15 @@ class Stream:
                 self.peers = {peer for peer, _, _ in pairs}
                 self.capable = {peer for peer, _, flag in pairs if flag in ("1", "2")}
                 self.relays = {peer for peer, _, flag in pairs if flag == "2"}
+                # A complete, optional snapshot from the local FIND socket.
+                # Older daemons omit it. Never carry samples across disconnects.
+                self.link_costs = {}
+                self.web_busy = len(fields) == 4 and fields[3] == "reduced"
+                if len(fields) >= 3:
+                    for item in fields[2].split():
+                        peer, _, ms = item.partition(":")
+                        if peer in self.capable and re.fullmatch("[0-9]{1,5}", ms):
+                            self.link_costs[peer] = int(ms) / 1000 or float("inf")
             elif fields[0] == "IN":
                 yield fields[1:]
             elif fields[0] in ("PRIVATE", "INVALID"):
@@ -118,13 +129,14 @@ class Hub:
 
     def routes(self):
         doc = self.effective_doc()
-        scope = (self.generation, self.web(), tuple(sorted(doc["pages"])) if doc else ())
+        mode = "global" if self.mode == self.active == "global" else "web"
+        route = mode + "@" + self.generation if self.web() else "closed"
+        scope = (self.generation, self.web(), tuple(sorted(doc["pages"])) if doc else (), mode)
         if self.zone and self.current_zone == scope:
             return
         try:
             if not self.zone:
                 self.zone = Stream(self.control, "ZONE")
-            route = "web@" + self.generation if self.web() else "closed"
             names = [pages.HOME, *scope[2]] if doc else []
             self.zone.sock.sendall((" ".join([route, *names]) + "\n").encode())
             if self.zone.sock.recv(3, socket.MSG_WAITALL) != b"OK\n":

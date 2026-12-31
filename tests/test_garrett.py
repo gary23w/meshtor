@@ -71,6 +71,8 @@ class Profile(unittest.TestCase):
         base = account.ORIGIN + account.AUTHORIZE + "?"
         state = account.consent(base + urlencode(opts))
         self.assertEqual(state, opts["state"])
+        self.assertEqual(account.private_login(base + urlencode(opts)), account.JOIN + "/private?" +
+                         urlencode({"return_to": account.AUTHORIZE + "?" + urlencode(opts)}))
         suffix = "?state=" + state + "&code=example-value"
         issued = suffix + "&" + urlencode({"iss": account.ISSUER})
         self.assertEqual(account.callback(account.RETURN + issued, state), account.PATH + suffix)
@@ -128,6 +130,13 @@ class Profile(unittest.TestCase):
     def test_create_account_uses_default_login(self):
         self.assertEqual(account.JOIN, "https://agent.garrettstimpson.ca/login")
         self.assertIsNone(account.consent(account.JOIN))
+        self.assertEqual(account.private_login(account.JOIN), account.JOIN + "/private")
+        self.assertIsNone(account.private_login("https://example.org/login"))
+        self.assertIsNone(account.private_login(account.JOIN + "?return_to=https://example.org"))
+        self.assertIn("sign-in key only", account.page_message(account.HOST, 200, "keys"))
+        self.assertIn("Discard unconfirmed", account.failure_hint(account.JOIN + "/private", 400))
+        self.assertIn("eight-digit", account.failure_hint(account.ORIGIN + "/auth/email/confirm", 400))
+        self.assertNotIn("eight-digit", account.failure_hint("https://example.org/auth/email/confirm", 400))
 
     def test_account_view_accepts_provider_styles_only_with_isolated_settings(self):
         for host in (account.HOST, account.DASH):

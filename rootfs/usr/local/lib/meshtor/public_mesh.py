@@ -32,14 +32,26 @@ class Bucket:
         return True
 
 
-def branches(peers, seed, budget, preferred=()):
+def branches(peers, seed, budget, preferred=(), costs=None):
     """Spend one credit per edge. Divide the remainder, never copy it."""
     if not peers or not budget:
         return []
+    costs = costs or {}
+    # Preserve a working reverse path for replies. For new branches use
+    # the best local link first. Spread the second branch across similarly
+    # responsive neighbors so small latency differences don't isolate a group.
+    ready = {p for p in peers if costs.get(p) != float("inf")}
+    peers = ready or peers
     choices = [p for p in preferred if p in peers]
-    if len(choices) < 2:
-        choices += sorted(peers.difference(choices),
-                          key=lambda p: hashlib.blake2s(seed + p.encode()).digest())
+    if len(choices) < min(2, budget):
+        ranked = sorted(peers.difference(choices),
+                        key=lambda p: hashlib.blake2s(seed + p.encode()).digest())
+        while ranked and len(choices) < min(2, budget):
+            best = min(costs.get(p, 1.5) for p in ranked)
+            cutoff = best if not choices else best + max(.05, best * .20)
+            pick = next(p for p in ranked if costs.get(p, 1.5) <= cutoff)
+            choices.append(pick)
+            ranked.remove(pick)
     count = min(2, budget, len(choices))
     share, extra = divmod(budget, count)
     return [(peer, share + int(i < extra) - 1) for i, peer in enumerate(choices[:count])]
@@ -97,7 +109,7 @@ class Relay:
         peers = stream.relays - {peer}
         kind = packet[0]
         credits = LIMITS[kind] if budget is None else budget
-        targets = branches(peers, event, credits, preferred)
+        targets = branches(peers, event, credits, preferred, getattr(stream, "link_costs", None))
         delivered = []
         for target, left in targets:
             raw = wire(["global1", "mesh2", hops + 1, left, packet])

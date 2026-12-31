@@ -1,13 +1,16 @@
 """Exercise the signed transport across real Relay instances without Tor."""
 import json
 from pathlib import Path
+import socket
 import sys
 import unittest
 from collections import deque
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rootfs/usr/local/lib/meshtor"))
 import pages
 from discussions import Discussions, line, post_id
+from hub import Stream
 from public_mesh import Relay, HOPS, MAX_PACKET, MAX_ROUTES, MAX_SEEN, LIMITS, branches
 
 
@@ -150,6 +153,62 @@ class Mesh(unittest.TestCase):
         mid.receive(self.b, child, self.c.packets.pop()[1], 102, 3)
         self.assertEqual(self.b.packets[0][0], "a")
         self.assertNotIn(child, [p for p, _ in self.b.packets])
+
+    def test_find_replaces_local_costs_and_accepts_older_peer_lists(self):
+        server, client = socket.socketpair()
+        self.addCleanup(server.close)
+        self.addCleanup(client.close)
+        with patch("hub.socket.socket"):
+            stream = Stream("", "FIND")
+        stream.sock = client
+        server.sendall(b"PEERS\ta:2 b:1 c:0 d:2\ta:183 b:0 c:15 d:bad other:44\n")
+        self.assertEqual(list(stream.lines()), [])
+        self.assertEqual(stream.relays, {"a", "d"})
+        self.assertEqual(stream.link_costs, {"a": .183, "b": float("inf")})
+        self.assertFalse(stream.web_busy)
+        server.sendall(b"PEERS\tb:1 d:2\t\treduced\n")
+        self.assertEqual(list(stream.lines()), [])
+        self.assertTrue(stream.web_busy)
+        self.assertFalse(stream.link_costs)
+        server.sendall(b"PEERS\tb:1 d:2\tb:122 d:42\n")
+        self.assertEqual(list(stream.lines()), [])
+        self.assertFalse(stream.web_busy)
+        self.assertEqual(stream.link_costs, {"b": .122, "d": .042})
+        server.sendall(b"PEERS\tb:1 d:2\tb:75\treduced\n")
+        self.assertEqual(list(stream.lines()), [])
+        self.assertTrue(stream.web_busy)
+        self.assertEqual(stream.link_costs, {"b": .075})
+        server.sendall(b"PEERS\tb:1 d:2\n")
+        self.assertEqual(list(stream.lines()), [])
+        self.assertFalse(stream.web_busy)
+        self.assertFalse(stream.link_costs)
+        self.assertEqual(stream.relays, {"d"})
+
+    def test_relay_switches_on_quality_without_spending_extra_credits(self):
+        wire = Wire("fast", "other", "slow", "stuck")
+        wire.link_costs = {"fast": .13, "other": .49, "slow": .94, "stuck": float("inf")}
+        self.origin.publish(wire, "owner", self.question, 100, 1)
+        self.assertEqual([p for p, _ in wire.packets], ["fast", "other"])
+        self.assertEqual(sum(1 + json.loads(raw)[3] for _, raw in wire.packets), LIMITS["post"])
+        wire.packets.clear()
+        wire.link_costs.update(fast=float("inf"), slow=.16)
+        self.origin.advertise(wire, self.site, 101, 2)
+        self.assertEqual([p for p, _ in wire.packets], ["slow", "other"])
+        # A reply still needs a working path back to the parent.
+        self.assertEqual(branches(wire.peers, b"x", 1, ("other",), wire.link_costs), [("other", 0)])
+        self.assertEqual(branches(wire.peers, b"x", 1, ("fast",), wire.link_costs), [("slow", 0)])
+        wire.link_costs["fast"] = .05
+        self.assertEqual(branches(wire.peers, b"x", 1, costs=wire.link_costs), [("fast", 0)])
+
+    def test_secondary_branch_spreads_work_without_losing_best_path(self):
+        costs = {"primary": .1, "a": .3, "b": .34, "slow": .9}
+        seen = set()
+        for i in range(32):
+            first, other = branches(set(costs), bytes([i]), 7, costs=costs)
+            self.assertEqual(first, ("primary", 3))
+            self.assertEqual(other[1], 2)
+            seen.add(other[0])
+        self.assertEqual(seen, {"a", "b"})
 
     def test_burst_sender_quotas_bounded_state_and_recovery(self):
         for i in range(100):

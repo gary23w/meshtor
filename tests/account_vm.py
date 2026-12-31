@@ -240,6 +240,71 @@ def blank_fixture():
     assert states == ["blank"]
 
 
+def key_fixture():
+    """Exercise native copy and paste against synthetic keys. No network or form submission."""
+    for account_view in (True, False):
+        window = web.Gtk.Window(title="Disposable editing test")
+        frame = web.Gtk.Box(orientation=web.Gtk.Orientation.VERTICAL)
+        window.add(frame)
+        controls = web.PrivateKeys(frame)
+        view = web.make_view(False, "socks5://127.0.0.1:1", True,
+                             account=account.HOST if account_view else None)
+        controls.attach(view)
+        frame.pack_start(view, True, True, 0)
+        window.show_all()
+        window.present()
+        clip = view.get_clipboard(web.Gdk.SELECTION_CLIPBOARD)
+        clip.set_text("disposable", -1)
+        html = """<!doctype html><meta http-equiv="Content-Security-Policy" content="script-src 'none'">
+            <style>code {display:block;user-select:all;white-space:pre-wrap}</style>
+            <code id="new-key">sample-sign-only</code><code id="new-recovery">sample-recovery-only</code>
+            <input type="password" id="confirm-key">"""
+        uri = account.JOIN + "/private"
+        view.load_html(html, uri)
+        actions = controls.row.get_children()
+        stage = 0
+        start = time.monotonic()
+
+        def verify(current, result):
+            nonlocal stage
+            if current.evaluate_javascript_finish(result).to_boolean():
+                stage = 4
+                current.load_html("<p>Left setup</p>", account.JOIN)
+            else:
+                stage = 2
+
+        def check():
+            nonlocal stage
+            if time.monotonic() - start > 10:
+                web.Gtk.main_quit()
+                return False
+            if stage == 0 and controls.row.get_mapped():
+                actions[1].clicked()
+                stage = 1
+            elif stage == 1 and clip.wait_for_text() == "sample-recovery-only":
+                actions[0].clicked()
+                stage = 2
+            elif stage == 2 and clip.wait_for_text() == "sample-sign-only":
+                actions[2].clicked()
+                stage = 3
+            elif stage == 3:
+                stage = -1
+                view.evaluate_javascript("document.querySelector('#confirm-key').value === 'sample-sign-only'",
+                                         -1, "Fixture", None, None, verify)
+            elif stage == 4 and not view.is_loading() and not controls.row.get_visible():
+                stage = 5
+                web.Gtk.main_quit()
+                return False
+            return True
+
+        web.GLib.timeout_add(160, check)
+        web.Gtk.main()
+        clip.clear()
+        window.destroy()
+        report("account" if account_view else "web", "key-editing", stage)
+        assert stage == 5
+
+
 def test_returns():
     from urllib.parse import urlencode
     params = dict(response_type="code", state="b"*32, code_challenge="a"*43, code_challenge_method="S256")
@@ -311,6 +376,7 @@ def run(env):
 
 
 os.umask(0o077)
+key_fixture()
 test_returns()
 blank_fixture()
 with tempfile.TemporaryDirectory(dir=os.environ["XDG_RUNTIME_DIR"]) as td:

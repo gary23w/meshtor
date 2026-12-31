@@ -64,7 +64,9 @@ def start(profile):
     from garrett_bridge import Session
     from garrett_editor import Editor
     import appearance
+    import feedback
     window = Gtk.Window(title="Agent Garrett")
+    feedback.watch(window)
     window.set_icon_name("agent-garrett")
     window.set_default_size(544, 500)
     window.set_position(Gtk.WindowPosition.CENTER)
@@ -141,7 +143,7 @@ def start(profile):
     buttons = Gtk.Box(name="actions", spacing=10, homogeneous=True)
     shell.pack_end(buttons, False, False, 0)
     local = Gtk.Button(label="Local mode")
-    local.set_tooltip_text("Start Garrett with your own model. No cloud sign-in required.")
+    feedback.hint(local, "Start Garrett with your own model. No cloud sign-in required.")
     buttons.pack_start(local, True, True, 0)
     join = Gtk.Button(label="Create account")
     begin = Gtk.Button(label="Open Garrett", name="start")

@@ -1,6 +1,6 @@
 # MeshTor OS guides
 
-[Download MeshTor OS](../README.md) · [Release notes for 0.6.6](release-0.6.6.md) · [Previous release](release-0.6.5.md)
+[Download MeshTor OS](../README.md) · [Release notes for 0.6.7](release-0.6.7.md) · [Previous release](release-0.6.6.md)
 
 [![Tour the violet and mint Loom desktop](loom-home.png)](desktop.md)
 

@@ -22,8 +22,10 @@ use tokio::{
     sync::{broadcast, mpsc, Semaphore},
     time::{sleep, timeout},
 };
+mod circuits;
 mod gateway;
 mod local;
+mod quality;
 mod social;
 type Client = Arc<TorClient<tor_rtcompat::PreferredRuntime>>;
 const MAX: usize = 8;
@@ -47,6 +49,20 @@ struct Peer {
     bulletins: bool,
     relay: bool,
     degree: usize,
+    quality: quality::Link,
+}
+impl Peer {
+    fn new(onion: String, tx: mpsc::Sender<(bool, String)>, modern: bool) -> Self {
+        Self {
+            onion,
+            tx,
+            modern,
+            bulletins: false,
+            relay: false,
+            degree: TARGET,
+            quality: quality::Link::default(),
+        }
+    }
 }
 type Peers = HashMap<Addr, Peer>;
 struct Network {
@@ -93,8 +109,34 @@ impl Network {
         );
         entries
     }
+    // At the normal Global target, make room for one more outbound
+    // introduction if a link degrades. Keep the old link for addressed
+    // traffic and still reserve the other slots for inbound peers.
+    fn discovery_count(&self, peers: &Peers) -> usize {
+        if !self.private && peers.len() == TARGET && peers.values().any(|p| p.quality.weak) {
+            TARGET - 1
+        } else {
+            peers.len()
+        }
+    }
     fn seeking(&self) -> bool {
-        self.count() < if self.private { MAX } else { TARGET }
+        self.discovery_count(&self.peers.lock().unwrap()) < if self.private { MAX } else { TARGET }
+    }
+    fn measure<T>(&self, id: Addr, update: impl FnOnce(&mut quality::Link) -> T) -> T {
+        let mut peers = self.peers.lock().unwrap();
+        // Only the owning attach task updates a link, until it removes it.
+        let quality = &mut peers.get_mut(&id).unwrap().quality;
+        let weak = quality.weak;
+        let result = update(quality);
+        if weak != quality.weak {
+            self.changes.send_if_modified(|count| {
+                let next = self.discovery_count(&peers);
+                let changed = *count != next;
+                *count = next;
+                changed
+            });
+        }
+        result
     }
     fn reverse_hints(&self, hints: Vec<(Addr, String)>) {
         if self.private || !self.seeking() {
@@ -126,7 +168,7 @@ impl Network {
         }
         let pivot = OsRng.next_u32() as usize % candidates.len();
         candidates.rotate_left(pivot);
-        candidates.sort_by_key(|(_, p)| p.degree);
+        candidates.sort_by_key(|(_, p)| (p.quality.weak, p.degree));
         let mut entries = vec![(self.id.addr(), self.onion.clone())];
         entries.extend(
             candidates
@@ -199,22 +241,13 @@ impl Network {
                 }
         );
         let (tx, mut rx) = mpsc::channel::<(bool, String)>(24);
+        let (control, mut signals) = mpsc::channel(2);
         let mut changed = self.changes.subscribe();
         {
             let mut peers = self.peers.lock().unwrap();
             ensure!(peers.len() < MAX && !peers.contains_key(&peer));
-            peers.insert(
-                peer,
-                Peer {
-                    onion: intro[0].1.clone(),
-                    tx,
-                    modern: self.private,
-                    bulletins: false,
-                    relay: false,
-                    degree: TARGET,
-                },
-            );
-            self.changes.send_replace(peers.len());
+            peers.insert(peer, Peer::new(intro[0].1.clone(), tx, self.private));
+            self.changes.send_replace(self.discovery_count(&peers));
             changed.borrow_and_update();
         }
         let (mut read, mut write) = link.split();
@@ -231,7 +264,7 @@ impl Network {
             if !me.private {
                 // Legacy clients silently ignore unknown control prefixes.
                 // Never send a larger frame before the other end opts in.
-                for capability in [&b"\x002"[..], b"\x00M2", b"\x00G2"] {
+                for capability in [&b"\x002"[..], b"\x00M2", b"\x00G2", quality::HELLO] {
                     let mut body = vec![packet::CHAT];
                     body.extend(capability);
                     let hello = packet::build_ipv6(me.id.addr(), peer, &body);
@@ -245,12 +278,43 @@ impl Network {
             }
             let mut tick = tokio::time::interval(Duration::from_secs(45));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut probes = tokio::time::interval(quality::INTERVAL);
+            let mut probing = false;
+            let mut active = false;
             // Coalesce bursts of new peers. A fresh authenticated directory
             // reaches existing neighbors without delaying chat or the heartbeat.
             let mut update = None;
             let mut followup = false;
             loop {
                 let (t, data) = tokio::select! {
+                    Some(signal) = signals.recv(), if !me.private => {
+                        match signal {
+                            quality::Control::Ready => {
+                                probing = true;
+                                continue;
+                            }
+                            quality::Control::Echo(token) => {
+                                let mut frame = vec![quality::PONG];
+                                frame.extend(token);
+                                (FrameType::Keepalive,frame)
+                            }
+                        }
+                    }
+                    _ = probes.tick(), if probing => {
+                        let result = me.measure(peer, |link| link.probe(tokio::time::Instant::now(), active));
+                        // Start the next interval from the actual send time.
+                        // A late wakeup must not shorten the next interval.
+                        probes.reset();
+                        active = false;
+                        let token = match result {
+                            Ok(Some(token)) => token,
+                            Ok(None) => continue,
+                            Err(_) => break,
+                        };
+                        let mut frame = vec![quality::PING];
+                        frame.extend(token);
+                        (FrameType::Keepalive,frame)
+                    }
                     _=changed.changed(), if me.c.is_some() && update.is_none() => {
                         update = Some(tokio::time::Instant::now()+Duration::from_millis(250));
                         followup = false;
@@ -279,6 +343,7 @@ impl Network {
                         let mut b=vec![packet::CHAT];
                         if direct{b.extend([0,b'D'])}
                         let Some(content) = social::wire_message(&line) else {continue};
+                        active = true;
                         b.extend_from_slice(&content);
                         (FrameType::Data,packet::build_ipv6(me.id.addr(),peer,&b))
                     }
@@ -295,6 +360,8 @@ impl Network {
             let mut tried_reverse = false;
             let burst = if self.private { 128 } else { 16 };
             let mut budget = burst;
+            let mut negotiated = false;
+            let mut controls = 6;
             let mut bulk = social::BULK_BURST;
             let mut relays = social::RELAY_BURST;
             let mut since = std::time::Instant::now();
@@ -317,6 +384,7 @@ impl Network {
                 };
                 if since.elapsed() >= Duration::from_secs(5) {
                     budget = burst;
+                    controls = 6;
                     bulk = social::BULK_BURST;
                     relays = social::RELAY_BURST;
                     since = std::time::Instant::now();
@@ -327,7 +395,12 @@ impl Network {
                 // A busy file transfer must not spend the public feed's
                 // allowance, or vice versa. The hub applies tighter limits.
                 let relay = bulletin && b[43..].starts_with(social::RELAY_PREFIX);
-                let remaining = if relay {
+                let remaining = if !self.private
+                    && (t == FrameType::Keepalive
+                        || (t == FrameType::Data && b.get(41..) == Some(quality::HELLO)))
+                {
+                    &mut controls
+                } else if relay {
                     &mut relays
                 } else if bulletin {
                     &mut bulk
@@ -339,6 +412,20 @@ impl Network {
                 }
                 *remaining -= 1;
                 match t {
+                    FrameType::Keepalive if negotiated && b.len() == 9 => {
+                        let token = b[1..].try_into().unwrap();
+                        match b[0] {
+                            quality::PING => {
+                                let _ = control.try_send(quality::Control::Echo(token));
+                            }
+                            quality::PONG => {
+                                self.measure(peer, |link| {
+                                    link.reply(token, tokio::time::Instant::now())
+                                });
+                            }
+                            _ => break,
+                        }
+                    }
                     FrameType::PeerDirectory if b.len() <= 1024 => {
                         let directory = packet::decode_directory(&b);
                         if !self.private {
@@ -388,6 +475,13 @@ impl Network {
                             || b[40] != packet::CHAT
                         {
                             break;
+                        }
+                        if !self.private && &b[41..] == quality::HELLO {
+                            if !negotiated {
+                                negotiated = true;
+                                let _ = control.try_send(quality::Control::Ready);
+                            }
+                            continue;
                         }
                         if !self.private && &b[41..] == b"\x002" {
                             if let Some(p) = self.peers.lock().unwrap().get_mut(&peer) {
@@ -452,12 +546,12 @@ impl Network {
         tokio::select! {_=writer=>(),_=reader=>()}
         let mut peers = self.peers.lock().unwrap();
         peers.remove(&peer);
-        self.changes.send_replace(peers.len());
+        self.changes.send_replace(self.discovery_count(&peers));
         Ok(())
     }
     fn redundant_dial(&self, expected: Option<Addr>, name: &str) -> bool {
         let peers = self.peers.lock().unwrap();
-        peers.len() >= TARGET
+        self.discovery_count(&peers) >= TARGET
             || expected.is_some_and(|id| peers.contains_key(&id))
             || peers.values().any(|peer| peer.onion == name)
     }
@@ -531,7 +625,7 @@ async fn control(n: Arc<Network>, socket: &str) -> Result<()> {
                 return;
             }
             if &msg == b"ZONE\n" {
-                let _ = gateway::register(sock, n.c.clone()).await;
+                let _ = gateway::register(sock, &n).await;
                 return;
             }
             if n.onion.is_empty() && &msg != b"ROOM\n" {
@@ -1077,9 +1171,62 @@ mod discovery_tests {
             assert_eq!(left.recv().await.unwrap().2, "from b");
             assert_eq!(right.recv().await.unwrap().2, "from a");
             assert_eq!((a.count(), b.count()), (1, 1));
+            let measured = |node: &Network, key| {
+                node.peers.lock().unwrap()[&key]
+                    .quality
+                    .cost(tokio::time::Instant::now(), 0, true)
+                    .is_some_and(|ms| ms > 0)
+            };
+            if private {
+                assert!(!measured(&a, b.id.addr()) && !measured(&b, a.id.addr()));
+            } else {
+                while !measured(&a, b.id.addr()) || !measured(&b, a.id.addr()) {
+                    tokio::task::yield_now().await;
+                }
+            }
+            assert!(left.try_recv().is_err() && right.try_recv().is_err());
         })
         .await
         .unwrap();
+    }
+
+    #[test]
+    fn poor_global_link_wakes_discovery_for_one_spare_without_dropping_peers() {
+        let mut n = local::network(Identity::generate());
+        Arc::get_mut(&mut n).unwrap().private = false;
+        let add = |i| {
+            n.peers.lock().unwrap().insert(
+                [i as u8; 16],
+                Peer::new(format!("{i}.onion"), mpsc::channel(24).0, true),
+            );
+        };
+        for i in 1..=TARGET {
+            add(i);
+        }
+        n.changes.send_replace(TARGET);
+        let mut changes = n.changes.subscribe();
+        let now = tokio::time::Instant::now();
+        let sample = |i, t, duration| {
+            n.measure([i; 16], |link| {
+                let token = link.probe(t, true).unwrap().unwrap();
+                link.reply(token, t + Duration::from_millis(duration));
+            })
+        };
+        sample(1, now, 3300);
+        assert!(!n.seeking() && !changes.has_changed().unwrap());
+        sample(1, now + quality::INTERVAL, 3200);
+        assert!(changes.has_changed().unwrap() && *changes.borrow_and_update() < TARGET);
+        assert!(n.seeking() && !n.redundant_dial(None, "new.onion"));
+        assert!(n.redundant_dial(Some([1; 16]), "new.onion"));
+        assert!(n.redundant_dial(None, "1.onion"));
+        assert_eq!(n.count(), TARGET);
+        sample(1, now + quality::INTERVAL * 2, 400);
+        assert_eq!(*changes.borrow_and_update(), TARGET);
+        assert!(!n.seeking());
+        n.measure([2; 16], |link| link.weak = true);
+        add(TARGET + 1);
+        assert_eq!(n.count(), TARGET + 1);
+        assert!(!n.seeking() && n.redundant_dial(None, "new.onion"));
     }
 
     #[test]
@@ -1088,17 +1235,10 @@ mod discovery_tests {
         assert!(!n.redundant_dial(Some([1; 16]), "new.onion"));
         for i in 1..=TARGET {
             let (tx, _) = mpsc::channel(1);
-            n.peers.lock().unwrap().insert(
-                [i as u8; 16],
-                Peer {
-                    onion: format!("{i}.onion"),
-                    tx,
-                    modern: true,
-                    bulletins: true,
-                    relay: true,
-                    degree: 1,
-                },
-            );
+            n.peers
+                .lock()
+                .unwrap()
+                .insert([i as u8; 16], Peer::new(format!("{i}.onion"), tx, true));
             assert!(n.redundant_dial(Some([1; 16]), "other.onion"));
             assert!(n.redundant_dial(None, "1.onion"));
             assert_eq!(n.redundant_dial(None, "new.onion"), i == TARGET);
@@ -1114,20 +1254,13 @@ mod discovery_tests {
         n.onion = format!("{}.onion", "z".repeat(56));
         for i in 0..MAX {
             let (tx, _) = mpsc::channel(1);
-            n.peers.lock().unwrap().insert(
-                [i as u8; 16],
-                Peer {
-                    onion: format!(
-                        "{}.onion",
-                        ((b'a' + i as u8) as char).to_string().repeat(56)
-                    ),
-                    tx,
-                    modern: true,
-                    bulletins: false,
-                    relay: false,
-                    degree: i + 1,
-                },
+            let name = format!(
+                "{}.onion",
+                ((b'a' + i as u8) as char).to_string().repeat(56)
             );
+            let mut peer = Peer::new(name, tx, true);
+            peer.degree = i + 1;
+            n.peers.lock().unwrap().insert([i as u8; 16], peer);
         }
         assert!(n.handoff([255; 16]).is_none());
         n.private = false;

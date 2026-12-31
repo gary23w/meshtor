@@ -59,8 +59,8 @@ def gtk_css(p):
             background:{p.panel}; color:{p.text}; border:1px solid {p.edge};
             border-radius:2px; box-shadow:none; text-shadow:none; transition:none;
         }}
-        button:hover, menuitem:hover {{background:{p.raised}; color:{p.accent};}}
-        entry:focus, button:hover {{border-color:{p.accent};}}
+        button:hover:not(:backdrop):not(:disabled), menuitem:hover {{background:{p.raised}; color:{p.accent};}}
+        entry:focus, button:hover:not(:backdrop):not(:disabled) {{border-color:{p.accent};}}
         entry selection, check:checked, radio:checked {{
             background:{p.accent}; color:{p.bg}; border-color:{p.accent};
         }}

@@ -10,6 +10,7 @@ from gi.repository import GLib, Gtk, Pango
 
 from desktop import BOOT, DEVICES, INSTALLED, button, column, grid, label, pack, row, style
 import display_modes as modes
+import feedback
 import rendering
 import sound
 
@@ -116,6 +117,16 @@ def timing(mode):
     return f"{float(mode[1]):g} Hz" if float(mode[1]) else "Default"
 
 
+def mode_label(mode):
+    width, height = map(int, dimensions(mode).split(" × "))
+    divisor = math.gcd(width, height)
+    ratio = (f"{width // divisor}:{height // divisor}" if height // divisor <= 32
+             else f"{width / height:.2f}:1")
+    if ratio == "8:5":
+        ratio = "16:10"
+    return f"{dimensions(mode)}  ·  {timing(mode)}  ·  {ratio}"
+
+
 def run(job):
     try:
         return job()
@@ -131,7 +142,7 @@ class DevicePanel:
         self.page = None
         self.tabs = {}
         tabs = [button("Settings", lambda: desk.go("Settings"), "loom-settings-symbolic")]
-        tabs[0].set_tooltip_text("All settings")
+        feedback.hint(tabs[0], "All settings")
         for name, icon, _ in DEVICES:
             tab = button(name, lambda t=name: self.show_page(t), icon)
             self.tabs[name] = tab
@@ -247,7 +258,7 @@ class DevicePanel:
         if active:
             section = card(self.body, "Screen mode")
             output = picker(section, "Display", [s.name for s in active])
-            current = pack(section, label(""))
+            self.current_mode = pack(section, label(""))
             resolution = ResolutionButton(section, self.desk.compact)
             refresh = picker(resolution.controls, "Refresh rate")
             actions = grid(resolution.controls, 2, [
@@ -281,7 +292,7 @@ class DevicePanel:
 
             def selected(*_):
                 item = screen()
-                current.set_text(f"Current   {dimensions(item.current)}  ·  {timing(item.current)}")
+                self.current_mode.set_text(f"Current   {mode_label(item.current)}")
                 preferred.set_sensitive(not safe and bool(item.preferred))
                 resolution.set_sizes(sizes(item))
                 select(item.current)
@@ -332,11 +343,15 @@ class DevicePanel:
                     "reverted": "Previous display mode restored.",
                     "unavailable": "This mode is no longer available. Check the updated list.",
                     "failed": "Could not apply or save that mode. Previous mode restored.",
-                }.get(result, "Could not verify the display. Check the active mode or start in Safe graphics."))
+                }.get(result, "Could not verify the display. Check the active mode or start in Safe graphics."),
+                    refresh=True)
 
         def ready(line):
-            keep = (line == b"ready\n" and self.box == self.desk.content and
-                    self.confirm(name, mode))
+            keep = False
+            if line == b"ready\n" and self.box == self.desk.content:
+                self.current_mode.set_text(f"Preview   {mode_label(mode)}")
+                self.notice.set_text("Keep this mode or revert to the previous display.")
+                keep = self.confirm(name, mode)
 
             def finish():
                 with guard:
@@ -362,7 +377,7 @@ class DevicePanel:
 
         def countdown():
             remaining = math.ceil(end - time.monotonic())
-            dialog.format_secondary_text(f"{name}  ·  {dimensions(mode)}  ·  {timing(mode)}\n"
+            dialog.format_secondary_text(f"{name}  ·  {mode_label(mode)}\n"
                                          f"Reverting in {max(0, remaining)} s.")
             if remaining <= 0:
                 dialog.response(Gtk.ResponseType.CANCEL)
@@ -388,7 +403,7 @@ class DevicePanel:
 
         def found(name):
             adapter.set_text(name or "OpenGL renderer unavailable")
-            adapter.set_tooltip_text(name)
+            feedback.hint(adapter, adapter.get_text())
         # glxinfo creates a GL context. Reuse a successful reading briefly
         # in this process, without exposing adapter names to child apps.
         cached = self.desk.renderer_info
@@ -490,7 +505,7 @@ class SoundControl:
         options = [d.title if names.count(d.title) == 1 else f"{d.id}  ·  {d.title}" for d in group]
         self.picker = picker(self.section, "Default device", options)
         self.picker.get_accessible().set_name(f"Default {title.lower()} device")
-        self.picker.set_tooltip_text(group[0].title)
+        feedback.hint(self.picker, group[0].title)
         line = pack(self.section, row(12))
         pack(line, label("Volume", "caption"))
         self.slider = pack(line, Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1), True)

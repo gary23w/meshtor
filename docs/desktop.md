@@ -38,7 +38,9 @@ Click a taskbar icon to launch an app. Each open window has a tab with its icon 
 
 **Agent Garrett is optional.** Open it from the taskbar. Desktop control and access to dedicated browser tabs are off by default. Enabling them lets the agent read and operate those tabs and manage windows. Editing in Neovim requires a second choice. The app also has local tools with your Linux account’s permissions. Keep personal logins separate. Hosted chat sends prompts and tool results to Garrett and can use credits. Signing in identifies you to the service. [Release 0.6.0 sign-in and local mode](edge-preview.md#agent-garrett)
 
-**Create account** opens [Garrett’s default login page](https://agent.garrettstimpson.ca/login). To connect the desktop app, choose **Open Garrett → Sign in with Agent Garrett**. The same hosted page opens through Tor and keeps the authorization request that returns you to the app. Garrett controls the page’s appearance. Use email in the dedicated window. External sign-in providers require a separate browser. **Restart sign-in** clears the temporary browser session and opens the original request again. It won’t resubmit a form. If the request expires, start again from the app.
+**Create account** opens [Garrett’s default login page](https://agent.garrettstimpson.ca/login). To connect the desktop app, choose **Open Garrett → Sign in with Agent Garrett**. The same hosted page opens through Tor and keeps the authorization request that returns you to the app. Garrett controls the page’s appearance. In 0.6.7, choose email or **Private keys** in that window. The private option opens Garrett’s own key form and keeps the return path to the app. External sign-in providers require a separate browser. **Restart sign-in** clears the temporary browser session and opens the original request again. It won’t resubmit a form. If the request expires, start again from the app.
+
+If you create private keys, use **Copy sign-in key** and **Copy recovery key** to save each one separately. Copy the sign-in key again, then choose **Paste to confirm**. Check the recovery-key acknowledgement only after you’ve saved both keys. Complete setup in the same window before the deadline. Copying puts the key on the guest clipboard. Clear it by copying harmless text, and keep private keys out of screenshots and the host clipboard. If the page reports an expired setup, discard unconfirmed keys and start over.
 
 **Share public text** inside a Tor Internet by choosing **Publish public text**. Other members can choose **Read from peers**, then **Share verified copy**. Providers can see that someone requested a copy. Recipients can keep the text and link. The owner signature identifies the publisher within this Internet. It cannot prove the linked website wrote the text.
 
@@ -62,7 +64,11 @@ The choice stays in `~/.config/meshtor/appearance`. A live session discards it a
 
 Open **Home → Settings** and choose **Display**, **Graphics** or **Sound**. You can also press **Ctrl+K** in Home and search for `resolution`, `gpu` or `volume`.
 
-**Display** lists the active screens and the resolutions and refresh rates each one reports. Choose a screen, resolution and rate, then select **Apply display**. Choose **Keep changes** within 15 seconds. If the picture disappears, wait for the previous mode to return. **Revert** restores it immediately. **Preferred mode** selects the screen’s recommendation for you to try. **Forget saved modes** returns to automatic selection at the next sign-in. If necessary, boot with **Safe graphics** to skip mode changes.
+**Display** lists the active screens and the resolutions and refresh rates each one reports. Choose a screen, resolution and rate, then select **Apply display**. The **Preview** line and confirmation dialog show the new size, refresh rate and aspect ratio. Choose **Keep changes** within 15 seconds. If the picture disappears, wait for the previous mode to return. **Revert** restores it immediately. **Preferred mode** selects the screen’s recommendation for you to try. **Forget saved modes** returns to automatic selection at the next sign-in. If necessary, boot with **Safe graphics** to skip mode changes.
+
+A wide VM window can show margins on either side of a 4:3 desktop. Use the [0.6.7 launcher](build.md#trying-a-build) for proportional resizing in an accelerated QEMU window.
+
+![Loom previewing 1280 × 960 at 60 Hz in a wide QEMU window](loom-display-fit.png)
 
 **Graphics** shows the OpenGL renderer. Turn off **Hardware acceleration** to request software rendering for Garrett, Web and Rain. **GPU compositing in Web** controls Web separately when acceleration is available. Reopen the affected apps after a change. **Window buffering** takes effect while the desktop is running. Leave it on **Automatic** unless you see redraw problems while dragging windows. Try the [Rain benchmark](graphics.md) at 120 or 200 FPS without changing the display rate.
 
@@ -110,6 +116,12 @@ Open **Web** from Home, type `web` in Terminal or follow an HTTP or HTTPS link. 
 Open a video and press **Play**. Web supports H.264 video with AAC audio in MP4, including fragmented MP4 through Media Source Extensions. It also supports WebM with VP8 and Opus.
 
 If playback stays at zero, press **F10** to open **Page**. Check that **JavaScript and media** is on for that site and **Text only** is off. A site that serves video from another domain may need permission to load it. Allow this only if you trust that domain. Playback still depends on the site and connection. Encrypted media requiring a DRM license is disabled. Some subtitles and video streams need additional GStreamer plugins and may not work on this image.
+
+### Back, Forward and Home
+
+In 0.6.7, **Back** and **Forward** use this tab’s history. At the first page Back is disabled. **Alt+Left** and **Alt+Right** use the same controls. **Alt+Home** closes the site, clears this tab’s history and returns to Internets.
+
+When you leave a site, Web closes its Tor route. It holds up to 32 eligible addresses in each direction in memory. Returning across sites opens a new route, so you may need to sign in again. Form submissions, Garrett account pages and addresses with common sign-in tokens are excluded from that list. **New private session**, a change of Internet or closing the tab clears the list.
 
 ### Copy and paste
 

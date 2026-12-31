@@ -21,6 +21,7 @@ class WebStart(unittest.TestCase):
         self.glib = module.GLib
         self.module = module
         b = self.b = module.Browser.__new__(module.Browser)
+        b.history = module.SiteHistory()
         b.initial = b.initial_timer = b.site = b.generation = b.pending = b.requested = None
         for field in ("pool", "cancel", "entry", "spinner", "tell", "style", "drop_site",
                       "update", "portal", "views", "outside"):
@@ -340,6 +341,136 @@ class WebStart(unittest.TestCase):
         self.b.search_terms()
         self.b.submit.assert_not_called()
 
+    def test_hover_help_follows_only_the_active_window(self):
+        feedback = self.module.feedback
+        window = MagicMock()
+        widget, tip = MagicMock(), MagicMock()
+        widget.get_toplevel.return_value = window
+        widget.get_state_flags.return_value = 0
+        feedback.hint(widget, "Refresh (F5)")
+        widget.get_accessible().set_description.assert_called_once_with("Refresh (F5)")
+        popup, menu = MagicMock(), MagicMock()
+        with patch.object(feedback, "Gtk") as gtk, patch.object(feedback, "GLib") as loop, \
+                patch.object(feedback, "Gdk") as gdk, patch.object(feedback, "_expiry", None):
+            gtk.Window = type(window)
+            gtk.StateFlags.ACTIVE = 1
+            popup.get_type_hint.return_value = gdk.WindowTypeHint.TOOLTIP
+            menu.get_type_hint.return_value = gdk.WindowTypeHint.MENU
+            with patch.object(gtk.Window, "list_toplevels", return_value=[popup, menu], create=True):
+                window.is_active.return_value = False
+                self.assertFalse(feedback._query(widget, 1, 2, False, tip))
+                window.is_active.return_value = True
+                widget.is_sensitive.return_value = False
+                self.assertFalse(feedback._query(widget, 1, 2, False, tip))
+                tip.set_text.assert_not_called()
+                widget.is_sensitive.return_value = True
+                self.assertTrue(feedback._query(widget, 1, 2, False, tip))
+                tip.set_text.assert_called_with("Refresh (F5)")
+                feedback.watch(window)
+                handlers = dict(c.args for c in window.connect.call_args_list)
+                self.assertFalse(handlers["focus-out-event"](window, None))
+                loop.source_remove.assert_called_once_with(loop.timeout_add.return_value)
+                popup.hide.assert_called_once()
+                menu.hide.assert_not_called()
+                self.assertTrue(feedback._query(widget, 1, 2, False, tip))
+                self.assertFalse(loop.timeout_add.call_args.args[1]())
+                self.assertEqual(popup.hide.call_count, 2)
+                self.assertIsNone(feedback._expiry)
+
+    def test_back_never_closes_the_site_or_returns_to_internets(self):
+        b = self.b
+        b.enabled = True
+        b.site, b.home, b.open = MagicMock(), MagicMock(), MagicMock()
+        b.site.can_go_back.return_value = False
+        b.site.can_go_forward.return_value = False
+        for field in ("back", "forward", "settings", "badge", "refresh"):
+            setattr(b, field, MagicMock())
+        b.loading = True
+        self.module.Browser.update(b)
+        b.back.set_sensitive.assert_called_with(False)
+        b.forward.set_sensitive.assert_called_with(False)
+        b.previous()
+        b.next_page()
+        b.open.assert_not_called()
+        b.home.assert_not_called()
+        b.history.past.append("https://previous.org/")
+        b.site.can_go_back.return_value = True
+        b.previous()
+        b.site.go_back.assert_called_once()
+        self.assertEqual(len(b.history.past), 1)
+
+    def commit(self, view, uri, method="GET"):
+        decision, item = MagicMock(), MagicMock()
+        decision.get_request().get_http_method.return_value = method
+        decision.get_response().get_uri.return_value = item.get_uri.return_value = uri
+        view.get_back_forward_list().get_current_item.return_value = item
+        self.b.history.received(decision)
+        self.b.history.committed(view)
+        return item
+
+    def test_history_crosses_origins_in_order_without_retaining_a_view(self):
+        b = self.b
+        b.enabled = True
+        b.site = first = MagicMock()
+        b.scope = ("https", "one.org")
+        a = self.commit(first, "https://one.org/a")
+        z = self.commit(first, "https://one.org/z?q=books")
+        first.get_back_forward_list().get_nth_item.side_effect = {-2:None, -1:a, 0:z}.get
+        b.open("https://two.org/")
+        self.assertEqual(list(b.history.past), ["https://one.org/a", "https://one.org/z?q=books"])
+        b.history.release()
+        self.assertFalse(b.history.items)
+        b.site = second = MagicMock()
+        b.open = MagicMock()
+        b.site.can_go_back.return_value = False
+        visit = self.commit(second, "https://two.org/")
+        second.get_back_forward_list().get_nth_item.side_effect = {0:visit}.get
+        b.previous()
+        b.open.assert_called_once_with("https://one.org/z?q=books", travelling=True)
+        self.assertEqual(list(b.history.future), ["https://two.org/"])
+        b.site = None
+        b.next_page()
+        b.open.assert_called_with("https://two.org/", travelling=True)
+        self.assertFalse(b.history.future)
+
+    def test_history_drops_forms_credentials_and_new_branches(self):
+        b = self.b
+        b.site = view = MagicMock()
+        records = [
+            self.commit(view, "https://one.org/page", "POST"),
+            self.commit(view, "https://one.org/login?code=private"),
+            self.commit(view, "https://one.org/login#abc"),
+            self.commit(view, "https://agent.garrettstimpson.ca/login/private"),
+            self.commit(view, "https://one.org/page"),
+        ]
+        listing = view.get_back_forward_list()
+        listing.get_nth_item.side_effect = dict(enumerate(records)).get
+        b.history.archive(view, backward=True)
+        self.assertEqual(list(b.history.future), ["https://one.org/page"])
+        listing.get_nth_item.side_effect = {-1:records[0]}.get
+        b.history_changed(listing, records[-1], [])
+        self.assertFalse(b.history.future)
+        for i in range(55):
+            self.commit(view, "https://one.org/" + str(i))
+        self.assertEqual(len(b.history.items), b.history.LIMIT)
+        b.scripts, b.restart = True, MagicMock()
+        b.history.past.append("https://one.org/")
+        b.new_session()
+        self.assertFalse(b.history.past or b.history.items or b.history.future)
+
+    def test_keys_require_exact_top_level_provider_and_no_script_clipboard_access(self):
+        actions = self.module.PrivateKeys
+        base = "https://agent.garrettstimpson.ca/login/private"
+        self.assertTrue(actions.trusted(base + "?return_to=%2Fdashboard"))
+        for uri in (None, base + "#fragment", base + "/other", base.replace(".ca/", ".ca.evil.org/"),
+                    base.replace("https:", "http:"), base.replace("agent.", "someone@agent.")):
+            self.assertFalse(actions.trusted(uri))
+        for _, _, script in actions.ACTIONS:
+            js = actions.CHECK % script
+            self.assertNotIn(".value", js)
+            self.assertNotIn("textContent", js)
+            self.assertNotIn("clipboard", js)
+
     def test_stop_control_is_on_toolbar_until_idle(self):
         b = self.b
         b.loading = False
@@ -348,11 +479,11 @@ class WebStart(unittest.TestCase):
         b.pending = MagicMock()
         self.module.Browser.update(b)
         self.assertTrue(b.loading)
-        b.refresh.set_tooltip_text.assert_called_with("Stop (Esc)")
+        b.refresh.get_accessible().set_name.assert_called_with("Stop (Esc)")
         b.pending = None
         self.module.Browser.update(b)
         self.assertFalse(b.loading)
-        b.refresh.set_tooltip_text.assert_called_with("Reload (Ctrl+R)")
+        b.refresh.get_accessible().set_name.assert_called_with("Reload (Ctrl+R)")
         b.entry.set_progress_fraction.assert_called_with(0)
 
     def test_background_page_cannot_reopen_a_discarded_tab(self):

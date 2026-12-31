@@ -6,7 +6,7 @@
 
 > **Public chat has an open audience.** The connection to each peer is encrypted. Anyone running a compatible client can become a recipient and save what you send. Keep names, passwords, private room details and sensitive conversations out of public chat.
 >
-> **This release has no independent security audit.** The ISO is unsigned. Web uses WebKitGTK and a separate Tor isolation group for each site session. For high-risk browsing, read the [Tor Project's warning about other browsers](https://support.torproject.org/tor-browser/security/using-tor-with-other-browsers/) before relying on this system.
+> **This release has no independent security audit.** The ISO is unsigned. Web uses WebKitGTK and keeps each site session in its own Tor isolation groups. For high-risk browsing, read the [Tor Project's warning about other browsers](https://support.torproject.org/tor-browser/security/using-tor-with-other-browsers/) before relying on this system.
 
 [Browser permissions and privacy](desktop.md#privacy-in-web) · [Disk encryption](installation.md#what-disk-encryption-covers)
 
@@ -45,6 +45,24 @@ The app keeps messages and credentials in memory during use. Closing an inbox en
 There is no permanent MeshTor hub or official operator approving members. There **are** shared starting points, and Tor itself has its own network infrastructure. The discovery keys are deliberately derivable by anyone. A stranger can answer first, supply their own address, crowd out honest peers, record contacts or divide the network into separate groups. Simultaneous volunteers can collide. Daily rotation changes the introduction addresses. It gives no proof of who answered.
 
 Your session onion address and mesh address can spread beyond your immediate neighbors. An observer who joins can associate those pseudonyms with a time and a set of contacts. Reconnecting can take minutes or fail entirely. In one repeat test, a new node still had no connection after four minutes. If the peer count stays at zero, keep the session open for retries. You can continue to browse with a ready Tor gateway.
+
+### How Global chooses a connection
+
+Global compares the direct neighbors you already have. Two compatible peers exchange a short random challenge and echo over their existing encrypted link. Each computer times its own challenges. A neighbor can see those checks and their timing. The results stay in memory on your device for the life of the link. Private rooms and offline links skip the checks.
+
+Checks start at connection time and run about every six seconds on active links or every 24 seconds on idle links. Only one challenge per direction can be outstanding. A late reply or a backed-up send queue moves work to other eligible peers. A consistently slow link can prompt one extra introduction beyond the usual four, still within the eight-neighbor cap. A probe unanswered for about 18 seconds can close the link. Older peers can still connect without the new checks.
+
+For public posts and approved listings, Global first tries a responsive relay and can use a second route to reach more people. Replies favor a working path back to the thread. Ordinary public chat still goes to all direct neighbors. Direct messages and invitations stay addressed to the person you chose. [Global downloads](global-pages.md#how-global-switches-providers) can change suppliers only when someone else offers the same signed copy.
+
+### How Global handles a slow website
+
+With **Global** selected, open an ordinary HTTPS site in **Web**. The [gateway](../src/gateway.rs) watches how long encrypted replies take and how fast data arrives. It uses the connections you actually open. It sends no extra requests to benchmark the site. A slow connection can move the next connection for that tab and site to a different Tor circuit, including permitted image and media requests. This works with zero peers.
+
+The [selection logic](../src/circuits.rs) watches for roughly three seconds without a reply after sending data or two consecutive slow seconds during a download. It ignores idle connections and isolated dips. A stalled setup can get one sequential retry on another circuit before Web sends any data. Two Tor isolation groups are available per public site session. A clearly worse trial can switch back. A 20-second quiet period limits repeated changes. Private profiles, onion services, the dedicated account window and command-line proxies keep their own existing routing.
+
+Existing [Tor streams](https://spec.torproject.org/tor-spec/opening-streams.html) stay on their original circuit. A video or page using one persistent connection may see no change until the site opens another. MeshTor never resends a form or restarts a download to force a switch. The new circuit may be slower, and the site may see a different exit address, require another sign-in or associate both exits with your session. A circuit change does not change your cookies or identity.
+
+The gateway shares one temporary bandwidth hint with the local Global download scheduler. [Peer transfers](global-pages.md#how-global-switches-providers) make room for the browser. When at least two neighbors and at least half of all neighbors have slow links or crowded send queues, the browser allows one extra second to see if easing the load helps. No peer receives your URL, browser measurements or circuit choice. Peers can observe changes in the timing of their own transfers. Closing the site clears its route preferences. Changing Internets clears the shared hint.
 
 ### Does a larger mesh make the web faster?
 

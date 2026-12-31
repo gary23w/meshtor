@@ -60,12 +60,13 @@ h2{font-size:20px;line-height:1.25}
 button,a,input,textarea,select{font:inherit;color:inherit}
 button,a,summary{cursor:pointer;text-decoration:none}
 button,input,textarea,select{background:var(--panel);border:1px solid var(--line);border-radius:2px;padding:8px 14px;min-height:38px}
-button:hover:not(:disabled),a:hover{background-color:var(--raised);color:var(--ink);border-color:var(--accent)}
+:where(html:not(.no-hover)) button:hover:not(:disabled),:where(html:not(.no-hover)) a:hover{background-color:var(--raised);color:var(--ink);border-color:var(--accent)}
 button:disabled{opacity:.55;cursor:default}
 button.primary{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:bold}
-button.primary:hover:not(:disabled){background:var(--ink);color:var(--bg);border-color:var(--ink)}
+:where(html:not(.no-hover)) button.primary:hover:not(:disabled){background:var(--ink);color:var(--bg);border-color:var(--ink)}
 ::selection{background:var(--accent);color:var(--bg)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+html.pointer :is(button,a):focus-visible{outline:none}
 ::placeholder{color:var(--mut);opacity:1}
 svg{fill:none;stroke:currentColor;stroke-linejoin:round;stroke-linecap:round;stroke-width:1.7;width:21px;height:21px;vertical-align:middle;flex:none}
 p,small{color:var(--mut)}

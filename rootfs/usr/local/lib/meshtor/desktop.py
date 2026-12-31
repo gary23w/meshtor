@@ -13,6 +13,7 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
 import accounts
 import appearance
+import feedback
 import rendering
 import wallpaper
 from layout import DESKS
@@ -74,6 +75,8 @@ def pack(box, child, fill=False):
 
 
 def style(widget, name):
+    if isinstance(widget, Gtk.Button):
+        widget.set_focus_on_click(False)
     widget.get_style_context().add_class(name)
     return widget
 
@@ -153,8 +156,7 @@ class AppResults:
             image.set_from_icon_name(icon, Gtk.IconSize.BUTTON)
         if caption.get_text() != title:
             caption.set_text(title)
-        if cell.get_tooltip_text() != title:
-            cell.set_tooltip_text(title)
+        if cell.get_accessible().get_name() != title:
             cell.get_accessible().set_name(title)
         cell.action = action
         cell.show()
@@ -202,6 +204,7 @@ def weave(area, cr, palette):
 class Desktop:
     def __init__(self, session_renderer=None):
         self.window = Gtk.Window(title="Home")
+        feedback.watch(self.window)
         self.window.set_role("MeshHome")
         self.window.stick()
         self.window.set_decorated(False)
@@ -260,7 +263,7 @@ class Desktop:
         self.search.connect("activate", self.open_first)
         self.search.connect("stop-search", lambda *_: self.go("Home"))
         minimize = pack(bar, button("", self.minimize, "window-minimize-symbolic", "nav"))
-        minimize.set_tooltip_text("Minimize")
+        feedback.hint(minimize, "Minimize")
         minimize.get_accessible().set_name("Minimize")
         self.scroll = pack(main, Gtk.ScrolledWindow(), True)
         self.scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
@@ -407,8 +410,8 @@ class Desktop:
     def sync_home_backing(self):
         # A large GTK image upload on expose competes with VirGL swaps. Let
         # X11 retain Home without redirecting continuously changing GL apps.
-        requested = rendering.retain_home(bool(self.session_renderer),
-                                           os.environ.get("MESHTOR_ACCELERATED") == "1")
+        requested = rendering.retain_static(bool(self.session_renderer),
+                                             os.environ.get("MESHTOR_ACCELERATED") == "1")
         if requested == self.home_backing:
             return
         if requested:
@@ -545,6 +548,7 @@ class Desktop:
         return True
 
     def go(self, page, searching=False, device=None):
+        feedback.dismiss()
         if self.batch:
             GLib.source_remove(self.batch)
             self.batch = None
@@ -591,7 +595,7 @@ class Desktop:
         copy.set_valign(Gtk.Align.CENTER)
         pack(copy, label(name, "block"))
         if self.compact:
-            tile.set_tooltip_text(note)
+            feedback.hint(tile, note)
         else:
             pack(copy, label(note, "fine"))
         pack(line, style(Gtk.Label(label=str(index), valign=Gtk.Align.CENTER), "keytag"))
@@ -639,8 +643,7 @@ class Desktop:
             item = button(name, lambda i=idx: self.switch_desk(i), icon, "desk")
             if not self.compact and not self.prefs[0]:
                 pack(item.get_child(), label(f"Super+F{idx+1}", "number"))
-            item.set_tooltip_text(f"Switch to {name}")
-            item.get_accessible().set_name(item.get_tooltip_text())
+            item.get_accessible().set_name(f"Switch to {name}")
             desks.append(item)
         grid(self.content, 3, desks)
 

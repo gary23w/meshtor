@@ -11,6 +11,7 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk, Pango
 
 import appearance
+import feedback
 from mail_client import Mailbox, MailError
 
 # name, capability, explanation, key label, action, attribution/help
@@ -55,6 +56,7 @@ def label(text, name="muted", wrap=False, select=False):
 
 def button(text, action, name="action", icon=None):
     item = Gtk.Button(label=text, name=name)
+    item.set_focus_on_click(False)
     if icon:
         item.set_always_show_image(True)
         item.set_image(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.MENU))
@@ -99,10 +101,10 @@ def css(p):
         button#primary {{background:{p.accent};color:{p.bg};border-color:{p.accent};}}
         button#primary label {{font-weight:bold;}}
         button#primary:focus {{outline-color:{p.bg};}}
-        button#primary:hover {{background:{p.text};}}
+        button#primary:hover:not(:backdrop):not(:disabled) {{background:{p.text};}}
         button#choice, button#selected {{padding:10px 12px;border:0;border-left:3px solid transparent;background:transparent;}}
-        button#selected, button#choice:hover {{background:{p.raised};border-left-color:{p.secondary};}}
-        button#choice:hover #subject, button#selected #subject {{color:{p.secondary};}}
+        button#selected, button#choice:hover:not(:backdrop) {{background:{p.raised};border-left-color:{p.secondary};}}
+        button#choice:hover:not(:backdrop) #subject, button#selected #subject {{color:{p.secondary};}}
         button#choice:focus, button#selected:focus {{outline-width:1px;outline-offset:-1px;}}
         button.link, button.link label {{color:{p.secondary};border:0;background:transparent;}}
         textview, textview text {{background:{p.panel};color:{p.text};}}
@@ -115,6 +117,7 @@ def css(p):
 class Mail:
     def __init__(self):
         self.window = Gtk.Window(title="Mail")
+        feedback.watch(self.window)
         self.window.set_position(Gtk.WindowPosition.CENTER)
         area = self.window.get_screen().get_display().get_monitor(0).get_workarea()
         self.window.set_default_size(min(880, area.width - 32), min(544, area.height - 64))
@@ -185,6 +188,7 @@ class Mail:
         return False
 
     def reset(self, page):
+        feedback.dismiss()
         self.page = page
         clear(self.bar)
         clear(self.area)
@@ -196,7 +200,7 @@ class Mail:
     def tell(self, message, error=False):
         self.status.set_text(message)
         self.status.set_name("error" if error else "muted")
-        self.status.set_tooltip_text(message)
+        feedback.hint(self.status, message)
 
     def run(self, message, task, done, *, sending=False):
         if self.working:
@@ -323,7 +327,7 @@ class Mail:
         for account in self.accounts:
             select.append_text(account.email)
         select.set_active(self.accounts.index(self.active))
-        select.set_tooltip_text(self.active.email)
+        feedback.hint(select, self.active.email)
         for cell in select.get_cells():
             cell.set_property("ellipsize", Pango.EllipsizeMode.END)
         select.connect("changed", self.switch)
@@ -338,7 +342,7 @@ class Mail:
         add(actions, box(), True)
         refresh = add(actions, button("", self.refresh, icon="view-refresh-symbolic"))
         refresh.get_accessible().set_name("Refresh")
-        refresh.set_tooltip_text("Refresh (F5)")
+        feedback.hint(refresh, "Refresh (F5)")
         self.listing = box(gap=3)
         add(left, scroll(self.listing), True).set_min_content_width(236)
         add(left, button("Close inbox", self.remove_account))
@@ -348,7 +352,7 @@ class Mail:
         if self.active.can_send:
             add(line, button("Compose", self.compose, "primary", "document-edit-symbolic"))
         else:
-            add(line, label("RECEIVE ONLY", "tag"))
+            add(line, Gtk.Label(label="RECEIVE ONLY", name="tag"))
         self.reader = add(right, box(gap=8, name="message"), True)
         self.placeholder()
         self.window.show_all()
@@ -424,7 +428,7 @@ class Mail:
             choice.add(row)
             add(row, label(message.subject, "subject"))
             add(row, label(message.sender))
-            choice.set_tooltip_text(message.subject + "\n" + message.sender)
+            feedback.hint(choice, message.subject + "\n" + message.sender)
             choice.get_accessible().set_name(message.subject + ", " + message.sender)
             choice.connect("clicked", lambda _, item=message: self.read(item))
         self.listing.show_all()
@@ -439,10 +443,10 @@ class Mail:
                 choice.set_name("selected" if item == message else "choice")
             clear(self.reader)
             heading = add(self.reader, label(message.subject, "heading", select=True))
-            heading.set_tooltip_text(message.subject)
+            feedback.hint(heading, message.subject)
             sender = add(self.reader, label(("To  " if message.sent else "From  ") + message.sender,
                                             "address", select=True))
-            sender.set_tooltip_text(message.sender)
+            feedback.hint(sender, message.sender)
             add(self.reader, label(message.date))
             content = text_area()
             content.get_buffer().set_text(text)

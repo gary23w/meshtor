@@ -157,17 +157,17 @@ class Rendering(unittest.TestCase):
 
     @patch.dict(os.environ, {}, clear=True)
     @patch("rendering.preferences", return_value=rendering.Preferences())
-    def test_home_only_backing_respects_session_overrides(self, prefs):
+    def test_static_window_backing_respects_session_overrides(self, prefs):
         for virtio in (False, True):
             for accelerated in (False, True):
-                self.assertEqual(rendering.retain_home(virtio, accelerated), virtio and accelerated)
+                self.assertEqual(rendering.retain_static(virtio, accelerated), virtio and accelerated)
         for choice in ("0", "1"):
             with patch.dict(os.environ, MESHTOR_WINDOW_BACKING=choice):
-                self.assertFalse(rendering.retain_home(True, True))
+                self.assertFalse(rendering.retain_static(True, True))
                 self.assertEqual(rendering.retain_windows(True, True), choice == "1")
         for choice in ("0", "1"):
             prefs.return_value = rendering.Preferences(backing=choice)
-            self.assertFalse(rendering.retain_home(True, True))
+            self.assertFalse(rendering.retain_static(True, True))
             self.assertEqual(rendering.retain_windows(True, True), choice == "1")
 
     @patch("live_pair.window", side_effect=[101, 101, 102])
@@ -237,6 +237,22 @@ class Rendering(unittest.TestCase):
             self.assertIn("gl=on" if hardware else "gl=off", cmd[cmd.index("-display")+1])
         self.assertNotIn("virtio-vga-gl", live_pair.command("sample.iso", 2))
 
+    def test_fit_module_is_private_and_preserves_host_modules(self):
+        env = {"GTK_MODULES": "existing"}
+        with patch("live_pair.subprocess.check_output", return_value="-I/include -lgobject-2.0"), \
+                patch("live_pair.subprocess.run") as compile_module:
+            child, fit = live_pair.fit_display(env, "/tmp/private")
+            self.assertTrue(fit)
+            self.assertIn("-I/include", compile_module.call_args.args[0])
+            self.assertEqual(child["GTK_MODULES"], "existing:/tmp/private/meshtor-fit.so")
+            self.assertEqual(env, {"GTK_MODULES": "existing"})
+        with patch("live_pair.subprocess.check_output", side_effect=FileNotFoundError()), \
+                patch("live_pair.sys.stderr"):
+            self.assertEqual(live_pair.fit_display(env, "/tmp/private"), (env, False))
+        for single, fit, value in ((True, True, "on"), (True, False, "off"), (False, False, "on")):
+            argv = live_pair.command("test.iso", 1, single=single, virgl=True, fit=fit)
+            self.assertIn("zoom-to-fit=" + value, argv[argv.index("-display") + 1])
+
     def test_event_fences_require_an_opted_in_virgl_host(self):
         option = "virtio-vga-gl,early-fences=on"
         for virgl in (True, False):
@@ -278,6 +294,10 @@ class Rendering(unittest.TestCase):
         virtual = "Virtual-1 connected 720x400+0+0\n   720x400 60.00*"
         self.assertIsNone(rendering.choose_mode(virtual, False))
         self.assertEqual(rendering.choose_mode(virtual, True), ("Virtual-1", "1280x800_120", None))
+        boot = virtual.replace("720x400", "1280x708")
+        self.assertEqual(rendering.choose_mode(boot, True), ("Virtual-1", "1280x800_120", None))
+        self.assertIsNone(rendering.choose_mode(boot, False))
+        self.assertIsNone(rendering.choose_mode(virtual.replace("720x400", "1280x720"), True))
 
     @patch("rendering.subprocess.run")
     def test_virtual_mode_falls_back(self, run):

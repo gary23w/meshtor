@@ -108,6 +108,7 @@ class Board(Edition):
         # Smoothed verified block turnaround for the current neighbors only.
         # No pack identifiers, browsing inputs, persistent state or wire fields.
         self.turnaround = {}
+        self.link_costs = {}
         self.publisher = self.account = None
         self.subscriptions = Subscriptions()
         super().__init__()
@@ -303,7 +304,47 @@ class Board(Edition):
         return fallback
 
     def seconds(self, peer, now):
-        return self.speeds.get(peer, self.estimate(peer, now))
+        # A good echo cannot erase slow verified transfers. A deteriorating
+        # link, however, should outweigh an old, fast block immediately.
+        link = self.link_costs.get(peer)
+        blocks = self.speeds.get(peer, self.estimate(peer, now, link or 1.5))
+        return max(link or 0, blocks)
+
+    def ready(self, peer, now):
+        return (self.failed.get(peer, 0) <= now
+                and self.spent.get(peer, (0, 0))[1] < self.quota - 4
+                and math.isfinite(self.seconds(peer, now)))
+
+    def recover_tail(self, now):
+        # Global may already have measurements before the first block.
+        # Give a silent source's unfinished batch one early second chance,
+        # including a stalled first screen. Normal attempt and byte caps apply.
+        if self.rescued or not self.pending:
+            return
+        waiting = {}
+        for i in sorted(self.pending):
+            peer, _, start = self.pending[i]
+            waiting.setdefault(peer, start)
+        for peer, start in waiting.items():
+            if peer not in self.offers:
+                continue
+            if self.account:
+                count = sum(p == peer for p, _, _ in self.pending.values())
+                if self.account.remaining < count * BLOCK:
+                    continue
+            last = max(start, self.response.get(peer, (0, start))[1])
+            stalled = self.link_costs.get(peer) == math.inf
+            if now - last < (.75 if stalled else 1.5):
+                continue
+            alternatives = [self.seconds(p, now) for p in self.offers
+                            if p != peer and self.ready(p, now)
+                            and (p not in waiting or self.response.get(p, (0, 0))[1] > last)
+                            and (stalled or p in self.response or p in self.link_costs
+                                 or p in self.turnaround)]
+            if not alternatives or (not stalled and now - last < 2.5 * min(alternatives)):
+                continue
+            if self.rescue(peer, now):
+                return
 
     def schedule(self, available, missing, now):
         # Prefer a responsive neighbor for the first screen. Share larger
@@ -312,7 +353,7 @@ class Board(Edition):
         for peer, _, _ in self.pending.values():
             if peer in busy:
                 busy[peer] += 1
-        ready = [p for p in available if self.spent.get(p, (0, 0))[1] < self.quota - 4]
+        ready = [p for p in available if self.ready(p, now)]
         # Estimate queue drain time. An empty queue on a very slow source
         # should not win the final batch over a responsive neighbor.
         ready.sort(key=lambda p: self.seconds(p, now) * (1 + busy[p]))
@@ -334,7 +375,6 @@ class Board(Edition):
         if len(active) > limit:
             return []
         idle = [p for p in ready if p not in active]
-        idle.sort(key=lambda p: p not in self.response)
         chosen = active.union(idle[:limit - len(active)])
         return [p for p in ready if p in chosen]
 
@@ -346,8 +386,7 @@ class Board(Edition):
             # Use a small probe for slower suppliers. Keep a fallback when
             # the best peer runs out of quota, leaves, or stops responding.
             others = [self.seconds(p, now) for p in self.offers if p != peer and
-                      p in self.response and self.failed.get(p, 0) <= now and
-                      self.spent.get(p, (0, 0))[1] < self.quota - 4]
+                      p in self.response and self.ready(p, now)]
             if others and self.seconds(peer, now) > max(.25, 2 * min(others)):
                 busy = sum(job[0] == peer for job in self.pending.values())
                 count = min(count, max(0, 1-busy))
@@ -364,6 +403,7 @@ class Board(Edition):
         if self.publisher and now >= self.publisher[3]:
             self.publisher = None
         capable = room.capable
+        self.link_costs = getattr(room, "link_costs", {})
         for peer, (_, seen) in list(self.turnaround.items()):
             if peer not in capable or now - seen >= 90:
                 del self.turnaround[peer]
@@ -393,6 +433,12 @@ class Board(Edition):
             if self.quota == 48:
                 proven = len(self.offers.keys() & self.response.keys())
                 self.window = 12 if proven >= 2 and len(self.meta["hashes"]) >= 16 else 8
+            else:
+                self.window = 4
+            # Reserve bandwidth while the local browser is busy. Let all
+            # outstanding blocks finish and keep verified providers ranked.
+            if getattr(room, "web_busy", False) is True:
+                self.window = min(self.window, 2 if self.account else 4)
             self.spent = {p: s for p, s in self.spent.items() if now - s[0] < 11}
             super().tick(room, now)
         self.subscriptions.tick(self, room, now)

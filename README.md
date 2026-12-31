@@ -6,7 +6,7 @@
 
 **Boot a USB drive and host your own Internet.** MeshTor OS is a Linux desktop that connects people peer to peer over Tor. Open **Web → Create Internet**, name your network and send a friend an invitation. They can open your signed front page, read a sensor at `garden.mesh` or get files from you. You need no MeshTor account, rented server, public domain or router setup.
 
-**[Download MeshTor OS 0.6.6 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.6.6/meshtor-os-0.6.6-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.6.6) · [Tour the desktop](docs/desktop.md)
+**[Download MeshTor OS 0.6.7 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.6.7/meshtor-os-0.6.7-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.6.7) · [Tour the desktop](docs/desktop.md)
 
 ## How the peers meet
 
@@ -19,6 +19,8 @@ On a standard boot, **Global** finds other computers through rotating onion addr
 $$L \leq \frac{n\,\min(8,n-1)}{2}.$$
 
 At 1,000 computers that’s at most **4,000 links** across the mesh, compared with 499,500 for every pair. This bounds the number of peer connections per device. Delivery still depends on which peers are online and willing to relay.
+
+**How does Global handle a slow peer?** Each computer times replies from its own neighbors. If a download stalls, it can keep the blocks it verified and [request missing blocks from another provider](docs/global-pages.md#how-global-switches-providers) of the same signed page. Ordinary browsing works with zero neighbors. For a slow HTTPS site, Web can [try a different Tor circuit on the next connection](docs/privacy.md#how-global-handles-a-slow-website). MeshTor peers never serve as your web exit.
 
 ## Your Internet, your keys
 

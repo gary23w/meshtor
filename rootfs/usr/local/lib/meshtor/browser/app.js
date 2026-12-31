@@ -6,6 +6,21 @@ const colors = ["mint","sky","amber","lilac"];
 let state, current = home, last = "", busy = false, serial = 0;
 let submit, editGeneration, drawnTheme, submitting = false;
 
+// WebKit restores focus to the opener after closing a dialog. Keep that
+// keyboard position, but don't paint it like a second mouse selection.
+const inputMode = document.documentElement.classList;
+function clearHover() {
+  inputMode.add("no-hover");
+  document.addEventListener("pointermove", restoreHover, {once:true, passive:true});
+}
+function restoreHover() { inputMode.remove("no-hover"); }
+document.addEventListener("pointerdown", () => inputMode.add("pointer"), true);
+document.addEventListener("keydown", () => inputMode.remove("pointer"), true);
+document.addEventListener("pointerleave", clearHover);
+document.addEventListener("visibilitychange", clearHover);
+document.addEventListener("close", clearHover, true);
+window.addEventListener("blur", clearHover);
+
 async function api(action, fields = {}, generation = state?.generation) {
   const response = await fetch(action === "global-publish" ? "/public-page" :
     action === "library-publish" ? "/collection" : action === "publish" ? "/publish" : "/api", {

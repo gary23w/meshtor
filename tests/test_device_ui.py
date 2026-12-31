@@ -35,6 +35,31 @@ class DeviceControls(unittest.TestCase):
                         return found
         return visit(self.desk.content)
 
+    def test_trial_reports_active_shape_then_rechecks_after_revert(self):
+        ui = self.ui
+        self.desk.previewing = False
+        screens = ui.modes.displays("Virtual-1 connected primary 1280x800+0+0\n"
+                                    "  1280x800_120 120.00*\n  1280x960 60.00\n")
+        with patch.object(ui.modes, "query", return_value=screens) as query, \
+                patch.object(ui.modes, "saved", return_value={}), patch.object(ui, "BOOT", []), \
+                patch.object(ui.subprocess, "Popen") as start:
+            panel = ui.DevicePanel(self.desk, "Display")
+            previous = panel.current_mode.get_text()
+            self.assertIn("16:10", previous)
+            start.return_value.stdout.readline.side_effect = [b"ready\n", b"reverted\n"]
+
+            def revert(name, mode):
+                self.assertEqual(panel.current_mode.get_text(), "Preview   1280 × 960  ·  60 Hz  ·  4:3")
+                self.assertNotIn("Applying", panel.notice.get_text())
+                return False
+
+            with patch.object(panel, "confirm", side_effect=revert) as confirm:
+                panel.preview("Virtual-1", ("1280x960", "60.00"))
+                confirm.assert_called_once()
+            self.assertEqual(panel.current_mode.get_text(), previous)
+            query.assert_called_with(current=False)
+            start.return_value.stdin.write.assert_not_called()
+
     def test_grouped_virtual_timings_and_safe_graphics(self):
         modes = self.ui.modes
         screens = modes.displays("Virtual-1 connected primary 1280x800+0+0\n"

@@ -50,7 +50,9 @@ def choose_mode(query, virtio):
     if not mode:
         return None
     width, height = map(int, mode.split("x"))
-    if virtio and output == "Virtual-1" and (width < 1024 or height < 680 or mode == "1280x800"):
+    # A zoomed QEMU text console can leave a 1280x708 EDID on first
+    # boot. Give the desktop its normal mode, independent of firmware.
+    if virtio and output == "Virtual-1" and (width < 1024 or height < 720 or mode == "1280x800"):
         return output, "1280x800_120", None
     # Native panels only get a rate explicitly listed for the current mode.
     for row in query.splitlines():
@@ -99,8 +101,8 @@ def configure_display(virtio):
         pass
 
 
-def retain_home(virtio, has_gl):
-    """In accelerated VMs, keep only the static Home window backed by default."""
+def retain_static(virtio, has_gl):
+    """In accelerated VMs, back the static Home and Tools windows individually."""
     if not (virtio and has_gl):
         return False
     return (os.environ.get("MESHTOR_WINDOW_BACKING") or preferences().backing) == "auto"

@@ -1,18 +1,20 @@
 //! Loopback only. The browser, command tools, and resolver have separate
 //! Arti isolation groups. No OS resolver or public peer receives a DNS query.
-use super::{Client, Result};
+use super::{
+    circuits::{Load, Monitor},
+    Client, Network, Result,
+};
 use anyhow::ensure;
 use std::{net::IpAddr, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream, UdpSocket},
     sync::{oneshot, Semaphore},
-    time::timeout,
+    time::{timeout, Instant},
 };
 use tokio_util::compat::FuturesAsyncReadCompatExt;
 const LIMIT: Duration = Duration::from_secs(45);
-// Only while establishing the first, explicitly requested stream. The
-// remainder of LIMIT is available to the single sequential recovery.
+// Reserve the remainder of LIMIT for a single sequential recovery.
 const FIRST_ONION: Duration = Duration::from_secs(10);
 const FIRST_HTTPS: Duration = Duration::from_secs(6);
 const PAGE_DOWNLINK: usize = 32 * 1024;
@@ -29,6 +31,7 @@ struct Zone {
     names: Vec<String>,
     generation: String,
     web: Option<Client>,
+    global: Option<Arc<Load>>,
     tools: Option<Client>,
     resolver: Option<Client>,
 }
@@ -52,7 +55,18 @@ fn mesh(name: &str) -> bool {
             .bytes()
             .all(|v| v.is_ascii_lowercase() || v.is_ascii_digit() || v == b'-')
 }
-pub(super) async fn register(mut s: tokio::net::UnixStream, c: Option<Client>) -> Result<()> {
+// Only FIND reads this local scheduling hint. No individual measurement
+// appears on any mesh connection.
+pub(super) fn mesh_load(total: usize, slow: usize, now: Instant) -> bool {
+    ZONES
+        .borrow()
+        .global
+        .as_ref()
+        .is_some_and(|load| load.snapshot(total, slow, now))
+}
+
+pub(super) async fn register(mut s: tokio::net::UnixStream, network: &Network) -> Result<()> {
+    let c = &network.c;
     let _permit = WRITER.try_acquire()?;
     let _lease = Lease;
     loop {
@@ -75,6 +89,14 @@ pub(super) async fn register(mut s: tokio::net::UnixStream, c: Option<Client>) -
         let online = match route {
             "closed" => false,
             "web" if c.is_some() => true,
+            "global"
+                if c.is_some()
+                    && !generation.is_empty()
+                    && !network.private
+                    && !network.onion.is_empty() =>
+            {
+                true
+            }
             _ => anyhow::bail!("bad zone"),
         };
         let names = entries.map(str::to_owned).collect::<Vec<_>>();
@@ -84,6 +106,7 @@ pub(super) async fn register(mut s: tokio::net::UnixStream, c: Option<Client>) -
             names,
             generation: generation.into(),
             web: group(),
+            global: (route == "global").then(Arc::default),
             tools: group(),
             resolver: group(),
         }));
@@ -189,6 +212,12 @@ enum Proxy {
 }
 
 impl Proxy {
+    fn adaptive(&self) -> bool {
+        matches!(self, Self::Browser {
+            host, resources: Resources::Origin | Resources::Https, first_port: Some(443), ..
+        } if !host.ends_with(".onion"))
+    }
+
     // Only the site's own HTTPS connection can overlap the Tor exit's
     // connect reply with the TLS handshake. Never race exits or replay data.
     fn optimistic_https(&self, name: &str, port: u16) -> bool {
@@ -272,12 +301,71 @@ fn browser_policy(zone: &Zone, request: &str) -> Result<Proxy> {
     })
 }
 
-type Delivery = oneshot::Sender<Option<arti_client::DataStream>>;
+type Opened = (arti_client::DataStream, usize);
+type Delivery = oneshot::Sender<Option<Opened>>;
+
+struct Routes {
+    clients: [Client; 2],
+    monitor: Monitor,
+}
+
+impl Routes {
+    async fn dial(&self, host: &str, optimistic: bool) -> Option<Opened> {
+        use arti_client::HasKind;
+        adaptive_dial(&self.monitor, FIRST_HTTPS, |epoch, retry| async move {
+            let mut prefs = arti_client::StreamPrefs::new();
+            if optimistic && !retry {
+                prefs.optimistic();
+            }
+            self.clients[epoch % 2]
+                .connect_with_prefs((host, 443), &prefs)
+                .await
+                .map_err(|e| e.kind())
+        })
+        .await
+    }
+}
+
+// One short deadline at a time per lease. Other simultaneous resource
+// opens keep their normal budget. Drop a stalled attempt before opening
+// its replacement and confirm the replacement before handing it off.
+async fn adaptive_dial<T, F>(
+    monitor: &Monitor,
+    first: Duration,
+    mut open: impl FnMut(usize, bool) -> F,
+) -> Option<(T, usize)>
+where
+    F: std::future::Future<Output = std::result::Result<T, arti_client::ErrorKind>>,
+{
+    timeout(LIMIT, async {
+        let (epoch, eligible) = monitor.current();
+        let permit = monitor.recovery.try_lock().ok();
+        let result = if eligible && permit.is_some() {
+            timeout(first, open(epoch, false))
+                .await
+                .unwrap_or(Err(arti_client::ErrorKind::TorNetworkTimeout))
+        } else {
+            open(epoch, false).await
+        };
+        match result {
+            Ok(stream) => Some((stream, epoch)),
+            Err(kind) if retryable(kind, false) && monitor.failed(epoch, Instant::now()) => {
+                let next = epoch + 1;
+                open(next, true).await.ok().map(|stream| (stream, next))
+            }
+            Err(_) => None,
+        }
+    })
+    .await
+    .ok()
+    .flatten()
+}
 
 #[derive(Clone)]
 struct FirstStream {
     host: Arc<str>,
     port: u16,
+    routes: Option<Arc<Routes>>,
     claim: Arc<std::sync::Mutex<Option<oneshot::Sender<Delivery>>>>,
     // At most one extra attempt across all subsequent onion connections
     // on this lease, even when many images fail together.
@@ -290,11 +378,7 @@ impl FirstStream {
             .then_some(self.onion_retry.as_ref())
     }
 
-    fn take(
-        &self,
-        name: &str,
-        port: u16,
-    ) -> Option<oneshot::Receiver<Option<arti_client::DataStream>>> {
+    fn take(&self, name: &str, port: u16) -> Option<oneshot::Receiver<Option<Opened>>> {
         if self.port != port || !self.host.eq_ignore_ascii_case(name) {
             return None;
         }
@@ -381,11 +465,15 @@ where
 
 async fn first_dial(
     group: &Client,
+    routes: Option<&Routes>,
     host: &str,
     port: u16,
     optimistic: bool,
-) -> Option<arti_client::DataStream> {
+) -> Option<Opened> {
     use arti_client::HasKind;
+    if let Some(routes) = routes {
+        return routes.dial(host, optimistic).await;
+    }
     let mut prefs = arti_client::StreamPrefs::new();
     if optimistic {
         prefs.optimistic();
@@ -404,9 +492,10 @@ async fn first_dial(
     } else {
         bounded_dial(&retry, host.ends_with(".onion"), connect).await
     }
+    .map(|stream| (stream, 0))
 }
 
-async fn deliver(request: oneshot::Receiver<Delivery>, stream: Option<arti_client::DataStream>) {
+async fn deliver(request: oneshot::Receiver<Delivery>, stream: Option<Opened>) {
     if let Ok(Ok(sender)) = timeout(Duration::from_secs(10), request).await {
         let _ = sender.send(stream);
     }
@@ -415,6 +504,7 @@ async fn deliver(request: oneshot::Receiver<Delivery>, stream: Option<arti_clien
 async fn prepare_first(
     tasks: &mut tokio::task::JoinSet<()>,
     group: &Client,
+    global: Option<&Arc<Load>>,
     policy: &Proxy,
     owner: &mut tokio::net::UnixStream,
     changes: &mut watch::Receiver<Arc<Zone>>,
@@ -428,14 +518,23 @@ async fn prepare_first(
         return Ok(None);
     };
     let (offer, wait) = oneshot::channel::<Delivery>();
+    let routes = global.filter(|_| policy.adaptive()).map(|load| {
+        Arc::new(Routes {
+            // Arti shares its existing runtime and guards. Creating the second
+            // isolation handle opens no connection until there is actual demand.
+            clients: [group.clone(), group.isolated_client()],
+            monitor: Monitor::new(load.clone()),
+        })
+    });
     if policy.optimistic_https(host, *port) {
         // For an explicitly opened public site, let WebKit start its process
         // and local SOCKS handshake while Arti builds this same site's route.
         // The first matching connection still waits for its exact ticket.
         // Dropping this lease aborts preparation and waiting sockets together.
         let (group, host, port) = (group.clone(), host.clone(), *port);
+        let paths = routes.clone();
         tasks.spawn(async move {
-            let stream = first_dial(&group, &host, port, true).await;
+            let stream = first_dial(&group, paths.as_deref(), &host, port, true).await;
             deliver(wait, stream).await;
         });
     } else {
@@ -445,7 +544,7 @@ async fn prepare_first(
             biased;
             _ = changes.changed() => anyhow::bail!("route changed"),
             _ = owner.read_u8() => anyhow::bail!("browser closed"),
-            result = first_dial(group, host, *port, false) => result,
+            result = first_dial(group, routes.as_deref(), host, *port, false) => result,
         };
         if stream.is_none() {
             owner.write_all(b"E").await?;
@@ -457,6 +556,7 @@ async fn prepare_first(
     Ok(Some(FirstStream {
         host: host.clone(),
         port: *port,
+        routes,
         claim: Arc::new(std::sync::Mutex::new(Some(offer))),
         onion_retry: Arc::new(AtomicBool::new(true)),
     }))
@@ -487,7 +587,15 @@ pub(super) async fn browser(mut owner: tokio::net::UnixStream) -> Result<()> {
     let port = listener.local_addr()?.port();
     owner.write_all(format!("{port}\n").as_bytes()).await?;
     let mut streams = tokio::task::JoinSet::new();
-    let first = prepare_first(&mut streams, &group, &policy, &mut owner, &mut changes).await?;
+    let first = prepare_first(
+        &mut streams,
+        &group,
+        zone.global.as_ref(),
+        &policy,
+        &mut owner,
+        &mut changes,
+    )
+    .await?;
     loop {
         tokio::select! {
             biased;
@@ -529,20 +637,29 @@ async fn connect(
     .await??;
     ensure!(proxy.permits(&name, port));
     let ticket = first.as_ref();
+    let routes = ticket.and_then(|t| t.routes.as_deref());
     let claimed = ticket.and_then(|t| t.take(&name, port));
     let initial = claimed.is_some();
     let remote = if let Some(rx) = claimed {
         rx.await.ok().flatten()
+    } else if let Some(routes) = routes {
+        ensure!(port == 443);
+        routes
+            .dial(&name, proxy.optimistic_https(&name, port))
+            .await
     } else if let Some(budget) = ticket.and_then(|t| t.onion_budget(&name, port)) {
         use arti_client::HasKind;
         bounded_dial(budget, false, || async {
             c.connect((name.as_str(), port)).await.map_err(|e| e.kind())
         })
         .await
+        .map(|stream| (stream, 0))
     } else {
-        dial(&c, &proxy, &name, port).await
+        dial(&c, &proxy, &name, port)
+            .await
+            .map(|stream| (stream, 0))
     };
-    let Some(stream) = remote else {
+    let Some((stream, epoch)) = remote else {
         s.write_all(if http {
             b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n"
         } else {
@@ -560,9 +677,14 @@ async fn connect(
     // A large first response can carry the document and multiplexed
     // resources. Drain ready data in larger batches, without ever waiting
     // for a full buffer. One first stream per lease, up to eight leases.
-    // Keep the small default buffers for all ancillary sockets.
+    // Global also batches the downlink for media and allowed subresources.
     let mut stream = stream.compat();
-    if initial {
+    if let Some(routes) = routes {
+        routes
+            .monitor
+            .relay(epoch, &mut s, stream, PAGE_DOWNLINK)
+            .await?;
+    } else if initial {
         tokio::io::copy_bidirectional_with_sizes(&mut s, &mut stream, 8192, PAGE_DOWNLINK).await?;
     } else {
         tokio::io::copy_bidirectional(&mut s, &mut stream).await?;
@@ -731,6 +853,74 @@ pub async fn run(online: bool, dnsport: u16, socksport: u16, httpport: u16) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn adaptive_routes_require_public_browser_navigation() {
+        let zone = Zone {
+            generation: "now".into(),
+            ..Zone::default()
+        };
+        for path in [
+            "now strict example.org 443",
+            "now scripts example.org 443 confirm",
+        ] {
+            assert!(browser_policy(&zone, path).unwrap().adaptive());
+        }
+        for path in [
+            "now strict example.org",
+            "now scripts example.org",
+            "now scripts site.onion 443",
+            "now strict site.onion 80",
+            "now account agent.garrettstimpson.ca",
+        ] {
+            assert!(!browser_policy(&zone, path).unwrap().adaptive());
+        }
+        assert!(!Proxy::Connect.adaptive());
+        assert!(!Proxy::Socks.adaptive());
+    }
+
+    #[tokio::test]
+    async fn stalled_setup_is_dropped_before_switching_and_next_socket_follows() {
+        let monitor = Monitor::new(Arc::default());
+        let active = tokio::sync::Mutex::new(());
+        let mut attempts = vec![];
+        let result = adaptive_dial(&monitor, Duration::from_millis(15), |epoch, retry| {
+            attempts.push((epoch, retry));
+            let guard = active.try_lock().expect("no overlapping dials");
+            async move {
+                let _held = guard;
+                if !retry {
+                    std::future::pending::<()>().await;
+                }
+                Ok(37)
+            }
+        })
+        .await;
+        assert_eq!(attempts, [(0, false), (1, true)]);
+        assert_eq!(result, Some((37, 1)));
+        let next = adaptive_dial(&monitor, FIRST_HTTPS, |epoch, retry| {
+            assert!(!retry);
+            std::future::ready(Ok(epoch))
+        })
+        .await;
+        assert_eq!(next, Some((1, 1)));
+    }
+
+    #[tokio::test]
+    async fn global_setup_respects_refusals_and_caps_transient_recovery() {
+        use arti_client::ErrorKind::*;
+        let monitor = Monitor::new(Arc::default());
+        let mut attempts = vec![];
+        for error in [RemoteConnectionRefused, CircuitCollapse, TorNetworkTimeout] {
+            let result = adaptive_dial(&monitor, FIRST_HTTPS, |epoch, retry| {
+                attempts.push((epoch, retry));
+                std::future::ready(Err::<(), _>(error))
+            })
+            .await;
+            assert!(result.is_none());
+        }
+        assert_eq!(attempts, [(0, false), (0, false), (1, true), (1, false)]);
+    }
+
     #[tokio::test]
     async fn zone_is_scoped() {
         let query =
@@ -848,6 +1038,7 @@ mod tests {
         let ticket = FirstStream {
             host: Arc::from("test.org"),
             port: 443,
+            routes: None,
             claim: Arc::new(std::sync::Mutex::new(Some(claim))),
             onion_retry: Arc::new(AtomicBool::new(true)),
         };
@@ -965,6 +1156,7 @@ mod tests {
         let ticket = FirstStream {
             host: Arc::from("example.org"),
             port: 443,
+            routes: None,
             claim: Arc::new(std::sync::Mutex::new(Some(offer))),
             onion_retry: Arc::new(AtomicBool::new(true)),
         };

@@ -77,6 +77,15 @@ def consent(url):
     return options["state"]
 
 
+def private_login(url):
+    """Offer Garrett's own script-free form with the original desktop return path."""
+    if url == JOIN:
+        return JOIN + "/private"
+    if account_page(url) and consent(url):
+        return JOIN + "/private?" + urlencode({"return_to": url[len(ORIGIN):]})
+    return None
+
+
 def callback(url, state, host=HOST):
     if host not in (HOST, DASH):
         raise ValueError()
@@ -120,6 +129,8 @@ PAGE_STATE = r"""(() => {
     const any = selector => Array.from(document.querySelectorAll(selector)).some(visible);
     if (!visible(document.body)) return 'blank';
     if (any('[role=alert],.signin-error')) return 'notice';
+    if (any('#confirm-key') && any('code#new-key')) return 'keys';
+    if (any('#signin-key')) return 'private';
     if (any('input[autocomplete=one-time-code],input[name=code]')) return 'code';
     if (any('input[type=email]:enabled,input[type=password]:enabled,input[name=email]:enabled'))
         return 'form';
@@ -139,10 +150,14 @@ def page_message(host, status, kind):
         return "The provider restricted this request. Check the page for verification or next steps."
     if status >= 500:
         return "The sign-in service is unavailable. Try again later."
-    if status >= 400:
-        return "The provider declined this request. Check the page or start again from the app."
     if kind == "notice":
         return "Check the message on the page before continuing."
+    if status >= 400:
+        return "The request failed. Check the page or restart sign-in."
+    if host == HOST and kind == "keys":
+        return "Save both keys separately. Confirm with the sign-in key only."
+    if host == HOST and kind == "private":
+        return "Use your saved sign-in key or create private keys."
     if kind == "code":
         return "Enter the code in this window. Keep this session open."
     if kind == "form":
@@ -153,13 +168,27 @@ def page_message(host, status, kind):
     return "Review this page to continue."
 
 
+def failure_hint(uri, status):
+    if status == 400 and account_page(uri):
+        path = urlsplit(uri).path
+        if path == "/login/private":
+            return "Setup may have expired or the key may not match. Discard unconfirmed keys and start again."
+        if path == "/auth/email/confirm":
+            return "Use the latest eight-digit code in the same window that requested it."
+        if path == AUTHORIZE:
+            return "Start a new connection from Agent Garrett to get a fresh sign-in link."
+    return "The request failed. Check the page or restart sign-in."
+
+
 def launch(url):
     import threading
-    from web import Gtk, GLib, WK, make_view
+    from web import Gdk, Gtk, GLib, WK, PrivateKeys, make_view
+    import feedback
     state = consent(url)
     host = urlsplit(url).hostname
     provider = "Cloudflare" if host == DASH else "Agent Garrett"
     window = Gtk.Window(title=provider + " · Sign in")
+    feedback.watch(window)
     window.set_default_size(1010, 710)
     window.maximize()
     window.set_icon_name("agent-garrett")
@@ -174,15 +203,28 @@ def launch(url):
     spinner = Gtk.Spinner()
     bar.pack_start(spinner, False, False, 0)
     info = Gtk.Label(label="Checking the current Internet…", xalign=0, wrap=True)
+    info.set_max_width_chars(42)
     bar.pack_start(info, True, True, 0)
+    private_url = private_login(url)
+    switch = Gtk.Button(label="Private keys")
+    switch.set_no_show_all(True)
+    bar.pack_start(switch, False, False, 0)
+    edits = []
+    for command in ("Copy", "Paste"):
+        button = Gtk.Button(label=command)
+        button.set_focus_on_click(False)
+        button.connect("clicked", lambda _, c=command: edit(c))
+        bar.pack_start(button, False, False, 0)
+        edits.append(button)
     again = Gtk.Button(label="Restart sign-in")
-    again.set_tooltip_text("Start a fresh session. Entered details will clear. No form will be resent.")
+    feedback.hint(again, "Start a fresh session. Entered details will clear. No form will be resent.")
     bar.pack_start(again, False, False, 0)
     end = Gtk.Button(label="Close")
     end.connect("clicked", lambda *_: window.destroy())
     bar.pack_start(end, False, False, 0)
     progress = Gtk.ProgressBar()
     frame.pack_start(progress, False, False, 0)
+    key_bar = PrivateKeys(frame)
     # A native recovery area stays outside the provider document. It never
     # covers a challenge or a late-arriving form and never accepts secrets.
     recovery = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5, margin=18)
@@ -194,7 +236,7 @@ def launch(url):
     hint = "Restarting clears this window. It won’t resend a form or request another code."
     if host == DASH:
         hint = "Local models can run without a Cloudflare login. " + hint
-    recovery.pack_start(Gtk.Label(xalign=0, wrap=True, label=hint), False, False, 0)
+    recovery.pack_start(Gtk.Label(xalign=0, wrap=True, max_width_chars=66, label=hint), False, False, 0)
     for row in recovery.get_children():
         row.show()
     session = {"owner": None, "view": None, "watch": None, "done": False,
@@ -202,11 +244,36 @@ def launch(url):
 
     def controls(enabled, *, busy=False):
         again.set_sensitive(enabled)
+        for button in edits:
+            button.set_sensitive(enabled and session["view"] is not None)
         if busy:
             spinner.start()
         else:
             spinner.stop()
             progress.set_fraction(0)
+
+    def edit(command):
+        current = session["view"]
+        if (current and window.get_focus() == current and not session.get("finishing")
+                and account_page(session["committed"], host)):
+            current.execute_editing_command(command)
+            return True
+        return False
+
+    def keys(_, event):
+        mods = event.state & Gtk.accelerator_get_default_mod_mask()
+        if mods == Gdk.ModifierType.CONTROL_MASK:
+            command = {"c":"Copy", "v":"Paste", "x":"Cut", "a":"SelectAll"}.get(Gdk.keyval_name(event.keyval))
+            if command:
+                return edit(command)
+        return False
+
+    def use_private(*_):
+        current = session["view"]
+        if (current and private_url and switch.get_visible() and not session.get("finishing")
+                and account_page(session["committed"]) and not current.is_loading()):
+            switch.hide()
+            current.load_uri(private_url)
 
     def stop_check():
         session["check_id"] = object()
@@ -228,8 +295,17 @@ def launch(url):
                 kind = "unknown"
             status = session["status"]
             pending = kind in ("blank", "unknown")
+            switch.set_visible(bool(private_url and account_page(session["committed"])
+                               and kind not in ("verify", "code", "keys", "private")
+                               and status not in (401, 403, 429)
+                               and (urlsplit(session["committed"]).path == "/login"
+                                    or pending and status == 400)))
             if not pending or attempt >= 3 or status >= 400:
-                info.set_text(host + "  ·  " + page_message(host, status, kind))
+                note = page_message(host, status, kind)
+                if pending and status == 400:
+                    note = failure_hint(session["committed"], status)
+                code = f"HTTP {status}  ·  " if status >= 400 else ""
+                info.set_text(host + "  ·  " + code + note)
             elif pending:
                 info.set_text(host + "  ·  Waiting for the page to display…")
             recovery.set_visible(pending and (attempt >= 3 or status >= 400))
@@ -246,6 +322,7 @@ def launch(url):
 
     def release():
         stop_check()
+        switch.hide()
         recovery.hide()
         session["committed"] = None
         if session["watch"] is not None:
@@ -336,7 +413,11 @@ def launch(url):
             return
         if event == WK.LoadEvent.STARTED:
             stop_check()
+            switch.hide()
+            feedback.dismiss()
             recovery.hide()
+            # A redirect can arrive before another document commits. Keep
+            # the last trusted page for the callback's origin check.
             session.update(failed=False, status=0)
             controls(True, busy=True)
             info.set_text("Opening " + host + "…")
@@ -381,6 +462,8 @@ def launch(url):
             GLib.IO_IN | GLib.IO_ERR | GLib.IO_HUP, revoked)
         view = make_view(False, proxy, True, account=host)
         session["view"] = view
+        if host == HOST:
+            key_bar.attach(view)
         view.connect("decide-policy", decide)
         view.connect("load-changed", changed)
         view.connect("notify::estimated-load-progress", advanced)
@@ -416,6 +499,8 @@ def launch(url):
         threading.Thread(target=connect, daemon=True).start()
 
     again.connect("clicked", restart)
+    switch.connect("clicked", use_private)
+    window.connect("key-press-event", keys)
     window.connect("destroy", closed)
     window.show_all()
     restart()

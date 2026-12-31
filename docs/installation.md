@@ -4,23 +4,25 @@
 
 ## Verify the download
 
-Download the [0.6.6 ISO](https://github.com/gary23w/meshtor/releases/download/v0.6.6/meshtor-os-0.6.6-amd64.iso) and [SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.6.6/SHA256SUMS). Open a terminal in the download folder and run the command for your system.
+Download the [0.6.7 ISO](https://github.com/gary23w/meshtor/releases/download/v0.6.7/meshtor-os-0.6.7-amd64.iso) and [SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.6.7/SHA256SUMS). Open a terminal in the download folder and run the command for your system.
 
 | System | Command |
 | --- | --- |
-| Windows PowerShell | `Get-FileHash .\meshtor-os-0.6.6-amd64.iso -Algorithm SHA256` |
-| Linux | `sha256sum meshtor-os-0.6.6-amd64.iso` |
-| macOS | `shasum -a 256 meshtor-os-0.6.6-amd64.iso` |
+| Windows PowerShell | `Get-FileHash .\meshtor-os-0.6.7-amd64.iso -Algorithm SHA256` |
+| Linux | `sha256sum meshtor-os-0.6.7-amd64.iso` |
+| macOS | `shasum -a 256 meshtor-os-0.6.7-amd64.iso` |
 
 Compare all 64 characters with the ISO entry in SHA256SUMS. Uppercase and lowercase are equivalent. If they differ, discard the download.
 
 ```text
-05bde0d2967c943468c3abc85412710864c9fc519c134ee0b116494d4568f216  meshtor-os-0.6.6-amd64.iso
+f31aa312b713d8ede8e41303271db9ca53d55bf0bd6137388d7cc7c97e060e68  meshtor-os-0.6.7-amd64.iso
 ```
 
 The ISO is unsigned. Matching hashes help detect corruption. For stronger assurance, check the value through an independent trusted source. Someone who replaces both the ISO and the checksum can make them match.
 
 ## Prepare a VM or USB drive
+
+On Windows with WSLg or Linux with KVM, the [optional QEMU launcher](https://github.com/gary23w/meshtor/releases/download/v0.6.7/meshtor-launcher-0.6.7.zip) keeps an accelerated desktop in proportion when you resize its window. Extract the ZIP, put the verified ISO beside its README and follow the [host setup instructions](build.md#trying-a-build). Check the ZIP against [SOURCE-SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.6.7/SOURCE-SHA256SUMS).
 
 - **Virtual machine** — Create a 64-bit Linux VM. Select the ISO as its virtual DVD and boot from it. You can skip the virtual hard disk for a live session. For an encrypted install, attach a new blank virtual disk. See the [QEMU examples](build.md#trying-a-build).
 - **USB drive** — Back up the USB drive first. Use a disk image writer, select the ISO as the source, check the target drive and write the image directly. **This erases the USB drive.** Copying the ISO as a file will not make a blank USB bootable. Restart the PC and select the USB drive from its boot menu.
@@ -85,7 +87,7 @@ The [network list](../rootfs/usr/local/lib/meshtor/networks.py) saves up to 64 n
 
 ## Updating Agent Garrett
 
-The [0.6.6 release](release-0.6.6.md) includes Agent Garrett 1.1.79. You can update Garrett independently of the OS.
+The [0.6.7 release](release-0.6.7.md) includes Agent Garrett 1.1.79. You can update Garrett independently of the OS.
 
 In a regular **Web** tab, open [Agent Garrett downloads](https://gary23w.github.io/agent-garrett/) and click **Upgrade Garrett on MeshTor OS**. You can also use **Upgrade Agent Garrett** in the MeshTor OS section. Wait for **Done**. An open app can finish its work. The launcher uses the updated version the next time you open Garrett.
 
@@ -97,8 +99,8 @@ Each upgrade uses the signed Agent Garrett APT repository through MeshTor and ch
 
 ## Updating a system
 
-**Moving to MeshTor OS 0.6.6** requires new boot media. There is no in-place OS upgrade. Updating Agent Garrett alone leaves the operating system unchanged. The 0.6.6 ISO includes the same verified Garrett 1.1.79 package as 0.6.5. Run `status --version` on 0.6.6 to check the booted version.
+**Moving to MeshTor OS 0.6.7** requires new boot media. There is no in-place OS upgrade. Updating Agent Garrett alone leaves the operating system unchanged. The 0.6.7 ISO includes the same verified Garrett 1.1.79 package as 0.6.6. Run `status --version` on 0.6.7 to check the booted version.
 
 **Live sessions** disappear at shutdown. Save anything you need to encrypted storage first. Download the ISO and SHA256SUMS from the same release. Verify the hash, write the ISO to fresh media and boot it. Keep the previous working image until you have tested the new one. You may need to enter Wi-Fi settings again. Booting the live OS does not change a standalone MeshTor installation.
 
-**Installed systems** can update Debian packages through MeshTor with `sudo apt update` and `sudo apt upgrade`. Reboot after kernel updates. MeshTor-specific programs and policy files come from the image and have no automatic update channel. Debian package updates alone will not upgrade an older installation to 0.6.6. Make a verified encrypted backup of your files, settings, saved network keys and invitations. Try 0.6.6 live before reinstalling. **Running the installer again erases the entire selected disk.**
+**Installed systems** can update Debian packages through MeshTor with `sudo apt update` and `sudo apt upgrade`. Reboot after kernel updates. MeshTor-specific programs and policy files come from the image and have no automatic update channel. Debian package updates alone will not upgrade an older installation to 0.6.7. Make a verified encrypted backup of your files, settings, saved network keys and invitations. Try 0.6.7 live before reinstalling. **Running the installer again erases the entire selected disk.**

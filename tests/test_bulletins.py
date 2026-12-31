@@ -56,6 +56,58 @@ class GlobalPages(unittest.TestCase):
         self.rx.change_public(dict(action="global-fetch", id=self.pub.key))
         self.rx.tick(self.reader, self.now)
 
+    def test_global_gateway_only_for_the_active_web_enabled_global_profile(self):
+        for mode, profile, enabled, expected in (
+                ("global", "global", True, "global"),
+                ("global", "global", False, "closed"),
+                ("global", "other", True, "web"),
+                ("private", "global", True, "web"),
+                ("offline", "global", True, "closed")):
+            with self.subTest(mode=mode, profile=profile, enabled=enabled):
+                hub = Hub(mode, control="fixture")
+                hub.active = profile
+                hub.records[profile] = dict(web=enabled)
+                hub.zone = MagicMock()
+                hub.zone.sock.recv.return_value = b"OK\n"
+                hub.routes()
+                hub.routes()
+                hub.zone.sock.sendall.assert_called_once()
+                first = hub.zone.sock.sendall.call_args.args[0].decode().split()[0]
+                self.assertEqual(first, expected if expected == "closed" else expected+"@"+hub.generation)
+                self.assertEqual(hub.browser_gate()["web"], expected != "closed")
+                hub.close()
+
+    def test_browser_load_limits_new_requests_and_restores_without_reissuing_blocks(self):
+        for peer in self.reader.peers:
+            self.receive(peer)
+        self.reader.web_busy = True
+        self.fetch()
+        self.assertEqual(len(self.rx.pending), 4)
+        original = self.rx.pending.copy()
+        self.reader.web_busy = False
+        self.rx.tick(self.reader, self.now + .1)
+        self.assertEqual(len(self.rx.pending), 8)
+        self.assertTrue(original.items() <= self.rx.pending.items())
+        self.reader.drain()
+        self.reader.web_busy = True
+        self.rx.tick(self.reader, self.now + .2)
+        self.assertEqual(self.rx.window, 4)
+        self.assertEqual(len(self.rx.pending), 8)
+        self.assertFalse(self.reader.drain())
+        self.assertEqual(set(self.rx.attempts.values()), {1})
+
+    def test_subscription_yields_more_bandwidth_than_foreground(self):
+        self.receive()
+        self.reader.web_busy = True
+        self.rx.account = MagicMock(remaining=30 * BLOCK)
+        self.fetch()
+        self.assertEqual(len(self.rx.pending), 2)
+        self.assertEqual(self.rx.account.remaining, 28 * BLOCK)
+        self.reader.web_busy = False
+        self.rx.tick(self.reader, self.now + .1)
+        self.assertEqual(len(self.rx.pending), 8)
+        self.assertEqual(self.rx.account.remaining, 22 * BLOCK)
+
     def test_publication_is_explicit_ephemeral_and_detached_from_browsing(self):
         for fields in [dict(public=False), dict(image="not an image"), dict(title="bad\tname"),
                        dict(body=" " * 100), dict(body="x" * (bulletins.TEXT + 1))]:
@@ -145,6 +197,87 @@ class GlobalPages(unittest.TestCase):
         self.assertFalse(any(peer == blocked for peer, _, _ in self.rx.pending.values()))
         self.assertTrue(any(self.rx.attempts[i] == 2 for i in self.rx.pending))
         self.assertEqual(len(self.rx.used), 2)
+
+    def small_offer(self, text):
+        self.pub = Board()
+        publish(self.pub, text, image="")
+        self.pub.tick(self.source, self.now)
+        self.offer = self.source.drain()[0][1]
+        for p in ("pub", "relay", "third"):
+            self.receive(p)
+
+    def test_first_screen_switch_keeps_verified_data_and_accepts_only_valid_late_blocks(self):
+        self.small_offer("Two sources. " * 2600)
+        self.reader.link_costs = {"pub": .81, "relay": .17, "third": .32}
+        self.fetch()
+        self.assertEqual({p for p, _ in self.reader.drain()}, {"relay"})
+        peer, old, _ = self.rx.pending[0]
+        self.rx.piece(peer, old, 0, base64.b64encode(self.pub.blocks[0]).decode(), self.now + .2)
+        self.reader.link_costs = {"pub": .12, "relay": float("inf"), "third": .34}
+        self.rx.tick(self.reader, self.now + .6)
+        self.assertFalse(self.reader.drain())
+        self.rx.tick(self.reader, self.now + 1)
+        self.assertEqual({p for p, _ in self.reader.drain()}, {"pub"})
+        self.assertEqual(self.rx.attempts, {0: 1, 1: 2, 2: 2})
+        self.assertEqual(self.rx.blocks, {0: self.pub.blocks[0]})
+        with self.assertRaises(ValueError):
+            self.rx.piece("third", old, 1, base64.b64encode(self.pub.blocks[1]).decode(), self.now+1.1)
+        self.rx.piece(peer, old, 1, base64.b64encode(self.pub.blocks[1]).decode(), self.now+1.2)
+        _, new, _ = self.rx.pending[2]
+        self.rx.piece("pub", new, 2, base64.b64encode(self.pub.blocks[2]).decode(), self.now+1.3)
+        self.assertTrue(self.rx.complete)
+        self.assertEqual(self.rx.prefix, self.pub.prefix)
+        self.assertEqual(self.rx.used, {"pub", "relay"})
+
+    def test_silent_first_provider_switches_once_before_normal_timeout(self):
+        self.small_offer("One block")
+        self.reader.link_costs = {"pub": .13, "relay": .24, "third": .38}
+        self.fetch()
+        self.assertEqual(self.reader.drain()[0][0], "pub")
+        self.rx.tick(self.reader, self.now + 1.4)
+        self.assertFalse(self.reader.drain())
+        self.rx.tick(self.reader, self.now + 1.51)
+        self.assertEqual(self.reader.drain()[0][0], "relay")
+        self.assertEqual(self.rx.attempts, {0: 2})
+        self.rx.tick(self.reader, self.now + 4)
+        self.assertFalse(self.reader.drain())
+        self.assertFalse(self.rx.complete)
+
+    def test_no_early_retry_without_eligible_provider(self):
+        self.receive("pub")
+        self.receive("relay")
+        self.reader.link_costs = {"pub": .13, "relay": float("inf")}
+        self.fetch()
+        self.assertEqual({p for p, _ in self.reader.drain()}, {"pub"})
+        self.reader.link_costs = {"pub": float("inf"), "relay": .18}
+        self.rx.spent["relay"] = (self.now, self.rx.quota - 4)
+        self.rx.tick(self.reader, self.now + 2)
+        self.assertFalse(self.rx.rescued or self.reader.drain())
+        self.assertEqual({p for p, _, _ in self.rx.pending.values()}, {"pub"})
+
+    def test_early_retry_respects_remaining_subscription_bytes(self):
+        self.small_offer("x" * (BLOCK + 1))
+        self.reader.link_costs = {"pub": .1, "relay": .2, "third": .3}
+        self.rx.account = MagicMock(remaining=3 * BLOCK)
+        self.fetch()
+        self.assertEqual(self.reader.drain()[0][0], "pub")
+        self.assertEqual(self.rx.account.remaining, BLOCK)
+        self.rx.tick(self.reader, self.now + 2)
+        self.assertFalse(self.rx.rescued or self.reader.drain())
+        self.assertEqual(self.rx.account.remaining, BLOCK)
+
+    def test_verified_delivery_and_live_cost_both_affect_ranking(self):
+        for p in self.reader.peers:
+            self.receive(p)
+        self.reader.link_costs = {"pub": .10, "relay": .16, "third": .88}
+        self.rx.turnaround["pub"] = (1.2, self.now)
+        self.fetch()
+        self.assertEqual(self.rx.pending[0][0], "relay")
+        self.rx.speeds["relay"] = .14
+        self.reader.link_costs["relay"] = 2.8
+        self.assertEqual(self.rx.seconds("relay", self.now), 2.8)
+        self.assertEqual(self.rx.seconds("pub", self.now), 1.2)
+        self.assertNotIn("link_costs", self.rx.status())
 
     def test_full_neighborhood_limits_refills_and_replaces_lost_source(self):
         for reduced, limit in ((False, 3), (True, 2)):

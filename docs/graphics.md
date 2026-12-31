@@ -42,11 +42,11 @@ The live session looks for a refresh rate near 120 Hz on a single active output,
 
 ## Virtual machines
 
-On accelerated VirtIO, **Automatic** window buffering keeps a copy of Home so X11 can uncover it without asking the app to redraw the whole window. Animated windows keep drawing directly. Other displays keep window buffering for dragging. To force buffering on or off for every window, set `MESHTOR_WINDOW_BACKING=1` or `0` before the live desktop starts.
+On accelerated VirtIO, **Automatic** window buffering keeps copies of Home and Tools so X11 can uncover them without asking the apps to redraw every control. Animated windows keep drawing directly. Other displays keep window buffering for dragging. To force buffering on or off for every window, set `MESHTOR_WINDOW_BACKING=1` or `0` before the live desktop starts.
 
 In VirtIO guests, Web uses software compositing for its local start page to reduce graphics work while other apps are opening. Websites and video keep their existing acceleration settings. Run `mesh-graphics` to see the active mode and renderer.
 
-Use `--auto-graphics` on the VM launcher to choose VirGL when the host reports direct hardware acceleration. Otherwise the launcher uses VirtIO 2D. The VM takes at most as many virtual CPUs as the host reports. The Windows preview uses the default WSL distribution and discovers its user and KVM group each time.
+Use `--auto-graphics` on the VM launcher to choose VirGL when the host reports direct hardware acceleration. Otherwise the launcher uses VirtIO 2D. The VM takes at most as many virtual CPUs as the host reports. The Windows launcher uses the default WSL distribution and discovers its user and KVM group each time.
 
 The launcher keeps a working graphics driver. When WSL starts on software rendering, it checks for an accelerated Mesa D3D12 bridge. If Windows reports a single active display adapter, the launcher tries it first and verifies the renderer. With multiple active adapters, a mismatch or an unavailable hint, the driver chooses. Explicit driver, software and adapter choices take precedence. The guest has no host adapter preference.
 

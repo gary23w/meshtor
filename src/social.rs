@@ -14,6 +14,7 @@ pub(super) const BULK_LINE: usize = 22 * 1024;
 pub(super) const BULK_BURST: usize = 112;
 pub(super) const RELAY_BURST: usize = 64;
 pub(super) const RELAY_PREFIX: &[u8] = b"[\"global1\",\"mesh2\",";
+const CHAT_RESERVE: usize = 8;
 
 pub(super) fn bulletin_line(line: &str) -> bool {
     line.len() <= BULK_LINE
@@ -201,7 +202,7 @@ pub(super) fn deliver(n: &Network, to: &str, body: &str, ads: bool) -> (usize, u
             continue;
         }
         eligible += 1;
-        if bulletin && p.tx.capacity() <= 8 {
+        if bulletin && p.tx.capacity() <= CHAT_RESERVE {
             continue; // Leave room for chat, directory traffic and control messages.
         }
         if p.tx
@@ -228,6 +229,51 @@ pub(super) fn deliver(n: &Network, to: &str, body: &str, ads: bool) -> (usize, u
     (sent, eligible)
 }
 
+fn peer_line(n: &Network, ads: bool) -> String {
+    // Preserve the original capability list for older readers. Only the
+    // local Global FIND socket gets the optional link costs, never DESK.
+    let peers = n.peers.lock().unwrap();
+    let now = tokio::time::Instant::now();
+    let mut flags = Vec::with_capacity(peers.len());
+    let mut costs = Vec::new();
+    let mut congested = 0;
+    for (id, p) in peers.iter() {
+        if p.quality.weak || p.tx.capacity() <= CHAT_RESERVE {
+            congested += 1;
+        }
+        let flag = if !ads {
+            p.modern as u8
+        } else if p.bulletins && p.relay {
+            2
+        } else {
+            p.bulletins as u8
+        };
+        flags.push(format!("{}:{flag}", addr(id)));
+        if ads && !n.private && p.bulletins {
+            let free = p.tx.capacity();
+            let queued = p.tx.max_capacity() - free;
+            let room = !p.tx.is_closed() && free > CHAT_RESERVE;
+            if let Some(ms) = p.quality.cost(now, queued, room) {
+                costs.push(format!("{}:{ms}", addr(id)));
+            }
+        }
+    }
+    drop(peers);
+    let reduced = ads && !n.private && gateway::mesh_load(flags.len(), congested, now);
+    flags.sort_unstable();
+    costs.sort_unstable();
+    let mut line = format!("PEERS\t{}", flags.join(" "));
+    if !costs.is_empty() || reduced {
+        line.push('\t');
+        line.push_str(&costs.join(" "));
+    }
+    if reduced {
+        line.push_str("\treduced");
+    }
+    line.push('\n');
+    line
+}
+
 pub(super) async fn desktop(
     n: Arc<Network>,
     sock: UnixStream,
@@ -252,16 +298,9 @@ pub(super) async fn desktop(
     loop {
         let response = tokio::select! {
             _=tick.tick()=>{
-                let mut peers=n.peers.lock().unwrap().iter().map(|(id,p)|{
-                    let flag = if !ads { p.modern as u8 }
-                        else if p.bulletins && p.relay { 2 }
-                        else { p.bulletins as u8 };
-                    format!("{}:{}",addr(id),flag)
-                }).collect::<Vec<_>>();
-                peers.sort();
-                if last.as_ref()==Some(&peers){continue}
-                let out=format!("PEERS\t{}\n",peers.join(" "));
-                last=Some(peers);
+                let out=peer_line(&n,ads);
+                if last.as_ref()==Some(&out){continue}
+                last=Some(out.clone());
                 out
             }
             data=inbox.recv()=>match data{
@@ -479,23 +518,49 @@ mod tests {
         assert_eq!(wire_message("hello").unwrap().as_ref(), b"hello");
     }
     #[test]
+    fn only_global_find_reports_quality_and_reserved_queue_pressure() {
+        let mut node = local::network(Identity::generate());
+        let n = Arc::get_mut(&mut node).unwrap();
+        let id = [8; 16];
+        let label = addr(&id);
+        let (tx, _rx) = mpsc::channel(24);
+        let mut peer = Peer::new(String::new(), tx.clone(), true);
+        peer.bulletins = true;
+        peer.relay = true;
+        n.peers.lock().unwrap().insert(id, peer);
+        let plain = format!("PEERS\t{label}:2\n");
+        n.private = false;
+        assert_eq!(peer_line(n, true), plain);
+        n.measure(id, |link| {
+            let start = tokio::time::Instant::now();
+            let nonce = link.probe(start, true).unwrap().unwrap();
+            link.reply(nonce, start + Duration::from_millis(270));
+        });
+        assert_eq!(
+            peer_line(n, true),
+            format!("PEERS\t{label}:2\t{label}:270\n")
+        );
+        assert_eq!(peer_line(n, false), format!("PEERS\t{label}:1\n"));
+        while tx.capacity() > CHAT_RESERVE {
+            tx.try_send((false, "test".into())).unwrap();
+        }
+        assert_eq!(peer_line(n, true), format!("PEERS\t{label}:2\t{label}:0\n"));
+        assert_eq!(deliver(n, &label, "direct", false), (1, 1));
+        n.private = true;
+        assert_eq!(peer_line(n, true), plain);
+    }
+
+    #[test]
     fn global_file_channel_requires_an_upgraded_neighbor_and_find() {
         let mut node = local::network(Identity::generate());
         let n = Arc::get_mut(&mut node).unwrap();
         let id = [7; 16];
         let to = addr(&id);
         let (tx, mut rx) = mpsc::channel(24);
-        n.peers.lock().unwrap().insert(
-            id,
-            Peer {
-                onion: String::new(),
-                tx,
-                modern: true,
-                bulletins: false,
-                relay: false,
-                degree: 1,
-            },
-        );
+        n.peers
+            .lock()
+            .unwrap()
+            .insert(id, Peer::new(String::new(), tx, true));
         let data = format!("[\"global1\",\"piece\",\"{}\"]", "a".repeat(21950));
         assert!(bulletin_line(&data));
         assert!(!bulletin_line(&format!("{data}\n")));
@@ -527,12 +592,9 @@ mod tests {
         n.peers.lock().unwrap().insert(
             id,
             Peer {
-                onion: String::new(),
-                tx,
-                modern: true,
                 bulletins: true,
                 relay: true,
-                degree: 1,
+                ..Peer::new(String::new(), tx, true)
             },
         );
         let mut events = n.directory.subscribe();
