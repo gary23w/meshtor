@@ -2,7 +2,7 @@
 
 # <img src="docs/meshtor.png" width="48" height="48" align="absmiddle" alt=""> MeshTor OS
 
-[![Join the Agent Garrett Discord](https://img.shields.io/badge/Discord-Join%20Agent%20Garrett-5865F2?logo=discord&logoColor=white)](https://discord.gg/des74fqaz)
+[![Join the Agent Garrett Discord](https://img.shields.io/badge/Discord-Join%20Agent%20Garrett-5865F2?logo=discord&logoColor=white)](https://discord.gg/UkYYtJtE49)
 
 MeshTor OS is brought to you by the [Fuck Data Brokers community](https://agent.garrettstimpson.ca/discord).
 
