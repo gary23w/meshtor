@@ -34,11 +34,17 @@ class Profile(unittest.TestCase):
     def test_cli_uses_the_installed_program_with_the_same_profile_and_proxy(self):
         from runpy import run_path
         selected = "/home/user/.local/share/meshtor/garrett/1.2.3/usr/bin/agent-garrett"
-        with patch.object(sys, "path", sys.path.copy()), tempfile.TemporaryDirectory() as tmp, \
-                patch.dict(os.environ, HOME=tmp), \
-                patch("garrett_update.program", return_value=selected), patch.object(os, "umask"), \
-                patch.object(os, "geteuid", return_value=1000), patch.object(sys, "argv", ["garrett", "--build-version"]), \
-                patch.object(os, "execve", side_effect=SystemExit) as execute, self.assertRaises(SystemExit):
+        with (
+            patch.object(sys, "path", sys.path.copy()),
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, HOME=tmp),
+            patch("garrett_update.program", return_value=selected),
+            patch.object(os, "umask"),
+            patch.object(os, "geteuid", return_value=1000),
+            patch.object(sys, "argv", ["garrett", "--build-version"]),
+            patch.object(os, "execve", side_effect=SystemExit) as execute,
+            self.assertRaises(SystemExit),
+        ):
             run_path(str(LIB / "garrett_host.py"), run_name="__main__")
         command, argv, env = execute.call_args.args
         self.assertEqual((command, argv), (selected, [selected, "--build-version"]))

@@ -14,9 +14,10 @@ class WebStart(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("test_browser", source)
         module = importlib.util.module_from_spec(spec)
         gi = MagicMock()
+        # WindowGate imports the on-image workbench lazily during the test.
+        self.enterContext(patch.object(sys, "path", sys.path.copy()))
         with patch.dict(sys.modules, {"gi": gi, "gi.repository": gi.repository}), patch.dict(os.environ):
-            with patch.object(sys, "path", sys.path.copy()):
-                spec.loader.exec_module(module)
+            spec.loader.exec_module(module)
         self.glib = module.GLib
         self.module = module
         b = self.b = module.Browser.__new__(module.Browser)
@@ -100,6 +101,7 @@ class WebStart(unittest.TestCase):
                      dict(source=base.replace("https:", "http:")), dict(source=base.replace(".io/", ".io.example/")),
                      dict(source=base.replace("https://", "https://name@")),
                      dict(link=base + "meshtor.html?url=other"), dict(link=base + "?upgrade=meshtor"),
+                     dict(link=base + "meshtor.html#setup"), dict(link=other + "meshtor.html"),
                      dict(link=web.GARRETT_UPGRADES[0], target=web.GARRETT_UPGRADES[1])):
             with self.subTest(**case):
                 self.click_download(**case)
