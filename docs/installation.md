@@ -4,18 +4,18 @@
 
 ## Verify the download
 
-Download the [0.6.4 ISO](https://github.com/gary23w/meshtor/releases/download/v0.6.4/meshtor-os-0.6.4-amd64.iso) and [SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.6.4/SHA256SUMS). Open a terminal in the download folder and run the command for your system.
+Download the [0.6.5 ISO](https://github.com/gary23w/meshtor/releases/download/v0.6.5/meshtor-os-0.6.5-amd64.iso) and [SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.6.5/SHA256SUMS). Open a terminal in the download folder and run the command for your system.
 
 | System | Command |
 | --- | --- |
-| Windows PowerShell | `Get-FileHash .\meshtor-os-0.6.4-amd64.iso -Algorithm SHA256` |
-| Linux | `sha256sum meshtor-os-0.6.4-amd64.iso` |
-| macOS | `shasum -a 256 meshtor-os-0.6.4-amd64.iso` |
+| Windows PowerShell | `Get-FileHash .\meshtor-os-0.6.5-amd64.iso -Algorithm SHA256` |
+| Linux | `sha256sum meshtor-os-0.6.5-amd64.iso` |
+| macOS | `shasum -a 256 meshtor-os-0.6.5-amd64.iso` |
 
 Compare all 64 characters with the ISO entry in SHA256SUMS. Uppercase and lowercase are equivalent. If they differ, discard the download.
 
 ```text
-b385145e740137da51676d9c3cdc970607018901f33df7f258c9c471dc2d82d9  meshtor-os-0.6.4-amd64.iso
+d18517ea080869517d5582746edda174e49a6e4ce0804b1171eb6195a8cb5ef4  meshtor-os-0.6.5-amd64.iso
 ```
 
 The ISO is unsigned. Matching hashes help detect corruption. For stronger assurance, check the value through an independent trusted source. Someone who replaces both the ISO and the checksum can make them match.
@@ -81,7 +81,7 @@ The [network list](../rootfs/usr/local/lib/meshtor/networks.py) saves up to 64 n
 
 ## Updating Agent Garrett
 
-The [0.6.4 release](release-0.6.4.md) includes Agent Garrett 1.1.79. You can update Garrett independently of the OS.
+The [0.6.5 release](release-0.6.5.md) includes Agent Garrett 1.1.79. You can update Garrett independently of the OS.
 
 In a regular **MeshTor Web** tab, open [Agent Garrett downloads](https://gary23w.github.io/agent-garrett/) and click **Upgrade Garrett on MeshTor OS**. You can also use **Upgrade Agent Garrett** in the MeshTor OS section. Wait for **Done**. An open app can finish its work. The launcher uses the updated version the next time you open Garrett.
 
@@ -93,8 +93,8 @@ Each upgrade uses the signed Agent Garrett APT repository through MeshTor and ch
 
 ## Updating a system
 
-**Moving to MeshTor OS 0.6.4** requires new boot media. There is no in-place OS upgrade. Updating Agent Garrett alone leaves the operating system unchanged. The 0.6.4 ISO includes the same verified Garrett 1.1.79 package as 0.6.3. Run `status --version` on 0.6.4 to check the booted version.
+**Moving to MeshTor OS 0.6.5** requires new boot media. There is no in-place OS upgrade. Updating Agent Garrett alone leaves the operating system unchanged. The 0.6.5 ISO includes the same verified Garrett 1.1.79 package as 0.6.4. Run `status --version` on 0.6.5 to check the booted version.
 
 **Live sessions** disappear at shutdown. Save anything you need to encrypted storage first. Download the ISO and SHA256SUMS from the same release. Verify the hash, write the ISO to fresh media and boot it. Keep the previous working image until you have tested the new one. You may need to enter Wi-Fi settings again. Booting the live OS does not change a standalone MeshTor installation.
 
-**Installed systems** can update Debian packages through MeshTor with `sudo apt update` and `sudo apt upgrade`. Reboot after kernel updates. MeshTor-specific programs and policy files come from the image and have no automatic update channel. Debian package updates alone will not upgrade an older installation to 0.6.4. Make a verified encrypted backup of your files, settings, saved network keys and invitations. Try 0.6.4 live before reinstalling. **Running the installer again erases the entire selected disk.**
+**Installed systems** can update Debian packages through MeshTor with `sudo apt update` and `sudo apt upgrade`. Reboot after kernel updates. MeshTor-specific programs and policy files come from the image and have no automatic update channel. Debian package updates alone will not upgrade an older installation to 0.6.5. Make a verified encrypted backup of your files, settings, saved network keys and invitations. Try 0.6.5 live before reinstalling. **Running the installer again erases the entire selected disk.**

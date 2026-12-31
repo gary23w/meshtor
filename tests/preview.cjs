@@ -38,6 +38,16 @@ async function test() {
     assert.equal(await page.locator(".site").count(),19);
     await page.click("#categories button:text-is('News')");
     assert.equal(await page.locator(".site").count(),4);
+    await page.hover("#categories button:text-is('Search')");
+    const underlined = await page.locator("#categories button").evaluateAll(buttons =>
+      buttons.filter(button => getComputedStyle(button).borderBottomColor !== "rgba(0, 0, 0, 0)")
+        .map(button => button.textContent));
+    assert.deepEqual(underlined,["News"]);
+    const active = page.locator("#categories button[aria-pressed=true]");
+    assert.deepEqual(await active.evaluate(button => {
+      const s = getComputedStyle(button);
+      return [s.borderRadius,s.borderTopWidth,s.borderInlineWidth,s.borderBottomWidth,s.backgroundColor];
+    }),["0px","0px","0px","2px","rgba(0, 0, 0, 0)"]);
     await page.click("#settings");
     const picker = page.locator("#desktopTheme");
     assert.deepEqual(await picker.locator("option").allTextContents(),["Peaceful","Agent Garrett","0rcus"]);

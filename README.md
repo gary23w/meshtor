@@ -2,7 +2,7 @@
 
 A Linux desktop for browsing through Tor, chatting and sharing files. No account required.
 
-**[Download MeshTor OS 0.6.4 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.6.4/meshtor-os-0.6.4-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.6.4)
+**[Download MeshTor OS 0.6.5 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.6.5/meshtor-os-0.6.5-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.6.5)
 
 ## Try it without installing
 
@@ -20,7 +20,7 @@ Boot the ISO, choose **Install MeshTor OS - Encrypted disk** and [follow the ins
 
 ## Benchmarks
 
-Rain ran for one minute in a 1 GiB VM with four virtual CPUs, Web, Mousepad, Garrett and Terminal open. The published ISO still stalled under load. The CPU and network tests used pre-release builds.
+Rain ran for one minute in a 1 GiB VM with four virtual CPUs, Web, Mousepad, Garrett and Terminal open. The published 0.6.4 ISO still stalled under load. The CPU and network tests used pre-release builds.
 
 | Test | Result |
 | --- | --- |

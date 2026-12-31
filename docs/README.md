@@ -1,6 +1,6 @@
 # MeshTor OS guides
 
-[Download MeshTor OS](../README.md) · [Release notes for 0.6.4](release-0.6.4.md) · [Previous release](release-0.6.3.md)
+[Download MeshTor OS](../README.md) · [Release notes for 0.6.5](release-0.6.5.md) · [Previous release](release-0.6.4.md)
 
 ## Get started
 

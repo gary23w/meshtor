@@ -120,8 +120,8 @@ button.primary:hover:not(:disabled){background:var(--ink);border-color:var(--ink
 .search input{width:100%;min-width:0;border:0;padding:6px 0;color:var(--ink);background:transparent;outline:none}
 kbd{font-size:13px;padding:0 5px;border:1px solid var(--line)}
 .categories{gap:clamp(14px,2.8vw,30px);flex-wrap:wrap;border-bottom:1px solid var(--line);margin:13px 0 6px}
-.categories button{border-bottom:2px solid transparent;min-height:37px;color:var(--mut);font-size:14px}
-.categories button[aria-pressed=true],.categories button:hover{color:var(--ember);border-color:var(--ember)}
+.categories button{appearance:none;border-radius:0;border-bottom:2px solid transparent;min-height:37px;color:var(--mut);font-size:14px}
+.categories button[aria-pressed=true]{border-bottom-color:var(--ember)}
 #gate:not(:empty){margin:14px 0;color:var(--light)}
 #sites{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:26px}
 .site{background:transparent;border:0;border-bottom:1px solid var(--line);padding:16px 4px;gap:16px;text-align:left}
