@@ -1,0 +1,62 @@
+# Build and release MeshTor OS
+
+[All guides](README.md) · [Download MeshTor OS](../README.md)
+
+Run the commands below from the repository root unless indicated otherwise.
+
+## Build the ISO
+
+Use a clean, trusted x86-64 Linux build VM. The project includes the MeshTor engine source and Cargo lockfile in [vendor/meshtor](../vendor/meshtor). No separate website checkout is needed. The desktop uses Openbox, tint2 and a small [Python launcher](../rootfs/usr/local/bin/mesh-home). The image includes Debian packages and selected non-free Wi-Fi firmware.
+
+Use a recent stable Rust toolchain with Cargo (tested with 1.97.1), a C/C++ build toolchain and these Debian build packages. The build needs network access for Cargo dependencies, Debian packages and the latest stable Agent Garrett release. [The installer](../install-garrett.sh) checks the signed package list with the same release key used by the desktop updater. It verifies the x86-64 Linux archive and runs the bundled launcher as an unprivileged user inside the image. An absolute `GARRETT_ARCHIVE` path can supply the archive locally. The file must match the current signed checksum, and release discovery still requires network access. The runtime firewall applies inside the booted image.
+
+```bash
+sudo apt-get update
+sudo apt-get install build-essential pkg-config libssl-dev ca-certificates curl \
+  debootstrap debian-archive-keyring squashfs-tools util-linux python3 gpg gpgv genisoimage
+bash build.sh
+sudo bash assemble.sh
+(cd out && sha256sum --check SHA256SUMS)
+```
+
+[build.sh](../build.sh) stages the Rust sources, runs the release tests with Tor enabled and places three programs in `out/bin/`. [assemble.sh](../assemble.sh) uses root for debootstrap, chroots, temporary mounts and image assembly. Review it and [configure.sh](../configure.sh) first. Run `configure.sh` only through the assembler inside the image. Move any previous image, checksums and package list out of `out/` before rebuilding.
+
+- `out/meshtor-os-0.6.2-amd64.iso` includes the live desktop and offline installer.
+- `out/SHA256SUMS` contains its checksum and `out/packages.txt` records the installed package versions.
+- Debian mirrors change over time. Rebuilds may produce a different hash. The published image is unsigned.
+
+### Checking Garrett before release
+
+The assembler reads the finished ISO and compares the bundled files with a fresh copy of the latest verified Linux package. An unavailable release, an invalid signature, a stale cache or a version change stops the build. Allow about 1.5 GB of temporary space for this check. For a preview or repack, start with a disposable image tree named `root`, omit the old `opt/agent-garrett`, `usr/share/applications/agent-garrett.desktop` and `usr/local/bin/garrett` entries during extraction, then run `bash "$src/install-garrett.sh" root` before compression. Here `$src` is the absolute path of this checkout.
+
+Use `python3 -I -B tools/garrett_release.py verify path/to/image.iso` to check a candidate without publishing. This compares against the current stable release, so old images are expected to fail when Garrett advances. The version and signed archive digest used at build time are recorded in `/opt/agent-garrett/release.sha256`.
+
+For a public release, stage the ISO, SHA256SUMS, source files and notes in a GitHub release draft with its matching tag and commit. Check the publishing account and boot the candidate. Use `python3 -I -B tools/publish_iso.py DRAFT_ID path/to/image.iso` with the authenticated GitHub CLI. This command publishes the draft as latest only after matching the uploaded ISO and checksum to the local image and running the Garrett check again. If Garrett has advanced, rebuild and retest before publication.
+
+### Trying a build
+
+To try a build with QEMU and KVM, install `qemu-system-x86` on the build host and run the following as a normal user. This example creates a networked VM without a hard disk. It will contact Tor and participate in public discovery.
+
+```bash
+qemu-system-x86_64 -enable-kvm -cpu host -m 3072 -smp 3 -vga virtio \
+  -nic user,model=virtio-net-pci -boot d \
+  -cdrom out/meshtor-os-0.6.2-amd64.iso
+```
+
+For one desktop at native size, use `python3 tools/live_pair.py --single out/meshtor-os-0.6.2-amd64.iso`. When the ISO lives on a Windows drive under `/mnt`, the helper makes a temporary Linux copy and verifies the copy against the original. Allow space for one ISO in `/tmp`. The copy is removed at normal exit. This check cannot authenticate the original.
+
+**Settings → Graphics** reports the session's rendering mode. To test a host with working QEMU GTK GL and VirGL support, add `--virgl` to the helper command. This enables 3D at both ends. The default 2D path measured lower input latency on our WSLg test system. Use `MESHTOR_SOFTWARE_RENDERING=1 web` in the guest to diagnose browser rendering problems.
+
+For two side-by-side live VMs on Linux or WSLg, install QEMU with GTK support, `x11-utils` and `x11-xserver-utils` on the host. From an X11 session with access to KVM, run `python3 tools/live_pair.py out/meshtor-os-0.6.2-amd64.iso`. Each guest gets 3 GiB, three virtual CPUs, a VirtIO display, its own network and no disk. The helper sizes both GTK surfaces via X11. On WSLg, keep layout changes on that side to avoid a stale Windows mirror. If needed, run `python3 tools/live_pair.py --arrange PID1 PID2` with the two printed Linux process IDs to restore their layout without rebooting.
+
+Use `-nic none` in place of the networking option for an offline trial. To try the installer, add a **new, empty** virtual disk to this example. Run `qemu-img create -f qcow2 meshtor-test.qcow2 24G` in a fresh directory and add `-drive file=meshtor-test.qcow2,format=qcow2,if=virtio` to QEMU. Select the installer from the ISO. After setup powers off, remove the `-cdrom` argument and change `-boot d` to `-boot c`. Keep the same virtual disk. Physical storage and Wi-Fi hardware remain untested.
+
+## License
+
+The project source uses the [MIT license](../LICENSE). Debian packages, firmware and third-party libraries retain their own licenses. Installed package copyright files are under `/usr/share/doc/` in the live system.
+
+The [release](https://github.com/gary23w/meshtor/releases/tag/v0.6.2) includes the OS and MeshTor code in GitHub's source archives. [sources.tsv](https://github.com/gary23w/meshtor/releases/download/v0.6.2/sources.tsv) maps installed packages to sources and lists each source file's SHA-256. [SOURCE-SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.6.2/SOURCE-SHA256SUMS) covers the source archives, the source map and the installed package manifest.
+
+The Debian source archives are [desktop additions](https://github.com/gary23w/meshtor/releases/download/v0.6.2/debian-desktop.tar), [browser and runtime](https://github.com/gary23w/meshtor/releases/download/v0.5.0/debian-browser.tar), [Debian A](https://github.com/gary23w/meshtor/releases/download/v0.4.0/debian-a.tar), [Debian B](https://github.com/gary23w/meshtor/releases/download/v0.4.0/debian-b.tar) and [fonts](https://github.com/gary23w/meshtor/releases/download/v0.4.0/debian-fonts.tar). MeshTor OS 0.6.2 includes the [Agent Garrett 1.1.79 Linux x86-64 archive](https://github.com/gary23w/agent-garrett/releases/tag/v1.1.79). The [build tool](../tools/garrett_release.py) resolves the stable version for each new image.
+
+Extract the archive containing the package and use `dpkg-source -x` with its .dsc file. The [Rust crates](https://github.com/gary23w/meshtor/releases/download/v0.5.0/rust-crates.tar) contain the Rust dependencies for the Linux target. Verify individual crates against [Cargo.lock](../vendor/meshtor/Cargo.lock).

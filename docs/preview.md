@@ -63,7 +63,7 @@ Early development builds had three distinct problems. One group showed two neigh
 
 ## Reproducing the checks
 
-Use a clean Linux build directory and the [normal build instructions](../README.md#build-the-iso). The preview does not need Chromium, Playwright or QEMU installed in the guest. For the optional UI test, make `playwright-core` available to Node on the development machine and point `CHROME` to your installed Chrome or Chromium executable.
+Use a clean Linux build directory and the [normal build instructions](build.md#build-the-iso). The preview does not need Chromium, Playwright or QEMU installed in the guest. For the optional UI test, make `playwright-core` available to Node on the development machine and point `CHROME` to your installed Chrome or Chromium executable.
 
 ```sh
 python3 -B -m unittest discover -s tests

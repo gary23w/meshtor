@@ -1,0 +1,102 @@
+# Networks, chat and file sharing
+
+[All guides](README.md) · [Download MeshTor OS](../README.md)
+
+MeshTor OS is a Linux desktop for x86-64 PCs. Open **Internets** to explore the Global mesh or create an Internet for your household, friends or devices. Each Internet has its own signed front page and private names. You can publish a directory listing, share a private invitation or connect two computers without an Internet connection. No MeshTor account or subscription is required.
+
+## Internets and devices
+
+An Internet is a set of pages hosted by its owner, with its own signing key, membership key and local `.mesh` names. The same name can lead to different content in two Internets. For example, a family can publish a notice at `home.mesh` and a temperature at `air.mesh`. A workshop can reuse `air.mesh` for a different sensor. You choose which Internet is active for the desktop.
+
+| Boot choice | How to join | What leaves the machine |
+| --- | --- | --- |
+| Global, the default | Select a listing in **Discover Internets** or choose **Join by invitation** | Global discovery and direct peer traffic over Tor. The local web gateway starts enabled on the Global page. |
+| Private networks only | Exchange invitations privately. No Global listings or discovery. | Private peer connections over Tor. The base page permits Tor web access. |
+| Offline peers on a local network | Enter the invitation and the host's private IPv4 address | Local network setup and encrypted peer connections on TCP 9467. No Tor, web proxy or public DNS. |
+
+### Start an Internet
+
+1. Open **Internets → Create Internet**. Choose a name and color. Leave **List on Global** unchecked for invitation-only access. A passphrase is optional in all modes. If you use one, choose a unique, randomly generated passphrase of at least 14 characters.
+2. On an encrypted installation, select **Save access keys** if you want to keep ownership after reboot. Losing the owner's signing key means losing the ability to publish updates to that Internet. A visitor invitation cannot restore it.
+3. Select **Edit front page** to change the welcome text and page accent for everyone. Use **Add page** to give a sensor or notice a name such as `garden.mesh`. The owner can publish up to 16 pages with a label and a reading of up to 640 bytes each. The name `home.mesh` is reserved. Pages display text. They cannot run remote JavaScript, operate actuators or connect to other devices on your LAN.
+4. Choose **Invite** to reveal the invitation. Send it through a trusted channel. Send the passphrase separately. Compare the entire owner ID with your visitors over an independent channel. An invitation is a credential. Avoid posting it in public chat, screenshots, shell commands or public issue reports.
+5. Stay on that Internet while hosting. Closing the browser leaves the service running. **Leave**, switching to another Internet, shutting down or losing the host connection stops delivery. There is no permanent hosting service. A lost connection or a fresh Tor rendezvous can take minutes to recover.
+
+### Find, visit and switch
+
+Global shows signed listings from your current direct neighbors. If a listing is open, anyone receiving it can join. A locked listing exposes the title, owner key and passphrase-protected invitation. Listings refresh while the owner hosts and expire after about 75 seconds without a refresh. The list can be empty when there are no peers or nobody is listing. It is a local view of the network. MeshTor has no central catalog or permanent directory server. Discovery is best effort and can take minutes or time out. You can use an invitation from a trusted host without first finding each other on Global.
+
+Use **Join** or **Join by invitation**, then wait for **Owner signature verified**. That message verifies the key in the invitation. A stranger can use any display name, so compare the full owner ID. **My Internets** switches the entire desktop's selected Internet. Switching closes its old page connection, discards the visitor's received pages and replaces the local DNS names and Tor gateway isolation groups. Open Chat windows, independent terminal tools and Global discovery have their own sessions. The gateway revokes the site route on a switch. MeshTor Web closes the view when its route ends or the local page reports a change. Switching cannot erase downloads, clipboard contents, other apps or remote account activity. Close browsers before switching sensitive sessions.
+
+Use **Settings** to choose a personal name and which page to open first. Use the sliders on Global to change its welcome message and page accent locally. On a visitor's Internet the owner's pages stay signed. A visitor can change their own starting page without changing anyone else's view. Reopen **Internets** or use the browser’s Home button to return to your selected start page. A fresh OS boot starts on its configured base page. Choose a saved Internet to reconnect or resume hosting.
+
+**Save current profile & keys** records a profile on the encrypted installation. After saving, changes to that profile are saved automatically. **Remove saved copy** keeps the current session in memory. **Forget this Internet** leaves it and removes its local entry. Neither operation invalidates copies held by others. To exclude someone who has the membership secret, create a new Internet and share its invitation only with the intended group.
+
+### Personal DNS and IoT readings
+
+Use the **.mesh bar inside Internets** to open names. The top browser address bar is for websites. The [gateway](../src/gateway.rs) answers registered `.mesh` names locally over UDP and TCP with a zero-lifetime IPv4 loopback address, returns no IPv6 address, and rejects unknown private names. It refuses `.mesh` destinations on both Tor proxies. The local page viewer selects the named data. This release provides no arbitrary HTTP hosting, LAN scanning, port forwarding or public DNS registration.
+
+User-created Internets begin with the Tor web proxies and public DNS blocked. In a Tor boot, **Settings → Allow web and public DNS through Tor** opts the local gateways back in for the current Internet. This changes access for all apps using the gateways, including APT. It cannot enable direct connections. Opening or closing a network's gateways or changing the DNS name set also ends in-flight proxy connections. The dedicated MeshTor terminal client and Chat are separate.
+
+In an owner session, run `mesh-page` to print the selected **public owner ID**. Record that ID once when setting up your sensor. An update is refused if the desktop switches to a different Internet. Pipe one printable line into the command. Use real sensor output in place of the sample temperature.
+
+```sh
+owner=$(mesh-page)
+printf '%s\n' '22.5 C' | mesh-page "$owner" air.mesh 'Air temperature'
+dns air.mesh
+```
+
+Visitors request a fresh signed snapshot roughly every 10 seconds. Readings are visible to all members, who can copy them. This is a small dashboard for sharing data. Avoid using it for safety-critical controls.
+
+![A second offline VM opens the signed Greenhouse temperature page in Firefox](sensor.png)
+
+### Two computers without the Internet
+
+Boot both in **Offline peers on a local network** or install with network mode **3**. Use a direct Ethernet cable, a switch or a local Wi-Fi network that permits peer communication. The offline Ethernet profile uses link-local addressing, so a router is optional. The host chooses **Create Internet → Invite** and shares its invitation and reachable address. The other user selects **Join by invitation** and supplies both. Use `ip -br -4 address` to check addresses. An offline invitation works only in offline mode. A saved LAN address may need replacing after the host changes networks.
+
+The [offline firewall](../rootfs/etc/nftables-offline.conf) limits peer links to private and link-local IPv4 ranges and the MeshTor service. The owner listens while hosting. A joining node connects only to the literal address supplied by its user. The two endpoints use the MeshTor Noise handshake over that connection. LAN operators can observe addresses, connection timing and sizes. Ordinary network configuration such as Wi-Fi association and DHCP can also be visible. Tor chatrooms and Internet package downloads require a Tor boot.
+
+### How access and signatures work
+
+- The [page service](../rootfs/usr/local/lib/meshtor/pages.py) generates a random 128-bit membership secret and a separate Ed25519 signing key. The owner ID is the first 128 bits of SHA-256 of the signing public key. A public listing is signed with that key. A visitor sends a fresh random challenge to request an update. The signature covers the challenge and the document. The viewer checks the expected owner's public key, document format, size and revision before displaying the data. [Ed25519 implementation](https://cryptography.io/en/latest/hazmat/primitives/asymmetric/ed25519/)
+- Without a passphrase the invitation contains the membership secret. With a passphrase, scrypt derives a 32-byte key using the owner public key and a domain label as salt, with N = 65,536, r = 8 and p = 1. AES-256-GCM wraps the membership secret with a fresh 12-byte nonce and binds the mode and owner key. Unwrapping happens locally. A person who copies the invitation can try passphrases offline. Protect it even when locked. [scrypt](https://cryptography.io/en/latest/hazmat/primitives/key-derivation-functions/) · [AES-GCM](https://cryptography.io/en/latest/hazmat/primitives/aead/)
+- Tor mode derives separate contact and link keys from the membership secret. Private links use new mesh identities. Members know the shared secret and can interfere with rendezvous or deny service. They cannot sign a new page with the owner's identity using that secret alone. Recurring owner keys, titles and membership can link visits. Unlisting cannot undo earlier publication.
+- The [browser service](../rootfs/usr/local/lib/meshtor/portal.py) listens on `127.0.0.1:9173`. Requests for state and changes require a local origin, matching Host and a request token. The viewer blocks framing and third-party scripts, displays peer text as data and requests no browser caching. Local software running as you can still use this API, read the clipboard or access unlocked files. The service trusts the local desktop.
+- The live session keeps profiles in memory. Saved entries on installed systems use `~/.local/share/meshtor/internets.json` with owner-only permissions. Saved data may include decrypted membership keys, signing keys, owner page contents, a LAN host address and settings. Saving grants future access without retyping the invitation passphrase. The LUKS2 volume protects those files when locked. Programs running under your account can read them while unlocked. Protect backups accordingly.
+
+## Chat and private networks
+
+### Test two computers
+
+Boot the same release in Global mode on each computer and open **Chat** on both. Wait for a connected peer in the left column. If you see several neighbors, use **My identity** on each machine and compare the full addresses over a trusted channel. A count of one alone cannot prove that the other computer is yours.
+
+- **Public chat** sends a line to every current direct neighbor. The desktop blocks sending while nobody is connected. If the button is disabled, wait for a link and send a fresh line. Old previews can echo an unsent line on screen.
+- **Direct messages** go to one selected neighbor. Choose their label on the left and check the address before typing. The dot indicates unread messages. An unavailable peer never causes a direct message to turn into a broadcast. A grey `v1` entry means the peer needs the newer image to receive direct messages.
+- **Queued** counts local outgoing queues that accepted the message. The sender has no proof of delivery or reading. There is no offline inbox. Chats retain up to 150 recent entries per conversation in the window, bounded to 12 conversations. Closing a window discards its local view.
+
+### Create a private room for friends or family
+
+1. Choose **Private network → Create a private network**. This opens a separate network with its own contacts, chat and shared files. Keep the host window open while people join.
+2. Choose **Network code**. Give the code to the intended people over an authenticated private channel. The code is a secret. Never post it in public chat.
+3. On another computer, choose **Private network**, enter the code and choose **Join**. The code accepts either case and optional dashes. Allow time for the onion service to become reachable. Select **Private room** to address the group, or one member for a direct message.
+4. Close the room to leave. Connected members can keep talking over links they already formed. If the original host has left, one member can choose **Re-host** with the same code so newcomers have a starting point. Avoid simultaneous hosts with the same code.
+
+The default boot keeps the global mesh running alongside private rooms. For a session with **no automatic public participation**, choose **Private networks only** in the boot menu. This starts the web gateway and local room controls without opening a public mesh onion service or looking up public introductions. **Chat** opens the private network chooser. The ordinary global peer count excludes private rooms in every mode.
+
+![Private network controls in a private-only session](private-network.png)
+
+For Chat, people on the same home Wi-Fi follow the same steps. Their connections still use Tor. There is no LAN broadcast, automatic access to home devices, or offline Wi-Fi chat. The four private connection slots are shared with Internets. An active owner or visitor uses one slot. Each member can have up to eight direct connections in a room. In a larger or partially connected room, only the sender's direct neighbors receive a group line.
+
+### Share or host files
+
+In a private room select the audience first, then choose **Files → Host files**. Confirm the file selection and audience. A room-wide offer is also announced to later arrivals. Selecting a single member first restricts the offer and download to that peer's full session address.
+
+The sender hosts read-only copies in memory. Only selected regular files are eligible. The limit is 12 files and 16 MiB in total per room. There is no shared drive, incoming LAN socket or remote file path lookup. The recipient picks an offer and chooses **Save copy**. The client checks the length and SHA-256 before creating a new file and refuses to overwrite an existing one. The digest comes from the sender. It checks transfer integrity and cannot establish that a file is safe.
+
+**Stop sharing** removes a hosted copy. Closing the Files panel leaves the room running. Close the room to stop all of its offers. Other members may already have saved copies. [Sharing code](../rootfs/usr/local/lib/meshtor/shelf.py)
+
+### What the group code protects
+
+Each new network starts with 128 random bits and a short typo checksum encoded as 29 Base32 characters. The checksum adds no secrecy. Separate BLAKE3 derivation contexts produce the rendezvous seed and the input to the network key derivation. Connections use the engine's Argon2id and Noise link protection. The group uses a separate Arti isolation group, fresh mesh identities and a private peer list. Members exchange contacts inside that network roughly every 12 seconds. The public discovery service never receives the room contact list or code.
+
+The code is a reusable membership secret. A holder can share it, re-create the host's onion identity or impersonate a host. A room member can also run a modified client and record traffic addressed to them. The code authenticates group membership. Names remain unverified. Check addresses independently. To exclude a former member, create a new network and distribute a new code. Re-hosting the same code preserves access for previous holders. A host sees room lines addressed to it. Direct messages between two other connected members travel on their own link. All of this depends on the endpoints being trustworthy. [Network code](../src/social.rs) · [Chat client](../rootfs/usr/local/lib/meshtor/chat.py)

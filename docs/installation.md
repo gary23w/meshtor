@@ -1,0 +1,100 @@
+# Install and update MeshTor OS
+
+[All guides](README.md) · [Download MeshTor OS](../README.md)
+
+## Verify the download
+
+Download the [0.6.2 ISO](https://github.com/gary23w/meshtor/releases/download/v0.6.2/meshtor-os-0.6.2-amd64.iso) and [SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.6.2/SHA256SUMS). Open a terminal in the download folder and run the command for your system.
+
+| System | Command |
+| --- | --- |
+| Windows PowerShell | `Get-FileHash .\meshtor-os-0.6.2-amd64.iso -Algorithm SHA256` |
+| Linux | `sha256sum meshtor-os-0.6.2-amd64.iso` |
+| macOS | `shasum -a 256 meshtor-os-0.6.2-amd64.iso` |
+
+Compare all 64 characters with the ISO entry in SHA256SUMS. Uppercase and lowercase are equivalent. If they differ, discard the download.
+
+```text
+05e94fa28093bbf921e6fc3c2242358045320321b53b00150549c8e37bf72018  meshtor-os-0.6.2-amd64.iso
+```
+
+The ISO is unsigned. Matching hashes help detect corruption. For stronger assurance, check the value through an independent trusted source. Someone who replaces both the ISO and the checksum can make them match.
+
+## Prepare a VM or USB drive
+
+- **Virtual machine** — Create a 64-bit Linux VM. Select the ISO as its virtual DVD and boot from it. You can skip the virtual hard disk for a live session. For an encrypted install, attach a new blank virtual disk. See the [QEMU examples](build.md#trying-a-build).
+- **USB drive** — Back up the USB drive first. Use a disk image writer, select the ISO as the source, check the target drive and write the image directly. **This erases the USB drive.** Copying the ISO as a file will not make a blank USB bootable. Restart the PC and select the USB drive from its boot menu.
+
+## First boot
+
+1. Boot from your USB drive or virtual DVD. Choose **Start MeshTor OS live**. The desktop signs you into a temporary `user` session. Try **Safe graphics** if the display stays blank. The live entry is the default. For persistent storage, follow the [installation steps](#encrypted-installation) instead.
+2. Plug in Ethernet or choose **Wi-Fi** and select your network. For Tor you need IPv4 connectivity, a reasonably accurate hardware clock and a network that permits Tor. The image disables automatic time synchronization and direct captive portal checks.
+3. Wait for **Tor connected**. Open **Internets** to choose a network or enter an HTTPS or .onion address in the browser, **Chat** for connected peers, or **Games** to play locally. Run `status` in Terminal to check the connection. Shut down from the desktop when you finish.
+
+| What you see | What it means |
+| --- | --- |
+| Connecting to Tor or waiting for MeshTor | The local gateway is starting or the network link is down. Check the link and clock. The service retries automatically. |
+| Looking for peers | Tor and the local gateway have started. You can try an HTTPS site now. Public chat has nobody to deliver to yet. |
+| One or more direct peers | Those peers can receive new chat lines and exchange contact hints with you. The count only covers your immediate neighbors. |
+
+The status check reads a local control socket. The desktop also looks for a default IPv4 route. It cannot guarantee the next site is reachable. Turn off the network adapter if you want a completely disconnected session. Closing Chat leaves global discovery running on a standard boot.
+
+![Live desktop with Internets, Chat, Games, Private network, Files and Tools](desktop.png)
+
+## Encrypted installation
+
+**Installing erases one whole disk.** Use a blank virtual disk for your first trial. Back up data separately and disconnect drives you want to keep. This installer does not resize partitions, set up dual boot, convert a live session or securely erase old data. Selecting the installer alone writes nothing to the target. [Installer source](../rootfs/usr/local/lib/meshtor/install.py)
+
+![The second boot menu entry starts the encrypted installer. Live mode remains first.](boot-menu.png)
+
+1. Boot the ISO from a virtual DVD or directly written USB. For installation, use an x86-64 machine with at least 12 GiB of usable disk space. Allow 24 GiB or more for apps and downloads. We recommend at least 4 GiB of RAM. Setup works without a network adapter.
+2. Choose **Install MeshTor OS - Encrypted disk**. Check the disk path, size, model and serial when available. Type the entire device path shown on your screen. Press Enter on a blank selection to cancel. The installer excludes the boot medium, read-only storage, mounted devices and active dependent volumes. If it cannot identify the boot medium safely, it stops. Avoid multiboot ISO wrappers.
+3. Choose **1** for Global, **2** for private networks only or **3** for offline LAN access. This choice persists across boots. Saved Internets and rooms require a selection to reconnect.
+4. Enter a unique disk passphrase twice, then a different login password twice. The console uses a US keyboard and displays nothing while you type. Use 16–128 printable ASCII characters for the disk and 12–128 for login. Avoid leading and trailing spaces. A long, randomly generated passphrase is best. **There is no default password, reset service, escrowed key or recovery code.** Losing the disk passphrase can mean losing every file on the disk.
+5. Recheck the target. Type the exact erase confirmation displayed for that device. Any other response cancels. After confirmation, leave the machine powered on. When setup reports that the disk is locked, press Enter to power off, remove the ISO and boot from the installed disk.
+6. Enter the disk passphrase at the unlock prompt. At `meshtor login`, type `user` followed by the separate login password when prompted. Use **Lock** when you step away. The desktop also requests a screen lock after ten idle minutes. Type the login password on the dark screen and press Enter to unlock it. Shut down fully to lock the disk.
+
+![An installed MeshTor desktop in private-only mode, showing the unlocked disk and the Lock control](installed.png)
+
+### What disk encryption covers
+
+The [installer](../rootfs/usr/local/lib/meshtor/install.py) creates GPT partitions for BIOS boot (2 MiB), EFI (512 MiB), `/boot` (1.5 GiB) and a LUKS2 container using the remaining space. The container holds one ext4 filesystem for the OS, apps, settings, home directory, downloads and saved network codes. It uses Debian cryptsetup with AES-XTS (`aes-xts-plain64`, 512 bits of total XTS key material) and an Argon2id passphrase slot. The installer requests up to 512 MiB for Argon2id. It passes secrets through pipes and writes no unlock key file. The initial RAM filesystem prompts locally for the passphrase. [Debian cryptsetup options](https://manpages.debian.org/trixie/cryptsetup-bin/cryptsetup-luksFormat.8.en.html) · [Debian crypttab](https://manpages.debian.org/trixie/cryptsetup/crypttab.5.en.html)
+
+**The partition table, LUKS header, bootloader, EFI files, kernel and initial RAM filesystem are readable.** Someone with physical access can learn the layout and replace boot code to capture a future passphrase. This release has no verified boot chain, Secure Boot support or authenticated disk integrity. It protects data at rest on a powered-off machine. A screen lock leaves the disk unlocked, and a VM host can inspect guest memory. Use trusted boot media and hardware. Keep independent, encrypted backups. Formatting the disk does not guarantee removal of older plaintext or copies on other drives. [Debian installation guide](https://www.debian.org/releases/trixie/amd64/ch06s03.en.html)
+
+The installed system starts from a clean copy of the ISO. It has no automatic login, live owner service or installer. Sleep and hibernation are disabled, no disk swap is configured, and the initial RAM filesystem has resume disabled. The installer writes the UEFI fallback loader on the chosen disk without changing the firmware boot list. Some machines require selecting that disk in the firmware menu. [GRUB install options](https://manpages.debian.org/trixie/grub2-common/grub-install.8.en.html)
+
+| Data | Live session | Installed system |
+| --- | --- | --- |
+| Files, installed apps, desktop and Wi-Fi settings | Normally discarded at shutdown | Stored on the encrypted root filesystem |
+| Named private network codes | No save control | Saved only when you choose **Save network** |
+| Global discovery preference | Selected at boot | Selected during installation |
+| Chat view, queued messages and hosted copies | Memory only | Memory only |
+| MeshTor transport state and service keys | Under `/run` | Under `/run`, recreated at boot |
+| Explicitly saved incoming files | In the live overlay unless exported | Persist inside the encrypted home folder by default |
+
+### Save and reopen a private network
+
+On an installed system, create or join a room, wait for it to open, and choose **Save network**. Give it a local name. After a restart, choose **Private network → Saved networks** and select **Join** if someone is hosting, or **Re-host** if the host has left. **Forget** removes your local record. It cannot revoke someone else's copy or guarantee forensic erasure. Create a fresh group code to change membership.
+
+The [network list](../rootfs/usr/local/lib/meshtor/networks.py) saves up to 64 names and codes in `~/.local/share/meshtor/networks.json`. The directory is private to the user (0700) and the file has owner-only access (0600). The controls require an installed LUKS2 root and a home on that filesystem. The file relies on disk encryption. Programs running as you or as root can read it while the disk is unlocked. Treat copies of your home directory and its backups as sensitive. The list contains no chat messages, peer list, hosted files or message history.
+
+## Updating Agent Garrett
+
+The [0.6.2 release](release-0.6.2.md) includes Agent Garrett 1.1.79. You can update Garrett independently of the OS.
+
+In a regular **MeshTor Web** tab, open [Agent Garrett downloads](https://gary23w.github.io/agent-garrett/) and click **Upgrade Garrett on MeshTor OS**. You can also use **Upgrade Agent Garrett** in the MeshTor OS section. Wait for **Done**. An open app can finish its work. The launcher uses the updated version the next time you open Garrett.
+
+The original 0.6.0 ISO predates the button. On an encrypted installation from that image, the owner can [enable upgrades once](https://gary23w.github.io/agent-garrett/meshtor.html#setup). The setup package checks for the original browser and launcher before adding support. Restart MeshTor Web afterward. MeshTor OS 0.6.1 and later include the updater. Skip this setup on those versions.
+
+To rebuild the older setup ZIP, use the [0.6.0 compatibility source](https://github.com/gary23w/meshtor/tree/c07d38b93d8bdd8c6c3b0f98fe5afbcade5ce382) and run `python3 tools/garrett_setup.py --build meshtor-setup.zip` there. It retains the browser interface used by the original account window.
+
+Each upgrade uses the signed Agent Garrett APT repository through MeshTor and checks the new executable before switching versions. The app files live under `~/.local/share/meshtor/garrett` for each Linux user. The existing profile, proxy settings and desktop permissions stay in effect. Updates in a live session last until shutdown. This updates only Agent Garrett.
+
+## Updating a system
+
+**Moving to MeshTor OS 0.6.2** requires new boot media. If you already use 0.6.1, [update Garrett with one click](#updating-agent-garrett) to get the same app without reinstalling the OS. If you only want to update Garrett on an installed 0.6.0 system, use the [one-time setup](#updating-agent-garrett) above and keep your current installation. There is no in-place OS upgrade. The browser, portal and gateway ship together. Copying the browser alone leaves it without its private connection service.
+
+**Live sessions** disappear at shutdown. Save anything you need to encrypted storage first. Download the ISO and SHA256SUMS from the same release. Verify the hash, write the ISO to fresh media and boot it. Keep the previous working image until you have tested the new one. You may need to enter Wi-Fi settings again. Booting the live OS does not change a standalone MeshTor installation.
+
+**Installed systems** can update Debian packages through MeshTor with `sudo apt update` and `sudo apt upgrade`. Reboot after kernel updates. MeshTor-specific programs and policy files come from the image and have no automatic update channel. Debian package updates alone will not upgrade an older installation to 0.6.2. Make a verified encrypted backup of your files, settings, saved network keys and invitations. Try 0.6.2 live before reinstalling. **Running the installer again erases the entire selected disk.**

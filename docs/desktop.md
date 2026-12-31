@@ -1,0 +1,110 @@
+# Desktop, browser and apps
+
+[All guides](README.md) · [Download MeshTor OS](../README.md)
+
+## Using the desktop
+
+- Live mode opens automatically as `user`. Choose **MeshTor OS live → Sign in as user** at boot for a login prompt. The live password is `meshtor`. Anyone with the image knows it. Use **Owner session** to set a temporary root password, then run `su -` in Terminal.
+- On an installed system, unlock the disk and sign in as `user`. Open **Settings → Accounts** or run `accounts` to change your password or create a standard Linux account. Choose **Settings → Sign out** to switch users. Save your work first. The live password does not unlock an encrypted install.
+- The taskbar shows a single row of apps. Click the silhouette to open **Agent Garrett**. **Browse, Build and Play** are still available through Home and share the same login and network. Press **Super+Space** and open **Shortcuts** for a guide to window controls, workspaces, the launcher and Web.
+- In a user-created Tor Internet, select **Publish files** to share a small static site, guides or a Debian package for one hour. Recipients select **Get verified files** and can separately enable **Share verified files**. Websites open in a restricted local reader. The Internet owner signs the collection. A signature says who published it and cannot establish that a file is safe.
+- Use **Software → Shared apps** or `apps --shared` to review a package. The installer requires owner privileges and checks the exact file against a freshly authenticated Debian catalog over Tor. Installation can bring in dependencies and run privileged code.
+- In MeshTor Web, type search words and press Enter, then choose **Search DuckDuckGo**. The query goes to DuckDuckGo Lite on its onion service. To use its own search form, open the DuckDuckGo shortcut on a new tab. Search suggestions stay off. DuckDuckGo sees searches you send.
+- [Live browser results](edge-preview.md#live-tor-results) include incomplete loads and network usage. More peers can supply shared material. Regular site requests continue through each machine’s own Tor connection.
+
+**Agent Garrett is optional.** Open it from the taskbar. Desktop control and access to dedicated browser tabs are off by default. Enabling them lets the agent read and operate those tabs and manage windows. Editing in Neovim requires a second choice. The app also has local tools with your Linux account’s permissions. Keep personal logins separate. Hosted chat sends prompts and tool results to Garrett and can use credits. Signing in identifies you to the service. [Release 0.6.0 sign-in and local mode](edge-preview.md#agent-garrett)
+
+**Create account** opens [Garrett’s default login page](https://agent.garrettstimpson.ca/login). To connect the desktop app, choose **Open Garrett → Sign in with Agent Garrett**. The same hosted page opens through Tor and keeps the authorization request that returns you to the app. Garrett controls the page’s appearance. Use email in the dedicated window. External sign-in providers require a separate browser. **Restart sign-in** clears the temporary browser session and opens the original request again. It won’t resubmit a form. If the request expires, start again from the app.
+
+**Share public text** inside a Tor Internet by choosing **Publish public text**. Other members can choose **Read from peers**, then **Share verified copy**. Providers can see that someone requested a copy. Recipients can keep the text and link. The owner signature identifies the publisher within this Internet. It cannot prove the linked website wrote the text.
+
+**Browser defaults changed since 0.5.0.** Regular tabs allow images, JavaScript, user-initiated media and third-party HTTPS resources. This helps sites load and increases exposure to tracking. Press **F10** and turn off **JavaScript and media** or select **Text only** before visiting a site.
+
+[Getting started](installation.md#first-boot) · [Browser privacy](#privacy-in-meshtor-web) · [Live tests](edge-preview.md) · [Build the ISO](build.md#build-the-iso)
+
+![Global front page with the 0rcus palette, peer count and local onion library](preview-global.png)
+
+### Choose an appearance
+
+**0rcus** is the default, inspired by [0rcus](https://0rcus.vercel.app/). To switch to the blue and mint palette, select **Use Standard** on the launcher or open **Internets**, choose the sliders at the top right and select **Switch to Standard theme**. Use the same control to switch back. The launcher, wallpaper, window borders, panel and local start page update together. Already open MeshTor tools keep their colors until reopened. Third-party websites and applications control their own designs.
+
+The choice stays in `~/.config/meshtor/appearance`. A live session discards it at shutdown. An installation keeps it on the encrypted root filesystem. The desktop choice stays local. The **Page accent** on a hosted Internet belongs to its signed page. The 0rcus design uses locally bundled [Chakra Petch](../rootfs/usr/local/share/fonts/meshtor/chakrapetch-OFL.txt) and [Rajdhani](../rootfs/usr/local/share/fonts/meshtor/rajdhani-OFL.txt).
+
+### Browse onion sites
+
+MeshTor OS opens **MeshTor Web** from **Internets**, the `web` command and desktop HTTP/HTTPS links. The [small browser](../rootfs/usr/local/lib/meshtor/web.py) uses Debian’s WebKitGTK engine. It opens your selected local page without contacting a search provider. Use **Ctrl+L** to enter a full v3 onion address or an HTTPS hostname. Use the field **inside** the page for private `.mesh` names. **Alt+Home** closes the site and returns to Internets. **Ctrl+R** retries a page and **Esc** stops a slow connection.
+
+### Privacy in MeshTor Web
+
+Press **F10** to open the **Page** menu. Checkmarks show the permissions in the active tab. Web pages run separately from the local Internets view. The dedicated Garrett tool tabs keep scripts and third-party resources off.
+
+| What you do | What MeshTor Web does |
+| --- | --- |
+| Open a site | Creates a [disposable WebKit session](https://webkitgtk.org/reference/webkit2gtk/2.42.3/ctor.WebsiteDataManager.new_ephemeral.html) and a temporary local SOCKS5 listener with a separate [Arti isolation group](https://docs.rs/arti-client/0.44.0/arti_client/struct.TorClient.html#method.isolated_client). |
+| Navigate within the same scheme and hostname | Reuses the session, in-memory data and eligible Tor connections. Cookies can identify you during this session. |
+| Turn off **Third-party HTTPS resources** | Restricts the site to its own resources. Some styles, images and sign-ins may stop working. |
+| Turn off **JavaScript and media** or use **Text only** | Disables scripts and third-party requests. Text only also removes images and forms. **Ctrl+I** toggles images separately in ordinary browsing. Save unfinished forms before changing settings that reload the page. |
+| Change scheme or hostname | Starts a new site session with the tab’s permission settings. Cross-site form submissions and unsolicited pop-ups are restricted. |
+| Select **New private session** | Reopens the address with a fresh session. The new route can share a guard or exit IP with the old route. URLs, accounts and behavior can still link sessions. |
+| Return home, close the tab or change Internets | Releases the site session. Saved files and clipboard contents can remain. |
+
+The [browser](../rootfs/usr/local/lib/meshtor/web.py) uses UTC and English language preferences. It disables WebRTC, WebGL and Web Audio, rejects third-party cookies and refuses certificate exceptions. Its [content policy](../rootfs/usr/local/lib/meshtor/destinations.py) blocks downloadable fonts and restricts frames, with a narrow exception for verification widgets. The [gateway](../src/gateway.rs) limits plain HTTP in Web to the selected onion host. Losing the private route stops browsing.
+
+**MeshTor Web does not match Tor Browser’s fingerprinting protection.** WebKitGTK has a distinct fingerprint. The viewport margins do not hide every screen or hardware attribute. With scripts allowed, canvas readback and other device signals can still identify you. Even without scripts, servers can observe request headers, TLS characteristics and behavior. The [Tor Project describes its own protections](https://support.torproject.org/tor-browser/features/fingerprinting-protections/) and [recommends Tor Browser for anonymity](https://support.torproject.org/tor-browser/security/using-tor-with-other-browsers/). This release has no independent security audit.
+
+Open **Internets** and press `/` or click **Find a site**. This filters the 19 bundled [destinations and sources](../rootfs/usr/local/lib/meshtor/browser/sites.json) on the device. Select a site to inspect the complete address, compare it with the publisher's current address, then choose **Open via Tor**. Sources include the [Tor Project](https://onion.torproject.org/), [Debian](https://onion.debian.org/), [The Guardian](https://www.theguardian.com/help/insideguardian/2022/may/30/guardian-launches-tor-onion-service), [Proton](https://proton.me/tor) and [Riseup](https://riseup.net/security/network-security/tor). A listing does not guarantee availability, safety or future ownership.
+
+There are no site probes, remote fonts or remote icons on startup. The globe is an illustration. The live peer count comes from the local transport. Web access needs a working Tor gateway and permission on the active Internet. It works with zero direct peers. Private Internets start with web access off. The LAN-only boot hides the library. Browser logins can identify you. [Tor onion services](https://community.torproject.org/onion-services/overview/) authenticate and encrypt the onion connection. A page can still lead you to ordinary sites. Verify the destination and use HTTPS on the public web.
+
+![Launcher on an installed system in offline mode](preview-desktop.png)
+
+## Owner access and apps
+
+The normal live desktop logs into `user`, with root locked. The public password `meshtor` authenticates only the standard live account. `su` by itself asks for the root password. `sudo passwd root` requires an administrator. For software installation, choose **Owner session** in the boot menu. Set a temporary root password directly on the VM or computer's console. It stays off the command line. The desktop still runs as `user`. There is no built-in administrator password or automatic passwordless elevation. The person controlling the boot media and console controls this live system.
+
+Each installed account has its own home directory, desktop settings and saved Internets. Only the administrator can add accounts or install system packages through Software. Sign-out closes applications and the active account’s local portal. Screen lock keeps applications running. All users share the same unlocked disk, boot settings and installed packages. Administrators can access other users’ files. Power off to lock the disk.
+
+On an installed system, root starts locked and the `user` account can use `sudo` with its login password. Run `sudo passwd root` only if you want to enable a separate root password. Changing a login or root password does not change the disk passphrase.
+
+**To add Firefox ESR in MeshTor OS**, connect to Global or another Internet with web access. Run `apps` in Terminal and choose **5**. The installer refreshes Debian’s catalog and asks you to approve the package installation. Run `firefox-esr` from Terminal afterward. MeshTor Web remains the default. The standard live session keeps administrator access locked. Use the **Owner session** for a temporary install or install MeshTor OS on an encrypted disk to keep the browser and updates. Installing any browser alone does not grant it network access. It must support MeshTor's local proxy.
+
+In a Tor session with web access enabled, run `apps` in Terminal, choose **Refresh catalog**, search by package name and choose **Install one package**. Authenticate at the terminal when requested. For an installed system, use `sudo apt update`, `apt search hello` and `sudo apt install hello` from Terminal. For a live Owner session use the temporary root password with the following commands.
+
+```bash
+su -
+apt update
+apt search hello
+apt install hello
+exit
+```
+
+[APT configuration](../rootfs/etc/apt/apt.conf.d/95meshtor) sends Debian repository traffic through `socks5h://127.0.0.1:9150/`. The image uses HTTPS repositories with certificate checking and Debian archive signatures. APT resolves remote names through the proxy. [Debian proxy documentation](https://manpages.debian.org/trixie/apt/apt-transport-http.1.en.html) · [Debian archive authentication](https://manpages.debian.org/trixie/apt/apt-secure.8.en.html)
+
+Installing packages executes code with administrative privileges. Use trusted packages only. A root process can change the firewall. An installed app that needs direct sockets, UDP or a custom port may fail. The package catalog, installed apps, downloads and temporary root password disappear with the live session. Installed systems retain package changes. Check free memory before large installs. Browser downloads alone do not install applications.
+
+**Tools** includes a file manager, text editor, system monitor and Python 3. For Python projects use `python3 -m venv myenv` and `source myenv/bin/activate`. Git, pip, nano, jq, curl, wget, ZIP tools and manual pages are included. Package installers other than APT may need their own proxy configuration.
+
+**Games** opens The Sunless Reach, hosting and joining a multiplayer world, and 40 installed puzzles. Use **Next** for more puzzles. Multiplayer games and classic hosted rooms use their own ID and password. Keep those credentials separate from private network codes.
+
+## Commands
+
+Open **Terminal** and type the command directly. `meshtor` alone lists the available tools.
+
+| Command | Purpose |
+| --- | --- |
+| `agent-garrett` · `accounts` | Open Agent Garrett or manage installed Linux accounts. |
+| `status` · `wifi` | Check the gateway and direct peer count or open the network picker. |
+| `web` · `web https://example.org` | Open the selected Internet’s start page or a specific web address in the default browser. |
+| `mesh-page` | Show your active owner ID or publish a device reading. See [Internets and devices](networks.md#internets-and-devices). |
+| `proxies` · `dns example.org` | Show local proxy settings or request IPv4 records through the system resolver. |
+| `chat` · `chat --terminal` | Open Chat or the terminal public channel. The terminal view excludes direct messages. |
+| `friends` · `share` | Create, join or re-host a private group. Select Files inside the room. |
+| `tools` · `apps` | Open the utilities menu or the Debian software manager. |
+| `games` · `sunless` | Browse the game library or play The Sunless Reach directly. Move with the arrow keys and quit with Q. |
+| `room` · `chat - -` | Host a separate room or enter its network ID and password at the prompts. |
+| `host` · `play - -` | Host or join a separate multiplayer game. |
+| `serve` · `connect - -` | Start or join a separate private mesh. |
+| `directory` · `find` | Run or search an optional directory. Treat listings as untrusted. |
+| `keygen` · `bench` | Generate an example address or run the engine’s local benchmark. |
+
+Private sessions use their own credentials. Keep them out of the public channel, shell history and screenshots. The OS wrapper exposes a subset of the engine's options. A custom external proxy, a general-purpose TUN interface and public web exit hosting are outside this desktop configuration.
