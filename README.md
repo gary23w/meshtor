@@ -20,11 +20,11 @@ Boot the ISO, choose **Install MeshTor OS - Encrypted disk** and [follow the ins
 
 ## Benchmarks
 
-Rain ran for one minute in a 1 GiB VM with four virtual CPUs, Web, Mousepad, Garrett and Terminal open. These release-candidate tests used different workloads. The GPU runs still had occasional stalls.
+Rain ran for one minute in a 1 GiB VM with four virtual CPUs, Web, Mousepad, Garrett and Terminal open. The published ISO still stalled under load. The CPU and network tests used pre-release builds.
 
 | Test | Result |
 | --- | --- |
-| GPU · VirGL on RTX 5070 | 119.5 FPS while typing. Three runs with Settings averaged 115.7–119.0 FPS. The longest frame took 263 ms. |
+| GPU · VirGL on RTX 5070 | 114.7 FPS while typing and switching Settings tabs. The longest frame took 135 ms. |
 | CPU · Mesa software rendering | 120.0 FPS with background apps and no typing, longest frame 10.8 ms. |
 | HTTPS over Tor · 12 visits per build | Median page load fell from 9.58 s to 7.34 s. First text took about 1.38 s on both builds. |
 | P2P · 401 KB asset pack over Tor | Median transfer took 3.20 s with one provider, 2.83 s with two and 2.34 s with three. |

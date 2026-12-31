@@ -2,7 +2,25 @@
 
 [All guides](README.md) · [Released image and earlier tests](testing.md)
 
-## MeshTor OS 0.6.4
+## Graphics on the 0.6.4 download
+
+**Rain averaged 114.7 FPS and missed the 120 FPS target.** During the minute, 53 of 57 intervals lasting at least 25 ms ended before Settings opened. The longest took 135.3 ms. The stalls clustered around 15–17 and 33–34 seconds.
+
+| Measurement | Published ISO |
+| --- | ---: |
+| Guest swaps in 60 seconds | 6,882 |
+| 95th / 99th percentile frame times | 10.02 / 19.66 ms |
+| Median / slowest fixed second | 120 / 20 frames |
+| Slowest sliding second, starting at 32.926 s | 18 frames |
+| Terminal changes seen before the next key | 244 / 252 |
+| Settings tab changes and resolution menu opens | 30 / 30 and 10 / 10 |
+| Local health checks | 119 / 119 |
+
+The [published ISO](release-0.6.4.md) ran in one 1 GiB guest using the GPU setup and mixed workload described below. The host recorded only one VM at each of 64 checks. The guest reported at least 196 MiB of available memory. Windows was short of memory and WSL briefly stopped accepting commands during the run. These measurements do not establish which part of the system caused the stalls. Guest swap rates do not measure the physical display.
+
+The [frame intervals](rain-0.6.4/published-gpu.csv) are rounded to microseconds. To recalculate, run `python3 tests/cadence.py docs/rain-0.6.4/published-gpu.csv`. The slowest full sliding second had fewer frames than any fixed second because the longest slowdown crossed a boundary.
+
+## MeshTor OS 0.6.4 pre-release trials
 
 ### Graphics and input on the 0.6.4 candidate
 
