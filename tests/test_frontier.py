@@ -133,11 +133,12 @@ class Workspace(unittest.TestCase):
 
     def test_shortcuts_and_software_boundary(self):
         config = (ROOT / "configure.sh").read_text()
-        for program in ("wmctrl", "mesh-speech", "xfce4-terminal"):
+        for program in ("mesh-home --toggle", "agent-garrett", "mesh-speech", "xfce4-terminal"):
             self.assertIn(program, config)
         apps = (LIB.parents[1] / "bin/apps").read_text()
         self.assertIn("sudo --", apps)
-        self.assertIn("su --login root", apps)
+        self.assertNotIn("su --login root", apps)
+        self.assertNotIn("meshtor.owner", apps)
         self.assertIn("workbench.py", apps)
         self.assertNotIn("allow-unauthenticated", apps)
         self.assertNotIn("apt install -y", apps)

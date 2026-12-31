@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Home
-Comment=Show Home and search your applications
+Name=Start
+Comment=Open or close the Start panel
 Icon=meshtor
-Exec=wmctrl -x -a MeshHome
+Exec=/usr/local/bin/mesh-home --toggle
 Terminal=false
 NoDisplay=true

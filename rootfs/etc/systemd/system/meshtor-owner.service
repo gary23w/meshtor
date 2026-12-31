@@ -1,6 +1,9 @@
 [Unit]
-Description=Set a temporary root password at the physical console
-ConditionKernelCommandLine=meshtor.owner
+Description=Set up the live administrator at the physical console
+ConditionKernelCommandLine=boot=live
+ConditionKernelCommandLine=!meshtor.install
+ConditionKernelCommandLine=!meshtor.test
+ConditionPathExists=!/etc/meshtor-installed
 Before=getty@tty1.service
 After=systemd-vconsole-setup.service systemd-user-sessions.service
 [Service]
@@ -11,7 +14,9 @@ StandardError=tty
 TTYPath=/dev/tty1
 TTYReset=yes
 TTYVHangup=yes
-ExecStart=/usr/local/lib/meshtor/owner
+LimitCORE=0
+UMask=0077
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/meshtor/owner
 RemainAfterExit=yes
 TimeoutStartSec=infinity
 [Install]

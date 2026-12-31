@@ -53,7 +53,7 @@ class Desktop(unittest.TestCase):
 
     def test_launcher_names(self):
         apps = ROOT / "rootfs/usr/share/applications"
-        for filename, label in (("meshtor", "Home"), ("meshtor-home", "Home"),
+        for filename, label in (("meshtor", "Home"), ("meshtor-home", "Start"),
                                 ("meshtor-web", "Web"), ("meshtor-mail", "Mail")):
             entry = (apps / (filename + ".desktop")).read_text().splitlines()
             self.assertIn("Name=" + label, entry)
@@ -75,10 +75,12 @@ class Desktop(unittest.TestCase):
                           (icons / "scalable/apps/meshtor.svg").read_bytes())
             for size in (16, 24, 32, 48, 64, 128, 256):
                 check_png(icons / f"{size}x{size}/apps/meshtor.png", size)
+                check_png(icons / f"{size}x{size}/apps/agent-garrett.png", size)
             variants = set()
             for theme in appearance.THEMES.values():
                 mark = root / theme.icon.lstrip("/")
                 check_png(mark, 128)
+                check_png(root / theme.app_icon("agent-garrett").lstrip("/"), 128)
                 variants.add(mark.read_bytes())
                 for name in ("web", "mail", "chat", "games", "friends", "files", "tools", "editor", "terminal"):
                     check_png(root / theme.app_icon(name).lstrip("/"), 64)

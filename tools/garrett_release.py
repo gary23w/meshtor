@@ -1,6 +1,8 @@
 """Build-time selection and final ISO check for the stable Agent Garrett Linux release."""
 import argparse
+import gzip
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -15,6 +17,12 @@ SOURCE = Path(__file__).resolve().parents[1] / "rootfs/usr/local/lib/meshtor/age
 COMPONENT = r"(?:0|[1-9][0-9]{0,7})"
 TAG = rf"v{COMPONENT}\.{COMPONENT}\.{COMPONENT}"
 DESKTOP = Path("share/applications/agent-garrett.desktop")
+DESK_TAG = "v1.1.79"
+DESK_ASSET = "https://github.com/gary23w/meshtor/releases/download/v0.6.8/meshtor-desk-0.6.8-amd64.gz"
+DESK_HASH = Path(__file__).with_name("meshtor-desk.sha256")
+DESK_BUILD = Path(__file__).resolve().parents[1] / "out/bin/meshtor-desk"
+DESK_BINARY = Path("lib/agent-garrett/garrett")
+DESK_FILES = (Path("bin/agent-garrett"), Path("lib/agent-garrett/bin/neuron"), Path("lib/agent-garrett/LICENSE"))
 
 
 def fetch(url, limit):
@@ -86,6 +94,49 @@ def prepare(work):
     return tag, bundle, files | {Path("release.sha256")}
 
 
+def verify_desk(path):
+    digest = DESK_HASH.read_text().strip()
+    if path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o7777 != 0o755:
+        raise ValueError("Invalid MeshTor desk executable")
+    with path.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+            raise ValueError("MeshTor desk differs from the pinned build")
+
+
+def install_desk(target, bundle):
+    """Package our patched desk separately. Never change the signed upstream tree."""
+    binary = target / DESK_BINARY
+    binary.parent.mkdir(parents=True)
+    if DESK_BUILD.exists():
+        shutil.copyfile(DESK_BUILD, binary)
+    else:
+        data = fetch(DESK_ASSET, 64_000_000)
+        with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
+            binary.write_bytes(stream.read(128_000_000))
+            if stream.read(1):
+                raise ValueError("Oversized MeshTor desk")
+    binary.chmod(0o755)
+    verify_desk(binary)
+    for name in DESK_FILES:
+        (target / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(bundle / name, target / name)
+
+
+def check_desk(target, bundle):
+    verify_desk(target / DESK_BINARY)
+    for folder in {p for name in (*DESK_FILES, DESK_BINARY) for p in name.parents}:
+        contents = {name.relative_to(folder).parts[0] for name in (*DESK_FILES, DESK_BINARY)
+                    if folder in name.parents}
+        if (target / folder).is_symlink() or set(os.listdir(target / folder)) != contents:
+            raise ValueError("Unexpected MeshTor desk files")
+    for name in DESK_FILES:
+        src, installed = bundle / name, target / name
+        if (installed.is_symlink() or not installed.is_file()
+                or installed.stat().st_mode != src.stat().st_mode
+                or installed.read_bytes() != src.read_bytes()):
+            raise ValueError("MeshTor desk support files differ from the signed package")
+
+
 def check_iso(work, iso, expected, files):
     # Read only /live/filesystem.squashfs from the ISO, even for a repack of an earlier build.
     squash = work / "filesystem.squashfs"
@@ -94,9 +145,15 @@ def check_iso(work, iso, expected, files):
                        stdout=output, check=True)
     root = work / "image"
     subprocess.run(["unsquashfs", "-no-progress", "-strict-errors", "-processors", "2",
-                    "-d", root, squash, "opt/agent-garrett", "usr/" + str(DESKTOP)], check=True)
+                    "-d", root, squash, "opt/agent-garrett", "opt/meshtor-desk", "usr/" + str(DESKTOP)], check=True)
     actual = root / "opt/agent-garrett"
     compare(expected, actual, files)
+    desk = root / "opt/meshtor-desk"
+    if (expected / "release.sha256").read_text().strip().endswith(
+            f"  agent-garrett-{DESK_TAG[1:]}-linux-x86_64.tar.gz"):
+        check_desk(desk, expected)
+    elif desk.exists() or desk.is_symlink():
+        raise ValueError("Unexpected MeshTor desk version")
     if (root / "usr" / DESKTOP).read_bytes() != (expected / DESKTOP).read_bytes():
         raise ValueError("Garrett desktop entry differs from the signed package")
 
@@ -130,6 +187,8 @@ def main():
         tag, bundle, files = prepare(work)
         if args.command == "install":
             shutil.copytree(bundle, "root/opt/agent-garrett")
+            if tag == DESK_TAG:
+                install_desk(Path("root/opt/meshtor-desk"), bundle)
             print(tag[1:])
         else:
             check_iso(work, args.iso, bundle, files)

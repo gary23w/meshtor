@@ -8,8 +8,8 @@ useradd -r -u 731 -g meshdesk -d /run/meshtor/private -s /usr/sbin/nologin meshn
 useradd -r -u 732 -g meshdesk -d /run/mesh-tools/private -s /usr/sbin/nologin meshcli
 useradd -m -u 1000 -U -G meshdesk,netdev,audio,video -s /bin/bash user
 passwd -l root
-# Live, non-administrator account only. Installation replaces this password.
-printf '%s\n' 'user:meshtor' | chpasswd
+# No shared credential in the ISO. Console setup or installation sets the first password.
+passwd -l user
 for name in serve connect keygen bench host play directory find room;do ln -s meshtor "/usr/local/bin/$name";done
 # Apply the same proxy restrictions if the owner later adds Firefox ESR.
 install -d /usr/share/firefox-esr/distribution
@@ -48,21 +48,6 @@ for tool in xrandr wpctl pw-dump pw-play pavucontrol; do command -v "$tool" >/de
 test -s /usr/share/sounds/freedesktop/stereo/audio-test-signal.oga
 chmod 700 /usr/local/lib/meshtor/owner /usr/local/lib/meshtor/install-pack
 install -d /usr/share/pixmaps
-for size in 16 32 48 64 128 256; do
-    target=/usr/share/icons/hicolor/${size}x${size}/apps
-    install -d "$target"
-    # Keep the silhouette transparent. A narrow rim follows the alpha
-    # contour so its black coat is still legible on both dark panels.
-    printf '<svg width="128" height="128" viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
-      <defs><filter id="rim"><feComponentTransfer in="SourceAlpha"><feFuncA type="discrete" tableValues="0 0 1 1 1"/></feComponentTransfer>
-        <feMorphology operator="dilate" radius="2.5"/><feGaussianBlur stdDeviation="0.65" result="edge"/>
-        <feFlood flood-color="#eee8df"/><feComposite in2="edge" operator="in"/>
-        <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
-      </filter></defs>
-      <image x="4" y="4" width="120" height="120" filter="url(#rim)" xlink:href="data:image/png;base64,%s"/></svg>' \
-        "$(base64 -w0 /usr/local/share/meshtor/agent-garrett.png)" | \
-        rsvg-convert -w "$size" -h "$size" > "$target/agent-garrett.png"
-done
 /usr/bin/python3 -I -B /usr/local/lib/meshtor/identity.py
 ln -s /usr/share/icons/hicolor/128x128/apps/meshtor.png /usr/share/pixmaps/meshtor.png
 install -d -m 700 -o user -g user /home/user/Downloads /home/user/Documents
@@ -75,10 +60,8 @@ cat >/etc/issue <<'BANNER'
    MeshTor OS    Live session
 
         Username    user
-        Password    meshtor
-
-   The password is public. Changes disappear at shutdown.
-   Use Owner session at boot for temporary root access.
+   Use the private password you set at boot for login and sudo.
+   Your live password and changes disappear at shutdown.
 
 BANNER
 printf 'MeshTor OS - chat   friends   share   games   apps   tools   web   mail   dns   proxies   wifi   status\n' > /etc/motd
@@ -98,10 +81,11 @@ for glyph in iconify max max_toggled; do
         install -m644 "/usr/local/share/meshtor/$glyph.xbm" "$theme/$glyph$state.xbm"
     done
 done
-sed -i -e 's@<name>Clearlooks</name>@<name>MeshTor</name>@' -e 's@<number>4</number>@<number>1</number>@' -e '/^<applications>$/a\  <application class="MeshHome"><decor>no</decor><position force="yes"><x>center</x><y>center</y></position></application>' /etc/xdg/openbox/rc.xml
+sed -i -e 's@<name>Clearlooks</name>@<name>MeshTor</name>@' -e 's@<number>4</number>@<number>1</number>@' -e '/^<applications>$/a\  <application class="MeshHome"><decor>no</decor><skip_taskbar>yes</skip_taskbar><skip_pager>yes</skip_pager></application>' /etc/xdg/openbox/rc.xml
 # Let people recover Home or open common tools from any application.
 sed -i '/<keybind key="W-e">/,/<\/keybind>/d; /<\/keyboard>/i\
-  <keybind key="W-space"><action name="Execute"><command>wmctrl -x -a MeshHome</command></action></keybind>\
+  <keybind key="W-space"><action name="Execute"><command>/usr/local/bin/mesh-home --toggle</command></action></keybind>\
+  <keybind key="W-g"><action name="Execute"><command>/usr/local/bin/agent-garrett</command></action></keybind>\
   <keybind key="W-e"><action name="Execute"><command>pcmanfm /home/user</command></action></keybind>\
   <keybind key="W-A-s"><action name="Execute"><command>/usr/local/bin/mesh-speech</command></action></keybind>\
   <keybind key="C-A-t"><action name="Execute"><command>/usr/bin/xfce4-terminal --disable-server</command></action></keybind>\

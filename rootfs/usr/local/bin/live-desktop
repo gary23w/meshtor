@@ -65,6 +65,7 @@ while True:
     changed = theme != applied
     if changed:
         palette = appearance.THEMES[theme]
+        appearance.publish_desk(runtime, palette)
         os.environ["GTK_THEME"] = palette.system_name + ":dark"
         rc, bar = layout.profile(Path("/"), palette)
         replace_file(config, rc)

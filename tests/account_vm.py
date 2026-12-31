@@ -11,7 +11,8 @@ import tempfile
 import time
 from urllib import request, error
 
-if __name__ != "__main__" or sys.argv[1:] != ["--disposable", "--quick"] or os.getuid() == 0:
+if (__name__ != "__main__" or sys.argv[1:] not in (["--disposable", "--quick"], ["--disposable", "--fixtures"])
+        or os.getuid() == 0):
     raise SystemExit("Disposable desktop only.")
 sys.path.insert(0, "/usr/local/lib/meshtor")
 import web
@@ -168,8 +169,17 @@ def return_fixture(provider, scope, dest, url, expected):
         def show(requested):
             assert requested == url
             # Never send this fictitious authorization link to the remote service.
-            view.load_html("<!doctype html><title>Fixture</title><p>Local test</p>"
-                           "<script>setTimeout(()=>location.assign(" + json.dumps(target) + "),350)</script>", url)
+            # Exercise the widget's local frame types and ephemeral DOM storage
+            # before returning a synthetic code. No provider data or network.
+            view.load_html("""<!doctype html><title>Fixture</title><p>Local test</p>
+                <iframe src="about:blank"></iframe><iframe srcdoc="<p>Child</p>"></iframe>
+                <script>window.onload = () => {
+                    sessionStorage.setItem("fixture", "ready");
+                    if (frames[0].location.href === "about:blank" &&
+                        frames[1].document.body.textContent === "Child" &&
+                        sessionStorage.getItem("fixture") === "ready")
+                        setTimeout(()=>location.assign(""" + json.dumps(target) + """),350);
+                };</script>""", url)
         view.load_uri = show
         return view
 
@@ -379,6 +389,8 @@ os.umask(0o077)
 key_fixture()
 test_returns()
 blank_fixture()
+if sys.argv[-1] == "--fixtures":
+    raise SystemExit(0)
 with tempfile.TemporaryDirectory(dir=os.environ["XDG_RUNTIME_DIR"]) as td:
     root = Path(td)
     prepare(root / "data")

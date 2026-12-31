@@ -1,16 +1,51 @@
-#!/bin/bash
-# Boot-only physical console. Never take passwords from arguments, disk or the UI.
-set -eu
-test "$(id -u)" = 0
-test "$(tty)" = /dev/tty1
-grep -qw meshtor.owner /proc/cmdline
-printf '\n MeshTor OS - Owner session\n\n'
-printf 'Choose a temporary root password. It expires at shutdown.\n'
-printf 'Press Ctrl+C to leave root locked. The desktop still runs as user.\n\n'
-if passwd root; then
-    printf 'Owner access ready. Use su - in Terminal.\n'
-else
-    passwd -l root >/dev/null
-    printf 'Root remains locked.\n'
-fi
-sleep 2
+#!/usr/bin/python3 -I
+"""Live administrator setup on the local console, before tty1 autologin."""
+import getpass
+import os
+from pathlib import Path
+import sys
+import time
+import warnings
+
+sys.path.insert(0, "/usr/local/lib/meshtor")
+from install import Cancelled, InstallError, erase, password, run
+
+
+def setup():
+    flags = Path("/proc/cmdline").read_text().split()
+    if (os.geteuid() or os.ttyname(0) != "/dev/tty1" or "boot=live" not in flags
+            or Path("/etc/meshtor-installed").exists()
+            or {"meshtor.install", "meshtor.test"}.intersection(flags)):
+        raise SystemExit(1)
+    # Never fall back to an echoed password if the console disappears.
+    warnings.simplefilter("error", getpass.GetPassWarning)
+    print("\n  MeshTor OS    Live administrator\n")
+    print("Set a private password for user. Use it with sudo for full administrator access.")
+    print("It expires at shutdown. Typing is hidden. Use the US keyboard layout.\n")
+    while True:
+        try:
+            login = password("Temporary password", 12)
+            break
+        except Cancelled:
+            print("Enter a password to continue.")
+    record = bytearray(b"user:") + login + b"\n"
+    try:
+        run("chpasswd", secret=record)
+    finally:
+        erase(record)
+        erase(login)
+    policy = Path("/etc/sudoers.d/meshtor")
+    policy.write_text("Defaults:user timestamp_timeout=0\n")
+    policy.chmod(0o440)
+    run("visudo", "-cq")
+    run("usermod", "-aG", "sudo", "user")
+    print("\nAdministrator ready. Use sudo in Terminal.", flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        setup()
+    except (InstallError, EOFError, KeyboardInterrupt, OSError, getpass.GetPassWarning):
+        print("\nAdministrator setup interrupted. Restart to set up sudo.", flush=True)
+        time.sleep(3)
+        raise SystemExit(1)

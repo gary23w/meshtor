@@ -88,7 +88,7 @@ class Web(unittest.TestCase):
             self.assertNotIn("unsafe-eval", policy)
         self.assertIn("frame-src 'none'", site_policy(False))
         self.assertIn("frame-src 'none'", site_policy(True, third_party=False))
-        self.assertIn("frame-src https://challenges.cloudflare.com;", site_policy(True))
+        self.assertIn("frame-src https://challenges.cloudflare.com about:;", site_policy(True))
         self.assertIn("script-src 'none'", site_policy(False))
         self.assertIn("connect-src 'none'", site_policy(False))
         self.assertNotIn("https:", site_policy(False))

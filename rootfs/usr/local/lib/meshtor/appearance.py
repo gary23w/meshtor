@@ -47,6 +47,19 @@ THEMES = {
                    "#ffcf8f", "#ffbb6b", "#ff9984", "#42231a", "Chakra Petch"),
 }
 CHOICES = {key: theme.label for key, theme in THEMES.items()}
+
+
+def desk_palette(p):
+    """The sixteen RGB slots in Garrett's desk/src/theme.zig, without executable config."""
+    colors = (p.bg, p.panel, p.raised, p.edge, p.text, p.muted, p.muted, p.edge,
+              p.accent, p.secondary, p.accent, p.secondary, p.caution, p.danger, p.caution, p.accent)
+    return " ".join([p.variant, *(color[1:] for color in colors)]).encode("ascii")
+
+
+def publish_desk(runtime, theme):
+    save_preference(runtime / "meshtor-desk.palette", desk_palette(theme))
+
+
 _SAVED = {(key + "\n").encode("ascii"): key for key in THEMES}
 _LIMIT = max(map(len, _SAVED)) + 1
 

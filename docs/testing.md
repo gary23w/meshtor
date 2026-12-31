@@ -6,6 +6,14 @@ See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer test
 
 ## What we tested
 
+### Release 0.6.8 checks
+
+We rebuilt the boot media and live filesystem from the 0.6.7 image tree, retaining its Debian packages, kernel and Tor gateway. We compared all 18 changed files under `rootfs` against the compressed filesystem, checked the gateway digest and verified the [two Garrett components](build.md#checking-garrett-before-release) in the finished ISO.
+
+- **Boot and access.** The release ISO reached the desktop in a 2 GiB BIOS VM and an offline UEFI VM. We selected the virtual DVD in the UEFI boot manager. Both prompted for a new password before Start. In the BIOS guest, a fresh test password authenticated the live user and allowed `sudo id -u` to return 0. The old shared password failed. The next noninteractive command required authentication again. In an isolated installation tree we checked the installed owner’s permissions and removal of live setup. We did not install to a physical disk.
+- **Desktop.** All 319 Python tests passed on an isolated display. The normal and 2D launchers opened the 0.6.8 image with 2 GiB each. We opened Start with the hat and Super+Space, launched Garrett with Super+G, then switched the running dashboard from Loom to Agent Garrett to 0rcus and back. We opened Web, Friends, Mail, the page editor and the site asset dialog. The [tour](desktop.md) shows the actual guest display.
+- **Accounts.** [The disposable guest tests](../tests/account_vm.py) passed five key-editing checks in each of Web and the account window, both local return paths and an empty response. The hosted Garrett login page returned HTTP 200 through Tor and displayed its form. No credentials were submitted. Account creation, a hosted CAPTCHA and a completed hosted sign-in remain unverified.
+
 ### Release 0.6.7 checks
 
 We used the extracted 0.6.6 system as a base, kept its Debian packages and kernel, and rebuilt the live filesystem and boot media with the new desktop and Linux programs. We compared GRUB configuration, kernel, initial RAM disk and SquashFS read back from the ISO with the build inputs. We also checked the version, all 16 changed desktop files and the three Linux binaries inside the image. The Garrett verifier checked the installed files against the signed 1.1.79 package.

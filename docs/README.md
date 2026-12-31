@@ -1,8 +1,8 @@
 # MeshTor OS guides
 
-[Download MeshTor OS](../README.md) · [Release notes for 0.6.7](release-0.6.7.md) · [Previous release](release-0.6.6.md)
+[Download MeshTor OS](../README.md) · [Release notes for 0.6.8](release-0.6.8.md) · [Previous release](release-0.6.7.md)
 
-[![Tour the violet and mint Loom desktop](loom-home.png)](desktop.md)
+[![Tour the violet and mint Loom desktop](loom-start.png)](desktop.md)
 
 ## Get started
 
@@ -13,7 +13,7 @@
 - [Change resolution, graphics and sound](graphics-settings.md)
 - [Play a video and check site permissions](desktop.md#play-a-video)
 - [Copy and paste between apps or transfer text to a VM](desktop.md#copy-and-paste)
-- [Sign in to Agent Garrett](desktop.md#using-the-desktop) or [update Garrett](installation.md#updating-agent-garrett)
+- [Sign in to Agent Garrett](desktop.md#open-agent-garrett) or [update Garrett](installation.md#updating-agent-garrett)
 
 ## Connect and share
 

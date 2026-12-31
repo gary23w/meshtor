@@ -488,6 +488,7 @@ class Browser:
         self.upgrade_link = self.upgrade_click = None
         self.preparing = self.pending_key = None
         self.scripts = False
+        self.account_route = False
         # Normal sites start in compatibility mode. The assistant's read-only
         # browsing tools have no way to opt into scripts or third parties.
         self.allow_scripts = self.third_party = not (tabs and tabs.managed)
@@ -1160,8 +1161,10 @@ class Browser:
                 self.history.received(decision)
             if not local and self.image_pack and decision.is_main_frame_main_resource():
                 self.image_response(view, decision)
-            if not local and verification_frame(decision.get_response().get_uri()):
-                if decision.is_main_frame_main_resource() and self.scope != site_key(decision.get_response().get_uri()):
+            response_uri = decision.get_response().get_uri() if not local else None
+            if not local and verification_frame(response_uri, temporary=True):
+                if decision.is_main_frame_main_resource() and (
+                        not verification_frame(response_uri) or self.scope != site_key(response_uri)):
                     decision.ignore()
                     return True
                 return False
@@ -1183,7 +1186,10 @@ class Browser:
             decision.ignore()
             self.upgrade_garrett()
             return True
-        if not popup and self.enabled and self.scripts and self.third_party and verification_frame(uri):
+        if (not popup and self.enabled and self.scripts and self.third_party
+                and verification_frame(uri, temporary=not action.is_user_gesture()
+                                       and not action.is_redirect() and bool(self.scope)
+                                       and (view.get_uri() or "").startswith("https://"))):
             # The CSP admits this exact frame. The response guard prevents it
             # from replacing the top document in a different site's group.
             decision.use()
@@ -1240,6 +1246,9 @@ class Browser:
         self.hops = hops
         self.tell()
         scripts = (self.allow_scripts if scripts is None else scripts) and not self.reading
+        account_route = (scope == ("https", GARRETT) and scripts and self.third_party
+                         and not (self.tabs and self.tabs.managed)
+                         and urlsplit(target).path.lstrip("/").partition("/")[0] in ("login", "auth", "oauth"))
         key = None
         if scope[1].endswith(".onion") and not (reset or hops or travelling or (self.tabs and self.tabs.managed)):
             key = (self.generation, scope, scripts, self.third_party, self.reading)
@@ -1254,6 +1263,7 @@ class Browser:
                 self.entry.set_text(target)
             return
         if (self.site and self.scope == scope and not reset and not travelling and not self.pending
+                and self.account_route == account_route
                 and not self.retry_route and self.site.get_uri()):
             self.history.future.clear()
             self.load(target)
@@ -1275,13 +1285,18 @@ class Browser:
         self.preparing, self.pending_key = target, key
         # Only start the submitted origin. Editing, opening a blank tab or
         # looking through the library must never generate network traffic.
-        self.pending = self.pool.submit(site_route, self.generation, scope[1], scripts and self.third_party,
-                                        443 if scope[0] == "https" else 80, confirm=confirm)
+        if account_route:
+            # Keep sign-in on the same non-adaptive, provider-only transport
+            # as Garrett's account window. Never forward a callback from Web.
+            self.pending = self.pool.submit(site_route, self.generation, GARRETT, False, account=True)
+        else:
+            self.pending = self.pool.submit(site_route, self.generation, scope[1], scripts and self.third_party,
+                                            443 if scope[0] == "https" else 80, confirm=confirm)
         self.update()
         self.pending.add_done_callback(
-            lambda result: GLib.idle_add(self.ready, result, scope, scripts))
+            lambda result: GLib.idle_add(self.ready, result, scope, scripts, account_route))
 
-    def ready(self, result, scope, scripts):
+    def ready(self, result, scope, scripts, account_route=False):
         if result != self.pending:
             if not result.cancelled() and not result.exception():
                 result.result()[0].close()
@@ -1292,7 +1307,15 @@ class Browser:
                 self.owner.fileno(), GLib.PRIORITY_DEFAULT,
                 GLib.IO_IN | GLib.IO_ERR | GLib.IO_HUP, self.revoked)
             self.scope, self.scripts = scope, scripts
+            self.account_route = account_route
             self.site = self.attach(False, proxy)
+            # Account leases have no prepared first socket and send no R byte.
+            # WebKit initiates the connection once the local proxy is ready.
+            if account_route:
+                target, self.preparing, self.pending = self.preparing, None, None
+                self.pending_key = None
+                self.load(target)
+                return False
             # Start the isolated renderer during a confirmed onion rendezvous.
             # This empty world has no page, URL, history or network activity.
             if scripts and scope[1].endswith(".onion") and not (self.tabs and self.tabs.managed):
@@ -1404,6 +1427,7 @@ class Browser:
             old.destroy()
         self.upgrade_link = self.upgrade_click = None
         self.scripts, self.scope, self.requested = False, None, None
+        self.account_route = False
         self.submitted_get = self.retry_route = False
 
     def close(self, *_):
@@ -1536,6 +1560,10 @@ class Browser:
                 if event in (WK.LoadEvent.COMMITTED, WK.LoadEvent.FINISHED):
                     self.clear_wait()
                 if event == WK.LoadEvent.COMMITTED:
+                    if view.get_uri() in ("about:blank", "about:srcdoc"):
+                        self.drop_site()
+                        self.tell("Local frames cannot replace the website.")
+                        return
                     self.history.committed(view)
                     view.set_opacity(1)
                 now = GLib.get_monotonic_time()

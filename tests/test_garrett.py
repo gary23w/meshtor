@@ -21,6 +21,16 @@ from workbench import Indicator
 
 
 class Profile(unittest.TestCase):
+    def test_desktop_uses_the_matching_build_and_respects_upgrades(self):
+        signed = str(host.BUNDLED / "bin/agent-garrett")
+        with patch.object(host, "program", return_value=signed) as current, patch.object(Path, "is_file") as exists:
+            exists.return_value = False
+            self.assertEqual(host.desk_program(), signed)
+            exists.return_value = True
+            self.assertEqual(host.desk_program(), str(host.DESK))
+            current.return_value = "/home/user/upgraded/bin/agent-garrett"
+            self.assertEqual(host.desk_program(), current.return_value)
+
     def test_no_session_until_permitted(self):
         with patch.dict(os.environ, dict(HTTPS_PROXY="http://example.org", NL_TUNNEL="1",
                                          MESHTOR_GARRETT_SOCKET="/tmp/untrusted", NL_BIND="0.0.0.0")):
@@ -124,6 +134,7 @@ class Profile(unittest.TestCase):
         for status in (400, 401, 403, 429, 503):
             self.assertNotIn("Use your email", account.page_message(account.HOST, status, "form"))
         self.assertIn("verification", account.page_message(account.HOST, 403, "verify"))
+        self.assertIn("No verification", account.page_message(account.HOST, 403, "blank"))
         self.assertNotIn(".value", account.PAGE_STATE)
         self.assertNotIn("cookie", account.PAGE_STATE)
 
@@ -153,7 +164,7 @@ class Profile(unittest.TestCase):
         generation = "a" * 24
         for host_name in (account.HOST, account.DASH):
             policy = site_policy(True, third_party=False, account=host_name)
-            self.assertIn("frame-src https://challenges.cloudflare.com;", policy)
+            self.assertIn("frame-src https://challenges.cloudflare.com about:;", policy)
             self.assertIn("script-src 'self' https://challenges.cloudflare.com 'unsafe-inline';", policy)
             self.assertNotIn("https:;", policy)
             self.assertIn("form-action 'self' " + account.RETURNS[host_name] + ";", policy)
@@ -169,6 +180,11 @@ class Profile(unittest.TestCase):
         with self.assertRaises(ValueError):
             site_route(generation, account.HOST, True, account=True)
         self.assertTrue(verification_frame("https://challenges.cloudflare.com/test"))
+        for uri in ("about:blank", "about:srcdoc"):
+            self.assertFalse(verification_frame(uri))
+            self.assertTrue(verification_frame(uri, temporary=True))
+        for uri in ("about:config", "about:blank#evil", "about:srcdoc?next", "data:text/html,sample"):
+            self.assertFalse(verification_frame(uri, temporary=True))
         for uri in ("https://challenges.cloudflare.com.evil.org/", "https://challenges.cloudflare.com@evil.org/",
                     "http://challenges.cloudflare.com/", "https://challenges.cloudflare.com:444/", None):
             self.assertFalse(verification_frame(uri))

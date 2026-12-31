@@ -8,7 +8,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from appearance import DEFAULT, THEMES, gtk_css
 
 DESKS = ("Browse", "Build", "Play")
-PINS = ("meshtor-home", "meshtor-web", "meshtor-mail", "agent-garrett", "pcmanfm", "xfce4-terminal", "geany")
+PANEL_HEIGHT = 38
+PINS = ("meshtor-home", "agent-garrett", "meshtor-web", "meshtor-mail", "pcmanfm", "xfce4-terminal", "geany")
 
 
 def windows(config):
@@ -60,7 +61,7 @@ def panel_inks(p):
 
 def panel(config, theme):
     values = {
-        "panel_size": "100% 38", "launcher_padding": "6 4 7", "launcher_icon_size": "24",
+        "panel_size": f"100% {PANEL_HEIGHT}", "launcher_padding": "6 4 7", "launcher_icon_size": "24",
         "taskbar_mode": "single_desktop", "taskbar_name": "0", "taskbar_name_padding": "7 3", "taskbar_padding": "2 2 3",
         "taskbar_name_active_background_id": "3", "taskbar_name_active_font_color": theme.accent + " 100",
         "taskbar_name_font_color": theme.muted + " 100",
@@ -69,7 +70,7 @@ def panel(config, theme):
         "task_font_color": theme.muted + " 100", "task_active_font_color": theme.text + " 100",
         "clock_font_color": theme.text + " 100", "tooltip_font_color": theme.text + " 100",
         "time1_font": "DejaVu Sans Mono Bold 10", "time2_font": "DejaVu Sans 8",
-        "time2_format": "%a %d %b", "clock_rclick_command": "wmctrl -x -a MeshHome",
+        "time2_format": "%a %d %b", "clock_rclick_command": "/usr/local/bin/mesh-home --toggle",
     }
     if theme.variant == "garrett":
         values.update(launcher_icon_asb="100 -100 0", task_icon_asb="100 -100 0",
@@ -109,7 +110,8 @@ def profile(root, theme):
     return share / f"{theme.variant}.xml", share / f"{theme.variant}.panel"
 
 
-PIN_ICONS = {"meshtor-web": ("Web", "web"), "meshtor-mail": ("Mail", "mail"), "geany": ("Editor", "editor"),
+PIN_ICONS = {"agent-garrett": ("Agent Garrett", "agent-garrett"),
+             "meshtor-web": ("Web", "web"), "meshtor-mail": ("Mail", "mail"), "geany": ("Editor", "editor"),
              "pcmanfm": ("Files", "files"), "xfce4-terminal": ("Terminal", "terminal")}
 
 

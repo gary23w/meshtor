@@ -128,14 +128,14 @@ PAGE_STATE = r"""(() => {
         (!el.checkVisibility || el.checkVisibility({opacityProperty:true, visibilityProperty:true}));
     const any = selector => Array.from(document.querySelectorAll(selector)).some(visible);
     if (!visible(document.body)) return 'blank';
+    if (any('iframe[src^="https://challenges.cloudflare.com/"],#challenge-running,#challenge-stage'))
+        return 'verify';
     if (any('[role=alert],.signin-error')) return 'notice';
     if (any('#confirm-key') && any('code#new-key')) return 'keys';
     if (any('#signin-key')) return 'private';
     if (any('input[autocomplete=one-time-code],input[name=code]')) return 'code';
     if (any('input[type=email]:enabled,input[type=password]:enabled,input[name=email]:enabled'))
         return 'form';
-    if (any('iframe[src^="https://challenges.cloudflare.com/"],#challenge-running,#challenge-stage'))
-        return 'verify';
     if (any('form button,a[href]') || document.body.innerText.trim()) return 'page';
     return 'blank';
 })()"""
@@ -146,6 +146,8 @@ def page_message(host, status, kind):
         return "Complete the provider’s verification here. Some connections may be declined."
     if status == 429:
         return "Too many requests. Wait before trying again."
+    if status == 403 and kind in ("blank", "page"):
+        return "Access denied. No verification appeared. Try again later or use local mode."
     if status in (401, 403):
         return "The provider restricted this request. Check the page for verification or next steps."
     if status >= 500:
@@ -191,10 +193,11 @@ def launch(url):
     feedback.watch(window)
     window.set_default_size(1010, 710)
     window.maximize()
-    window.set_icon_name("agent-garrett")
     import appearance
+    theme = appearance.THEMES[appearance.read()]
+    window.set_icon_from_file(theme.app_icon("agent-garrett"))
     css = Gtk.CssProvider()
-    css.load_from_data(appearance.gtk_css(appearance.THEMES[appearance.read()]).encode())
+    css.load_from_data(appearance.gtk_css(theme).encode())
     Gtk.StyleContext.add_provider_for_screen(window.get_screen(), css, 700)
     frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
     window.add(frame)
@@ -313,7 +316,7 @@ def launch(url):
                 current.queue_draw()
             # Client-rendered forms can arrive after FINISHED. Never replay
             # a navigation, rotate a route or dismiss a provider challenge.
-            if attempt < 5 and (pending or kind in ("verify", "page")):
+            if attempt < 5 and (pending or kind in ("verify", "page", "form", "private")):
                 session["timer"] = GLib.timeout_add((350, 800, 1600, 3000, 6000)[attempt],
                                                     inspect, current, attempt + 1)
 
@@ -366,15 +369,17 @@ def launch(url):
                 if decision.is_main_frame_main_resource():
                     session["status"] = decision.get_response().get_status_code()
                 return False
-            if not decision.is_main_frame_main_resource() and verification_frame(uri):
+            if not decision.is_main_frame_main_resource() and verification_frame(uri, temporary=True):
                 return False
             decision.ignore()
             return True
         action = decision.get_navigation_action()
         request = action.get_request()
         target = request.get_uri()
+        temporary = (not action.is_user_gesture() and not action.is_redirect()
+                     and account_page(view.get_uri(), host))
         if kind == WK.PolicyDecisionType.NAVIGATION_ACTION and (
-                account_page(target, host) or verification_frame(target)):
+                account_page(target, host) or verification_frame(target, temporary=temporary)):
             decision.use()
             return True
         decision.ignore()
@@ -423,6 +428,13 @@ def launch(url):
             info.set_text("Opening " + host + "…")
         elif event == WK.LoadEvent.COMMITTED:
             session["committed"] = view.get_uri()
+            if not account_page(session["committed"], host):
+                # Local documents may commit without a network response decision.
+                release()
+                controls(True)
+                recovery.show()
+                info.set_text("Sign-in left the account page. Restart sign-in.")
+                return
             info.set_text(host + "  ·  Loading the page…")
             # A slow stylesheet or secondary resource can hold FINISHED back
             # long after the main document arrived.

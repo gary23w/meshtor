@@ -1,4 +1,4 @@
-"""Launch the official desktop harness as the logged-in user, on explicit request."""
+"""Launch Garrett as the logged-in user, on explicit request."""
 import os
 from pathlib import Path
 import subprocess
@@ -8,10 +8,21 @@ import tempfile
 LIB = Path(__file__).resolve().parent
 sys.path.insert(0, str(LIB))
 from garrett_account import PORT
-from garrett_update import program
+from garrett_update import BUNDLED, program
+from layout import PANEL_HEIGHT
 import rendering
+import appearance
 
 PROGRAM = program()
+DESK = Path("/opt/meshtor-desk/bin/agent-garrett")
+
+
+def desk_program():
+    """Use the MeshTor desk with the bundled version. Honor user upgrades."""
+    current = program()
+    if current == str(BUNDLED / "bin/agent-garrett") and DESK.is_file():
+        return str(DESK)
+    return current
 
 
 def environment(profile, channel=None):
@@ -19,8 +30,13 @@ def environment(profile, channel=None):
     if rendering.software():
         env["LIBGL_ALWAYS_SOFTWARE"] = "1"
     for key in list(env):
-        if key.startswith(("NL_", "MESHTOR_GARRETT_")) or key.lower().endswith("_proxy"):
+        if (key.startswith(("NL_", "MESHTOR_GARRETT_")) or key.lower().endswith("_proxy")
+                or key in ("MESHTOR_DESK_PALETTE", "MESHTOR_PANEL_HEIGHT")):
             env.pop(key)
+    runtime = Path("/run/user") / str(os.getuid())
+    if (runtime / "meshtor-desk.palette").is_file():
+        env["MESHTOR_DESK_PALETTE"] = str(runtime / "meshtor-desk.palette")
+        env["MESHTOR_PANEL_HEIGHT"] = str(PANEL_HEIGHT)
     env.update(NEURON_LOOPS_DATA=str(profile), NL_BIND="127.0.0.1", NL_TUNNEL="0", NL_PORT=str(PORT),
                PATH=f"{LIB}/garrett_open:/usr/local/bin:/usr/bin:/bin",
                BROWSER=str(LIB / "garrett_open/xdg-open"))
@@ -63,15 +79,14 @@ def start(profile):
     from gi.repository import Gtk, GLib
     from garrett_bridge import Session
     from garrett_editor import Editor
-    import appearance
     import feedback
     window = Gtk.Window(title="Agent Garrett")
     feedback.watch(window)
-    window.set_icon_name("agent-garrett")
+    theme = appearance.THEMES[appearance.read()]
+    window.set_icon_from_file(theme.app_icon("agent-garrett"))
     window.set_default_size(544, 500)
     window.set_position(Gtk.WindowPosition.CENTER)
     css = Gtk.CssProvider()
-    theme = appearance.THEMES[appearance.read()]
     accent, bg, panel, edge = theme.accent, theme.bg, theme.panel, theme.edge
     css.load_from_data((appearance.gtk_css(theme) + f"""
         window, viewport, scrolledwindow {{ background:{bg};color:{theme.text};border:0; }}
@@ -109,13 +124,13 @@ def start(profile):
 
     header = Gtk.Box(spacing=13)
     frame.pack_start(header, False, False, 0)
-    icon = Gtk.Image.new_from_icon_name("agent-garrett", Gtk.IconSize.DIALOG)
-    icon.set_pixel_size(48)
+    from gi.repository import GdkPixbuf
+    icon = Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(theme.app_icon("agent-garrett"), 48, 48))
     header.pack_start(icon, False, False, 0)
     title = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
     header.pack_start(title, True, True, 0)
     label("Agent Garrett", "name", title)
-    notice = label("For hosted chat, open Garrett and sign in by email. Prompts and tool results go to Garrett over Tor and may use credits.")
+    notice = label("Open Garrett and sign in with email or private keys. Hosted chat sends prompts and tool results to Garrett over Tor and may use credits.")
     label("Local mode needs your own model. Choose it under Models in Settings. A model running on this computer needs no cloud login. A remote provider can see your prompts. Garrett remembers the mode.", "detail")
     options = Gtk.Box(name="permissions", orientation=Gtk.Orientation.VERTICAL, spacing=3)
     frame.pack_start(options, False, False, 0)
@@ -199,7 +214,7 @@ def start(profile):
                 channel = Path(temporary.name) / "desktop"
                 state["channel"] = Session(channel, Editor(channel) if edit.get_active() else None)
             # The launcher may already have been open when an upgrade finished.
-            command = [program()]
+            command = [desk_program()]
             if source == local:
                 command.append("--local")
             state["app"] = subprocess.Popen(command, env=environment(profile, channel),
@@ -240,5 +255,6 @@ if __name__ == "__main__":
     os.umask(0o077)
     profile = Path.home() / ".local/share/garrett/data"
     if sys.argv[1:] and sys.argv[1:] != ["--desk"]:
-        os.execve(PROGRAM, [PROGRAM, *sys.argv[1:]], environment(profile))
+        executable = desk_program() if sys.argv[1:] == ["--local"] else PROGRAM
+        os.execve(executable, [executable, *sys.argv[1:]], environment(profile))
     start(profile)

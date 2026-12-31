@@ -98,6 +98,31 @@ class GarrettBuild(unittest.TestCase):
                 patch.object(os, "umask"), self.assertRaisesRegex(ValueError, "changed"):
             release.main()
 
+    def test_mesh_desk_keeps_signed_files_and_rejects_changes(self):
+        source, dest = self.work / "signed", self.work / "desk"
+        for path in (*release.DESK_FILES, release.DESK_BINARY):
+            (source / path).parent.mkdir(parents=True, exist_ok=True)
+            (source / path).write_bytes(b"original")
+        local, pin = self.work / "local", self.work / "sha"
+        local.write_bytes(b"mesh build")
+        pin.write_text(hashlib.sha256(local.read_bytes()).hexdigest())
+        with patch.object(release, "DESK_BUILD", local), patch.object(release, "DESK_HASH", pin):
+            release.install_desk(dest, source)
+            release.check_desk(dest, source)
+            self.assertEqual((source / release.DESK_BINARY).read_bytes(), b"original")
+            for path in (*release.DESK_FILES, release.DESK_BINARY):
+                data = (dest / path).read_bytes()
+                (dest / path).write_bytes(b"unrecognized")
+                with self.assertRaises(ValueError):
+                    release.check_desk(dest, source)
+                (dest / path).write_bytes(data)
+            (dest / "unexpected").touch()
+            with self.assertRaises(ValueError):
+                release.check_desk(dest, source)
+            local.write_bytes(b"invalid")
+            with self.assertRaises(ValueError):
+                release.install_desk(self.work / "invalid", source)
+
     def test_assembler_checks_finished_image_before_export(self):
         script = (ROOT / "assemble.sh").read_text()
         self.assertLess(script.index("install-garrett.sh"), script.index("mksquashfs root"))

@@ -1,7 +1,7 @@
 [Desktop Entry]
 Name=Home
 Comment=Chat, private networks, sharing and games over Tor
-Exec=mesh-home
+Exec=/usr/local/bin/mesh-home --toggle
 Icon=meshtor
 Type=Application
 Terminal=false

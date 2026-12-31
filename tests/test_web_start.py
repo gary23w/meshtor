@@ -31,6 +31,7 @@ class WebStart(unittest.TestCase):
         b.tabs = None
         b.reading = b.submitted_get = b.retry_route = False
         b.allow_scripts = b.third_party = True
+        b.account_route = False
         b.network("a" * 24, False, True)
 
     def test_browser_only_starts_the_portal_while_still_requested(self):
@@ -494,6 +495,50 @@ class WebStart(unittest.TestCase):
         b.tabs.add.assert_not_called()
         b.new_tab(b.site, "https://example.org")
         b.tabs.add.assert_called_once_with("https://example.org", source=b)
+
+    def test_garrett_verification_uses_the_account_lease_without_waiting_for_a_ready_byte(self):
+        b, web = self.b, self.module
+        b.enabled = True
+        b.attach = MagicMock()
+        owner, worker = MagicMock(), b.pool.submit.return_value
+        worker.result.return_value = owner, "local-test-proxy"
+        url = "https://" + web.GARRETT + "/login/private"
+        b.open(url)
+        b.pool.submit.assert_called_once_with(web.site_route, b.generation, web.GARRETT, False, account=True)
+        worker.add_done_callback.call_args.args[0](worker)
+        ready, *args = self.glib.idle_add.call_args.args
+        ready(*args)
+        b.site.load_uri.assert_called_once_with(url)
+        owner.recv.assert_not_called()
+        self.assertIsNone(b.preparing)
+        self.assertIsNone(b.pending)
+        b.open("https://" + web.GARRETT + "/")
+        b.pool.submit.assert_called_with(web.site_route, b.generation, web.GARRETT, True, 443, confirm=False)
+
+    def test_verification_subframes_cannot_replace_the_main_document(self):
+        b, web = self.b, self.module
+        b.site = MagicMock()
+        b.scope = ("https", web.GARRETT)
+        b.enabled = b.scripts = True
+        b.upgrade_requested = MagicMock(return_value=False)
+        b.site.get_uri.return_value = "https://" + web.GARRETT + "/login"
+        b.image_pack = None
+        for uri in ("about:blank", "about:srcdoc"):
+            for user, redirect, third in ((False, False, True), (True, False, True),
+                                         (False, True, True), (False, False, False)):
+                decision = MagicMock()
+                nav = decision.get_navigation_action.return_value
+                nav.get_request.return_value.get_uri.return_value = uri
+                nav.is_user_gesture.return_value = user
+                nav.is_redirect.return_value = redirect
+                b.third_party = third
+                b.decide(b.site, decision, web.WK.PolicyDecisionType.NAVIGATION_ACTION, False)
+                self.assertEqual(decision.use.called, third and not user and not redirect)
+            decision = MagicMock()
+            decision.get_response.return_value.get_uri.return_value = uri
+            decision.is_main_frame_main_resource.return_value = True
+            b.decide(b.site, decision, web.WK.PolicyDecisionType.RESPONSE, False)
+            decision.ignore.assert_called_once_with()
 
     def test_only_last_submitted_path_uses_the_pending_onion_connection(self):
         b, site = self.b, self.module.SEARCH_PAGE

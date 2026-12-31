@@ -16,9 +16,10 @@ def report(*values):
 
 
 def exercise(desktop):
-    if (Path("/etc/meshtor-installed").exists() or os.getuid() != 1000
-            or "meshtor.owner" in Path("/proc/cmdline").read_text().split()):
+    if Path("/etc/meshtor-installed").exists() or os.getuid() != 1000:
         return False
+    if not desktop.window.get_visible():
+        desktop.toggle()
     pages = [name for name, _ in NAV] + ["Home"]
     steps = pages + ["Agent Garrett", "0rcus", "Standard"] * 3 + ["end"]
     latencies = []
@@ -36,7 +37,7 @@ def exercise(desktop):
             report(stage, int(bool(desktop.content.get_children()) and all(names)))
         else:
             report("slowest-ms", round(max(latencies)*1000))
-            desktop.shortcuts[0].grab_focus()
+            desktop.minimize()
             return False
         latencies.append(time.monotonic() - start)
         return True

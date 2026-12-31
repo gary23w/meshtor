@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shlex
 import stat
 import subprocess
 import sys
@@ -123,12 +122,7 @@ def review():
         stage.flush()
         command = ["/usr/bin/python3", "-I", "-B", str(LIB / "shared_apps.py"),
                    "--install", name, stage.name, checksum]
-        if Path("/etc/meshtor-installed").exists():
-            command = ["/usr/bin/sudo", "--", *command]
-        else:
-            require("meshtor.owner" in Path("/proc/cmdline").read_text().split())
-            command = ["/usr/bin/su", "--login", "root", "--command", shlex.join(command)]
-        subprocess.run(command, check=True)
+        subprocess.run(["/usr/bin/sudo", "--", *command], check=True)
 
 
 if __name__ == "__main__":

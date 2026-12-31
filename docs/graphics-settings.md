@@ -2,7 +2,7 @@
 
 [Desktop tour](desktop.md) · [Rain benchmark](graphics.md) · [VM setup](build.md#trying-a-build)
 
-Open **Home → Settings**. Choose **Display** to change what your screen shows, **Graphics** to control rendering or **Sound** to change the playback device. Press **Ctrl+K** in Home and search for `resolution`, `gpu` or `volume` to jump to a panel.
+Click the hat or press **Super+Space**, then open **Settings**. Choose **Display** to change what your screen shows, **Graphics** to control rendering or **Sound** to change the playback device. Press **Ctrl+K** in Home and search for `resolution`, `gpu` or `volume` to jump to a panel.
 
 ![The three device controls beneath the desktop themes in Loom](loom-settings.png)
 

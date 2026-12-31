@@ -81,8 +81,12 @@ RETURNS = {
 }
 
 
-def verification_frame(uri):
+def verification_frame(uri, *, temporary=False):
     """Exact origin only. Never grant the widget top-level navigation privileges."""
+    # WebKit can create a local child document before loading the widget.
+    # Do not accept other about: pages, fragments, query strings or data: URLs.
+    if temporary and uri in ("about:blank", "about:srcdoc"):
+        return True
     try:
         return uri.startswith(WIDGET + "/") and address(uri) == uri
     except (ValueError, TypeError, AttributeError):
@@ -107,7 +111,7 @@ def site_policy(scripts, reading=False, third_party=True, *, account=None):
         sources += " " + WIDGET
         forms += " " + RETURNS[account]
     if account is not None or (scripts and third_party):
-        frames = WIDGET
+        frames = WIDGET + " about:"
     script = sources + " 'unsafe-inline'" if scripts else "'none'"
     media = sources + " blob:" if scripts else "'none'"
     connect = sources if scripts else "'none'"

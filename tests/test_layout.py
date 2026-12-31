@@ -68,7 +68,7 @@ class Layout(unittest.TestCase):
             self.assertIn("taskbar_name = 0", panel)
             self.assertIn("task_centered = 0", panel)
             self.assertNotIn("task_centered = 1", panel)
-            self.assertIn("launcher_item_app = agent-garrett.desktop", panel)
+            self.assertIn(f"launcher_item_app = /usr/local/share/meshtor/{theme.variant}-agent-garrett.desktop", panel)
             self.assertNotIn("multi_desktop", panel)
             self.assertEqual(panel.count("launcher_item_app = "), len(layout.PINS))
             self.assertIn(f"launcher_item_app = /usr/local/share/meshtor/{theme.variant}-home.desktop", panel)

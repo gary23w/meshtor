@@ -100,6 +100,18 @@ def silhouette(ink):
     </svg>"""
 
 
+def garrett_mark(ink):
+    # Use the bundled mark's actual alpha without extending its outline.
+    art = b64encode((HERE.parents[1] / "share/meshtor/agent-garrett.png").read_bytes()).decode("ascii")
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+                    width="128" height="128" viewBox="0 0 128 128">
+      <defs><filter id="coat" color-interpolation-filters="sRGB">
+        <feFlood flood-color="{ink}"/><feComposite in2="SourceAlpha" operator="in"/>
+      </filter></defs>
+      <image x="4" y="4" width="120" height="120" filter="url(#coat)" xlink:href="data:image/png;base64,{art}"/>
+    </svg>"""
+
+
 def install(root):
     install_folders(root)
     icons = root / "usr/share/icons/hicolor"
@@ -108,15 +120,18 @@ def install(root):
     (root / "usr/share/pixmaps").mkdir(parents=True, exist_ok=True)
     edges = {"standard": "#ce91ff", "garrett": "#e3e3e3", "ember": "#ffc482"}
     source = silhouette(edges["standard"])
+    garrett = garrett_mark(edges["standard"])
     (master / "meshtor.svg").write_text(source)
     for size in (16, 24, 32, 48, 64, 128, 256):
         directory = icons / f"{size}x{size}/apps"
         directory.mkdir(parents=True, exist_ok=True)
         raster(source, directory / "meshtor.png", size)
+        raster(garrett, directory / "agent-garrett.png", size)
     for name, path in GLYPHS.items():
         (master / f"loom-{name}-symbolic.svg").write_text(glyph(path, "white", symbolic=True))
     for p in THEMES.values():
         raster(silhouette(edges[p.variant]), root / p.icon.lstrip("/"), 128)
+        raster(garrett_mark(edges[p.variant]), root / p.app_icon("agent-garrett").lstrip("/"), 128)
         for name in ("chat", "games", "friends", "tools", "web", "files", "terminal", "editor", "mail"):
             ink = p.secondary if p.variant == "standard" and name in ("mail", "files", "editor") else p.accent
             raster(glyph(GLYPHS[name], ink), root / p.app_icon(name).lstrip("/"), 64)

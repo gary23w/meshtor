@@ -1,0 +1,215 @@
+--- a/desk/src/main.zig
++++ b/desk/src/main.zig
+@@ -627,6 +627,12 @@
+     if (!rl.isWindowReady()) return error.WindowUnavailable;
+     defer rl.closeWindow();
+     // Straight away, before the fonts load: the window is on screen from here on.
++    var desktop_theme = t.DesktopTheme.init(store.mesh_os);
++    if (desktop_theme.path != null) {
++        if (std.c.getenv("MESHTOR_PANEL_HEIGHT")) |value| {
++            panel_height = std.fmt.parseUnsigned(u8, std.mem.span(value), 10) catch 0;
++        }
++    }
+     var place = winplace.Keeper{ .saved = openPlace(left_at) };
+     place.seen = place.saved;
+     defer keepPlace(io, place_dir, &place, true); // before closeWindow: the window still answers
+@@ -659,11 +665,6 @@
+         mono_loaded = true;
+     }
+     applyChatVariantFonts(false, false); // bold + italic chat faces; the settings reconcile below re-applies
+-    // Window + taskbar icon from assets/icon48x48.png (with a procedural fallback).
+-    const icon = makeIcon();
+-    rl.setWindowIcon(icon);
+-    rl.unloadImage(icon);
+-
+     if (data_dir != null) updater.start(rl.getWindowHandle());
+     var clean_quit = false;
+     defer if (data_dir != null) {
+@@ -695,6 +696,9 @@
+     }
+
+     syncThemeFromStore(&store, gpa, io);
++    _ = desktop_theme.sync(io, rl.getTime());
++    setDeskIcon();
++    var icon_color = t.magenta;
+
+     // AUTOMATION HOOK — poll <data>/.veil-desk/SIM.txt: whenever it exists AND the chat is idle + connected,
+     // send its contents as a chat message and delete it. Drives multi-turn steering sims with zero synthetic
+@@ -840,7 +844,12 @@
+         // Cheap per-frame apply: pick up a theme the async loadSettings landed after boot, or a titlebar
+         // cycle. No JSON re-read here (the workspace was merged once at boot in syncThemeFromStore); this is
+         // just an id match against the already-loaded registry.
+-        applyPersistedTheme(&store);
++        if (desktop_theme.sync(io, rl.getTime())) {
++            if (!std.meta.eql(icon_color, t.magenta)) {
++                setDeskIcon();
++                icon_color = t.magenta;
++            }
++        } else applyPersistedTheme(&store);
+         if (!auto_selected) auto_selected = autoSelect(&store);
+         sim_ticks += 1;
+         // Command-approval controls must work WHILE the chat is busy (a parked shell command holds the turn),
+@@ -1293,7 +1302,7 @@
+         const mon = rl.getCurrentMonitor();
+         const mp = rl.getMonitorPosition(mon);
+         rl.setWindowPosition(@intFromFloat(mp.x), @intFromFloat(mp.y));
+-        rl.setWindowSize(rl.getMonitorWidth(mon), rl.getMonitorHeight(mon));
++        rl.setWindowSize(rl.getMonitorWidth(mon), workHeight(mon));
+         ui.win_max = true;
+     } else {
+         rl.setWindowPosition(ui.saved_x, ui.saved_y);
+@@ -1324,11 +1333,18 @@
+     return .{ .rect = r, .max = ui.win_max };
+ }
+
++var panel_height: i32 = 0;
++
++fn workHeight(monitor: i32) i32 {
++    const height = rl.getMonitorHeight(monitor);
++    return if (height > panel_height) height - panel_height else height;
++}
++
+ fn monitorRects(buf: []winplace.Rect) []const winplace.Rect {
+     const n: usize = @min(buf.len, @as(usize, @intCast(@max(0, rl.getMonitorCount()))));
+     for (buf[0..n], 0..) |*m, i| {
+         const at = rl.getMonitorPosition(@intCast(i));
+-        m.* = .{ .x = @intFromFloat(at.x), .y = @intFromFloat(at.y), .w = rl.getMonitorWidth(@intCast(i)), .h = rl.getMonitorHeight(@intCast(i)) };
++        m.* = .{ .x = @intFromFloat(at.x), .y = @intFromFloat(at.y), .w = rl.getMonitorWidth(@intCast(i)), .h = workHeight(@intCast(i)) };
+     }
+     return buf[0..n];
+ }
+@@ -1366,11 +1382,13 @@
+     // the user authored in <data>/themes/*.lua, merged from the server's themes.json cache). The label shows
+     // the active theme's name; the chosen id is persisted so it survives a restart.
+     const tr = tbThemeRect();
+-    const theme_hot = t.hovering(tr);
++    const theme_hot = !t.followsDesktop() and t.hovering(tr);
+     if (theme_hot) t.panel(tr, t.bg_hl);
+     const theme_color = if (theme_hot) t.fg else t.fg_dim;
+     const theme_y: i32 = @intFromFloat(tr.y + (tr.height - 12) / 2);
+-    if (t.otherMode()) |mode| {
++    if (t.followsDesktop()) {
++        t.textClip(t.activeName(), @intFromFloat(tr.x + 10), theme_y, 12, t.blue, 105);
++    } else if (t.otherMode()) |mode| {
+         // The site's button: an icon and the mode it switches to.
+         drawModeIcon(tr.x + 9, @round(tr.y + (tr.height - 19) / 2), theme_color);
+         t.dataLabel(if (mode == .dark) "Dark" else "Light", @intFromFloat(tr.x + 35), theme_y, 12, theme_color);
+@@ -1666,7 +1684,22 @@
+     log.info("chat variant fonts (dyslexia={} bold={}): strong={} em={}", .{ dyslexia, bold, strong != null, em != null });
+ }
+
++fn setDeskIcon() void {
++    const icon = makeIcon();
++    defer rl.unloadImage(icon);
++    rl.setWindowIcon(icon);
++}
++
+ fn makeIcon() rl.Image {
++    if (t.followsDesktop()) {
++        const name: [:0]const u8 = if (std.mem.eql(u8, t.activeName(), "Loom"))
++            "/usr/share/pixmaps/agent-garrett-standard.png"
++        else if (std.mem.eql(u8, t.activeName(), "0rcus"))
++            "/usr/share/pixmaps/agent-garrett-ember.png"
++        else
++            "/usr/share/pixmaps/agent-garrett-garrett.png";
++        if (rl.loadImage(name)) |img| return img else |_| {}
++    }
+     // EMBEDDED FIRST — the window + taskbar icon must survive in a released bundle. The CWD-relative probes
+     // below only ever hit when launched from the repo, so on their own they left every bundle showing the
+     // procedural bust at the bottom of this function.
+--- a/desk/src/theme.zig
++++ b/desk/src/theme.zig
+@@ -227,6 +227,76 @@
+ var cur_theme: usize = 0;
+ var builtins_ready = false;
+
++/// The MeshTor session writes only a palette name and the sixteen RGB slots
++/// in Palette order. Keep it separate from the user's own Garrett settings.
++fn desktopColors(line: []const u8) ?ThemeInfo {
++    var words = std.mem.splitScalar(u8, line, ' ');
++    const name = words.next() orelse return null;
++    const label: []const u8 = if (std.mem.eql(u8, name, "standard")) "Loom" else if (std.mem.eql(u8, name, "garrett")) "Agent Garrett" else if (std.mem.eql(u8, name, "ember")) "0rcus" else return null;
++    var colors: Palette = undefined;
++    inline for (std.meta.fields(Palette)) |field| {
++        const rgb = words.next() orelse return null;
++        if (rgb.len != 6) return null;
++        for (rgb) |ch| if (!std.ascii.isHex(ch)) return null;
++        @field(colors, field.name) = .{
++            .r = hexByte(rgb[0], rgb[1]),
++            .g = hexByte(rgb[2], rgb[3]),
++            .b = hexByte(rgb[4], rgb[5]),
++            .a = 255,
++        };
++    }
++    if (words.next() != null) return null;
++    return mkBuiltin("meshtor-session", label, true, false, colors);
++}
++
++pub fn followsDesktop() bool {
++    return std.mem.eql(u8, activeId(), "meshtor-session");
++}
++
++pub const DesktopTheme = struct {
++    path: ?[]const u8 = null,
++    next_check: f64 = 0,
++
++    pub fn init(mesh_os: bool) DesktopTheme {
++        if (@import("builtin").os.tag != .linux or !mesh_os) return .{};
++        const path = std.c.getenv("MESHTOR_DESK_PALETTE") orelse return .{};
++        if (path[0] != '/') return .{};
++        return .{ .path = std.mem.span(path) };
++    }
++
++    pub fn sync(self: *DesktopTheme, io: std.Io, now: f64) bool {
++        const path = self.path orelse return false;
++        if (now < self.next_check) return followsDesktop();
++        self.next_check = now + 0.5;
++        var bytes: [144]u8 = undefined;
++        const raw = std.Io.Dir.cwd().readFile(io, path, &bytes) catch return followsDesktop();
++        const next = desktopColors(raw) orelse return followsDesktop();
++        initThemes();
++        if (!followsDesktop()) {
++            if (reg_count == reg.len) return false;
++            cur_theme = reg_count;
++            reg_count += 1;
++        }
++        reg[cur_theme] = next;
++        applyPalette(next.palette);
++        return true;
++    }
++};
++
++test "MeshTor session reads complete palettes without loading executable themes" {
++    const colors = " 100e17 191623 2d2340 423651 f4f0fb bdb5cd bdb5cd 423651 65edb8 cf9bff 65edb8 cf9bff ffd086 ff9288 ffd086 65edb8";
++    const loom = desktopColors("standard" ++ colors) orelse return error.MissingLoom;
++    try std.testing.expectEqualStrings("Loom", loom.name());
++    try std.testing.expectEqual(@as(u8, 0xed), loom.palette.blue.g);
++    try std.testing.expectEqualStrings("Agent Garrett", desktopColors("garrett" ++ colors).?.name());
++    try std.testing.expectEqualStrings("0rcus", desktopColors("ember" ++ colors).?.name());
++    try std.testing.expect(desktopColors("standard 100e17") == null);
++    try std.testing.expect(desktopColors("other" ++ colors) == null);
++    try std.testing.expect(desktopColors("standard" ++ colors ++ " 000000") == null);
++    try std.testing.expect(desktopColors("standard x00000" ++ colors[7..]) == null);
++    try std.testing.expect(DesktopTheme.init(false).path == null);
++}
++
+ fn mkBuiltin(id_s: []const u8, name_s: []const u8, dark: bool, mono: bool, pal: Palette) ThemeInfo {
+     var t = ThemeInfo{ .dark = dark, .mono_ui = mono, .palette = pal };
+     t.setId(id_s);
+@@ -258,7 +328,7 @@
+ }
+ /// True for Agent Garrett's own two themes, which draw every corner square.
+ pub fn activeSquare() bool {
+-    return builtins_ready and std.mem.startsWith(u8, reg[cur_theme].id(), "garrett-");
++    return builtins_ready and (followsDesktop() or std.mem.startsWith(u8, reg[cur_theme].id(), "garrett-"));
+ }
+ pub fn activeDark() bool {
+     return !builtins_ready or reg[cur_theme].dark;
+@@ -280,6 +350,7 @@
+ /// The brand mark's tint. The mark art is a white figure: white on a dark theme, black on a light one,
+ /// the way the site shows it in each color mode.
+ fn markTint() Color {
++    if (followsDesktop()) return magenta;
+     const v: u8 = if (activeDark()) 255 else 0;
+     return .{ .r = v, .g = v, .b = v, .a = 255 };
+ }

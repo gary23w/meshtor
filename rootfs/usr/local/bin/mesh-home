@@ -4,6 +4,11 @@ from pathlib import Path
 import sys
 sys.path.insert(0, "/usr/local/lib/meshtor")
 
+if sys.argv[1:] == ["--toggle"]:
+    import start_panel
+    start_panel.toggle()
+    raise SystemExit(0)
+
 # VirtIO pays for many small XRender operations per page, especially across
 # the virtual GL bridge. Rasterize the GTK launcher into one image instead.
 # GDK reads this at initialization. Preserve an existing session setting.

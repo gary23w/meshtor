@@ -9,12 +9,14 @@ from concurrent.futures import ThreadPoolExecutor
 import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
+gi.require_version("GdkX11", "3.0")
+from gi.repository import Gdk, GdkPixbuf, GdkX11, Gio, GLib, Gtk, Pango
 
 import accounts
 import appearance
 import feedback
 import rendering
+import start_panel
 import wallpaper
 from layout import DESKS
 from workbench import PACKS, TEMPLATES, Indicator, create_project, digest, installed_packs
@@ -25,7 +27,7 @@ INSTALLED = Path("/etc/meshtor-installed").is_file()
 BOOT = Path("/proc/cmdline").read_text().split()
 OFFLINE = "meshtor.offline" in BOOT
 PRIVATE = "meshtor.private" in BOOT
-OWNER = accounts.administrator() if INSTALLED else "meshtor.owner" in BOOT
+OWNER = accounts.administrator()
 ORBIT = ["/usr/bin/python3", "-I", "/usr/local/lib/meshtor/orbit.py"]
 NAV = (("Home", "loom-home-symbolic"), ("Applications", "loom-apps-symbolic"),
        ("Studio", "loom-studio-symbolic"), ("Software", "loom-software-symbolic"),
@@ -208,13 +210,16 @@ class Desktop:
         self.window.set_role("MeshHome")
         self.window.stick()
         self.window.set_decorated(False)
+        self.window.set_skip_taskbar_hint(True)
+        self.window.set_skip_pager_hint(True)
+        self.window.set_keep_above(True)
         screen = self.window.get_screen()
-        self.width = min(1030, screen.get_width()-18)
-        self.height = min(697, screen.get_height()-60)
+        x, y, self.width, self.height = start_panel.geometry(screen.get_width(), screen.get_height())
         self.compact = self.width < 900 or self.height < 600
         self.window.set_default_size(self.width, self.height)
-        self.window.set_position(Gtk.WindowPosition.CENTER)
+        self.window.move(x, y)
         self.window.connect("delete-event", self.minimize)
+        self.window.connect("focus-out-event", self.lost_focus)
         self.window.connect("key-press-event", self.keys)
         self.pool = ThreadPoolExecutor(max_workers=2)
         self.device_reads = {}
@@ -243,7 +248,6 @@ class Desktop:
         for name, icon in NAV:
             self.nav[name] = pack(rail, button(name, lambda n=name: self.go(n), icon, "nav"))
         pack(rail, column(), True)
-        pack(rail, button("Garrett", lambda: self.run("/usr/local/bin/agent-garrett"), "agent-garrett", "nav"))
         pack(rail, button("Wi-Fi", lambda: self.term("wifi"), "network-wireless-symbolic", "nav"))
         if INSTALLED:
             pack(rail, button("Lock", lambda: self.run("xset", "s", "activate"), "system-lock-screen-symbolic", "nav"))
@@ -261,10 +265,10 @@ class Desktop:
         self.index_version = 0
         self.pending_open = None
         self.search.connect("activate", self.open_first)
-        self.search.connect("stop-search", lambda *_: self.go("Home"))
-        minimize = pack(bar, button("", self.minimize, "window-minimize-symbolic", "nav"))
-        feedback.hint(minimize, "Minimize")
-        minimize.get_accessible().set_name("Minimize")
+        self.search.connect("stop-search", self.minimize)
+        close = pack(bar, button("", self.minimize, "window-close-symbolic", "nav"))
+        feedback.hint(close, "Close Start (Esc)")
+        close.get_accessible().set_name("Close Start")
         self.scroll = pack(main, Gtk.ScrolledWindow(), True)
         self.scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
         self.stack = Gtk.Stack(homogeneous=False, transition_type=Gtk.StackTransitionType.NONE)
@@ -286,17 +290,14 @@ class Desktop:
         self.index_apps()
         self.go("Home")
         screen.connect("size-changed", self.resolution)
-        self.window.show_all()
-        self.shortcuts[0].grab_focus()
-        self.poll()
+        frame.show_all()
         GLib.timeout_add(1100, self.poll)
 
     def resolution(self, screen):
         # Keep in-progress forms, verification jobs and selections intact.
         self.pool.submit(wallpaper.apply, appearance.THEMES[self.theme],
                          (screen.get_width(), screen.get_height()))
-        self.width = min(1030, screen.get_width() - 18)
-        self.height = min(697, screen.get_height() - 60)
+        x, y, self.width, self.height = start_panel.geometry(screen.get_width(), screen.get_height())
         self.compact = self.width < 900 or self.height < 600
         self.rail.set_size_request(149 if self.compact else 182, -1)
         self.location.set_size_request(102 if self.compact else 150, -1)
@@ -306,8 +307,7 @@ class Desktop:
         if self.page in ("Home", "Shortcuts"):
             self.go(self.page)
         self.window.resize(self.width, self.height)
-        self.window.move((screen.get_width()-self.width)//2,
-                         max(0, (screen.get_height()-self.height)//2 - 15))
+        self.window.move(x, y)
 
     def apply(self, name):
         self.theme = name
@@ -368,6 +368,9 @@ class Desktop:
         button.primary:focus {{outline-color:#101010;}}
         button.primary:hover {{background:{soft if accent == fg else fg};}}
         button.primary label {{font-weight:bold;}}
+        button.assistant {{background:{raised};border-left:3px solid {accent};padding:10px 14px;}}
+        button.assistant:hover {{border-color:{accent};}}
+        button.assistant .caption {{font:bold {size+5}px '{font}';color:{fg};}}
         .network {{border-top:1px solid {edge};border-bottom:1px solid {edge};}}
         button.shortcut, button.tile {{border:0;border-bottom:1px solid {edge};border-radius:0;
                                       background:transparent;padding:{pad if self.compact else pad+4}px {pad}px;}}
@@ -426,6 +429,8 @@ class Desktop:
         self.home_backing = requested
 
     def poll(self):
+        if not self.window.get_visible():
+            return True
         self.sync_home_backing()
         name = appearance.read()
         if name != self.theme:
@@ -494,14 +499,48 @@ class Desktop:
         if self.message("Sign out?", "Save your work first. All apps will close. The disk stays unlocked.", True):
             self.run("loginctl", "terminate-session", "self")
 
+    def toggle(self):
+        if self.window.get_visible():
+            self.minimize()
+            return
+        name = appearance.read()
+        if name != self.theme:
+            self.apply(name)
+        self.go("Home")
+        screen = self.window.get_screen()
+        x, y, _, _ = start_panel.geometry(screen.get_width(), screen.get_height())
+        self.window.move(x, y)
+        # A toggle arrives over a socket, outside the GTK event stream.
+        # An old event time leaves keyboard focus on the previous application.
+        self.window.show()
+        timestamp = GdkX11.x11_get_server_time(self.window.get_window())
+        self.window.present_with_time(timestamp)
+        self.garrett.grab_focus()
+        self.poll()
+
+    def lost_focus(self, *_):
+        # Let the window manager deliver focus to any child dialog or popover.
+        def check():
+            if (self.window.get_visible() and not Gtk.grab_get_current()
+                    and not any(w.is_active() or (w.get_visible() and w.get_modal())
+                                for w in Gtk.Window.list_toplevels())):
+                self.minimize()
+            return False
+        GLib.timeout_add(120, check)
+        return False
+
     def minimize(self, *_):
-        self.window.iconify()
+        if not getattr(self, "previewing", False):
+            feedback.dismiss()
+            self.pending_open = None
+            self.window.hide()
         return True
 
     def run(self, *args):
         try:
             subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, start_new_session=True)
+            self.minimize()
         except OSError:
             self.message("Unable to open", "Check that this program is installed.")
 
@@ -537,8 +576,7 @@ class Desktop:
             if cancel:
                 cancel()
                 return True
-            self.go("Home")
-            self.shortcuts[0].grab_focus()
+            self.minimize()
         elif self.page == "Home" and not self.search.is_focus() and name in tuple("123456"):
             self.shortcuts[int(name)-1].clicked()
         elif name == "F1":
@@ -604,6 +642,15 @@ class Desktop:
         return tile
 
     def home(self):
+        self.garrett = pack(self.content, button("", lambda: self.run("/usr/local/bin/agent-garrett"),
+                                                 "agent-garrett", "assistant"))
+        self.garrett.glyph.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(
+            self.palette.app_icon("agent-garrett"), 30, 30))
+        heading = pack(self.garrett.get_child(), column(2), True)
+        pack(heading, label("Agent Garrett", "caption"))
+        pack(heading, label("Chat, tasks and desktop control", "fine"))
+        pack(self.garrett.get_child(), label("Super+G", "keytag"))
+        self.garrett.get_accessible().set_name("Open Agent Garrett, Super+G")
         banner = pack(self.content, style(row(0), "network"))
         heading = pack(banner, column(5), True)
         heading.set_margin_top(10 if self.compact else 16)
@@ -650,7 +697,7 @@ class Desktop:
     def keyboard(self):
         pack(self.content, label("Super is the Windows or Command key. Use Tab to move between controls and Space to select.", "fine", True))
         sections = (
-            ("Desktop", (("Show Home", "Super+Space"), ("Open Web", "Super+B"),
+            ("Desktop", (("Toggle Start", "Super+Space"), ("Open Agent Garrett", "Super+G"), ("Open Web", "Super+B"),
                          ("Open Files", "Super+E"), ("Open Terminal", "Ctrl+Alt+T"),
                          ("Switch windows", "Alt+Tab"), ("Screen reader", "Super+Alt+S"))),
             ("Windows and workspaces", (
@@ -660,7 +707,7 @@ class Desktop:
             ("In the launcher", (("Search apps    Ctrl+K", "Ctrl+K"), ("Quick launch in order", "1 – 6"),
                                  ("Open Agent Garrett", "Ctrl+G"), ("Open Web", "Ctrl+L"),
                                  ("Open Mail", "Ctrl+M"),
-                                 ("Privacy", "F1"), ("Return to Home", "Esc"))),
+                                 ("Privacy", "F1"), ("Close Start", "Esc"))),
             ("Text and clipboard", (("Copy", "Ctrl+C"), ("Paste", "Ctrl+V"),
                                     ("Cut", "Ctrl+X"), ("Select all", "Ctrl+A"),
                                     ("Copy in Terminal", "Ctrl+Shift+C"), ("Paste in Terminal", "Ctrl+Shift+V"))),
@@ -754,6 +801,7 @@ class Desktop:
     def launch_app(self, app):
         try:
             app.launch([], Gdk.Display.get_default().get_app_launch_context())
+            self.minimize()
         except GLib.Error:
             self.message("Could not launch", "Check the application and its installed packages.")
 
@@ -908,8 +956,8 @@ class Desktop:
     def software(self):
         tip = ("Use your login password to install apps on this encrypted disk." if INSTALLED and OWNER else
                "Only an administrator can install system packages. Use Applications to browse installed software." if INSTALLED else
-               "Use the temporary root password. Live apps are lost at shutdown." if OWNER else
-               "To install packages, boot an Owner session or use an encrypted installation. Browse included apps in Applications.")
+               "Use the password you set at boot. Live apps are lost at shutdown." if OWNER else
+               "Restart and set a private password to install software. Browse included apps in Applications.")
         pack(self.content, label(tip, wrap=True))
         pack(self.content, label("Downloads use Debian’s signed catalog over Tor. Review dependencies and space before approving. External app connections can still be blocked.", "fine", True))
         controls = pack(self.content, row())
@@ -1094,4 +1142,5 @@ def main(session_renderer=None):
     GLib.set_application_name("Home")
     Gdk.set_program_class("MeshHome")
     desktop = Desktop(session_renderer)
+    desktop.start_socket = start_panel.listen(GLib, desktop.toggle)
     Gtk.main()

@@ -4,16 +4,18 @@
 
 ## Tour Loom
 
-Start at **Home**. The top of the window shows which network is active. **CONNECTING** means the desktop is waiting for Tor. The launcher, local files and settings are available while you wait. **TOR READY** lets you browse even before your first peer connects.
+Click the MeshTor hat at the far left of the taskbar or press **Super+Space**. Start opens above the button. The first action opens **Agent Garrett**. Press **Super+G** to go straight there from another app. Click the hat again, press **Esc**, click outside or launch an app to close Start.
 
-![Home in a live MeshTor OS 0.6.6 session with violet controls, mint accents and the Mail shortcut](loom-home.png)
+**Home** shows the active network. **CONNECTING** means the desktop is waiting for Tor. The launcher, local files and settings work while you wait. **TOR READY** lets you browse before your first peer connects.
+
+![The Loom Start panel with Agent Garrett, network status and app shortcuts](loom-start.png)
 
 | Try it | Where to go |
 | --- | --- |
 | Host a site for friends | **Web → Create Internet**. Give it a name, keep **List on Global** off and [share an invitation](networks.md#start-an-internet). |
 | Look up an onion service | **Web → Onion library**. [Search the local list](#browse-onion-sites) and check the address before connecting. |
 | Start a private group | Press **4** in Home for [Friends](networks.md#create-a-private-room-for-friends-or-family). Keep the room code private. |
-| Create an email address | Click the envelope between Web and Garrett or press **Ctrl+M** in Home to [open Mail](#mail). |
+| Create an email address | Click the envelope on the taskbar or press **Ctrl+M** in Home to [open Mail](#mail). |
 | Share a public page | Go to **Web → Discover → Global pages** and choose [Publish a page](global-pages.md). |
 
 | [Create your own Internet](networks.md#start-an-internet) | [Invite friends into a private room](networks.md#create-a-private-room-for-friends-or-family) |
@@ -28,7 +30,7 @@ Click a taskbar icon to launch an app. Each open window has a tab with its icon 
 | --- | --- |
 | ![Loom application launcher with Mail, Web and local tools](loom-apps.png) | ![Keyboard shortcuts for windows, workspaces and apps](loom-shortcuts.png) |
 
-- Live mode opens automatically as `user`. Choose **MeshTor OS live → Sign in as user** at boot for a login prompt. The live password is `meshtor`. Anyone with the image knows it. Use **Owner session** to set a temporary root password, then run `su -` in Terminal.
+- Set a private password at live boot. Use it for [administrator commands](#owner-access-and-apps). Choose **Sign in as user** at boot if you also want a login prompt.
 - On an installed system, unlock the disk and sign in as `user`. Open **Settings → Accounts** or run `accounts` to change your password or create a standard Linux account. Choose **Settings → Sign out** to switch users. Save your work first. The live password does not unlock an encrypted install.
 - The taskbar shows a single row of apps. Click the silhouette to open **Agent Garrett**. **Browse, Build and Play** are still available through Home and share the same login and network. Press **Super+Space** and open **Shortcuts** for a guide to window controls, workspaces, the launcher and Web.
 - In a user-created Tor Internet, select **Publish files** to share a small static site, guides or a Debian package for one hour. Recipients select **Get verified files** and can separately enable **Share verified files**. Websites open in a restricted local reader. The Internet owner signs the collection. A signature says who published it and cannot establish that a file is safe.
@@ -36,9 +38,15 @@ Click a taskbar icon to launch an app. Each open window has a tab with its icon 
 - In Web, type search words and press Enter, then choose **Search DuckDuckGo**. The query goes to DuckDuckGo Lite on its onion service. To use its own search form, open the DuckDuckGo shortcut on a new tab. Search suggestions stay off. DuckDuckGo sees searches you send.
 - [Live browser results](edge-preview.md#live-tor-results) include incomplete loads and network usage. More peers can supply shared material. Regular site requests continue through each machine’s own Tor connection.
 
-**Agent Garrett is optional.** Open it from the taskbar. Desktop control and access to dedicated browser tabs are off by default. Enabling them lets the agent read and operate those tabs and manage windows. Editing in Neovim requires a second choice. The app also has local tools with your Linux account’s permissions. Keep personal logins separate. Hosted chat sends prompts and tool results to Garrett and can use credits. Signing in identifies you to the service. [Release 0.6.0 sign-in and local mode](edge-preview.md#agent-garrett)
+### Open Agent Garrett
 
-**Create account** opens [Garrett’s default login page](https://agent.garrettstimpson.ca/login). To connect the desktop app, choose **Open Garrett → Sign in with Agent Garrett**. The same hosted page opens through Tor and keeps the authorization request that returns you to the app. Garrett controls the page’s appearance. In 0.6.7, choose email or **Private keys** in that window. The private option opens Garrett’s own key form and keeps the return path to the app. External sign-in providers require a separate browser. **Restart sign-in** clears the temporary browser session and opens the original request again. It won’t resubmit a form. If the request expires, start again from the app.
+![Choose local or hosted Garrett, with desktop control and editing off](loom-control.png)
+
+**Agent Garrett** can launch apps, arrange windows and work in its own Web tabs. Open it from Start or the second taskbar icon. Desktop control and access to dedicated browser tabs are off by default. Enable control only for sessions where you want Garrett to see and operate those tabs. Editing in Neovim requires a second choice. The app also has local tools with your Linux account’s permissions. Keep personal logins separate. Hosted chat sends prompts and tool results to Garrett and can use credits. Signing in identifies you to the service. [Release 0.6.0 sign-in and local mode](edge-preview.md#agent-garrett)
+
+**Create account** opens [Garrett’s default login page](https://agent.garrettstimpson.ca/login). To connect the desktop app, choose **Open Garrett → Sign in with Agent Garrett**. The same hosted page opens through Tor and keeps the authorization request that returns you to the app. Garrett controls the page’s appearance. Choose email or **Private keys** in that window. The private option opens Garrett’s own key form and keeps the return path to the app. External sign-in providers require a separate browser. **Restart sign-in** clears the temporary browser session and opens the original request again. It won’t resubmit a form. If the request expires, start again from the app.
+
+Complete any visible verification yourself in that same window. The account window and Web support the temporary frames used by [Cloudflare verification](https://developers.cloudflare.com/turnstile/get-started/mobile-implementation/). A plain HTTP 403 can arrive without a check you can complete. Wait and try later or choose **Local mode** with your own model. MeshTor never solves a challenge for you.
 
 If you create private keys, use **Copy sign-in key** and **Copy recovery key** to save each one separately. Copy the sign-in key again, then choose **Paste to confirm**. Check the recovery-key acknowledgement only after you’ve saved both keys. Complete setup in the same window before the deadline. Copying puts the key on the guest clipboard. Clear it by copying harmless text, and keep private keys out of screenshots and the host clipboard. If the page reports an expired setup, discard unconfirmed keys and start over.
 
@@ -54,7 +62,13 @@ If you create private keys, use **Copy sign-in key** and **Copy recovery key** t
 
 In **Home**, press **1** for Web, **2** for Chat, **3** for Games, **4** for Friends, **5** for Files or **6** for Tools. Press **Ctrl+K** to find an app or setting.
 
-Choose **Desktop theme** under **Settings** in Home or **Personal settings** in Web. Select **Agent Garrett** for white on black, **0rcus** for amber on charcoal, or **Loom** to return to the default. Home, the wallpaper, window borders, taskbar and Web follow the new choice. Reopen other apps to refresh their colors. Websites and third-party apps control their own designs.
+Choose **Desktop theme** under **Settings** in Home or **Personal settings** in Web. Select **Agent Garrett** for white on black, **0rcus** for amber on charcoal, or **Loom** to return to the default. Home, the wallpaper, window borders, taskbar and Web follow the new choice. The bundled Garrett desk follows it while open and keeps your standalone Garrett preference intact. Reopen other apps to refresh their colors. Websites and third-party apps control their own designs.
+
+![Garrett’s model settings following Loom in MeshTor OS 0.6.8](loom-garrett.png)
+
+| Agent Garrett | 0rcus |
+| --- | --- |
+| [![Monochrome Settings and Garrett dashboard](garrett-theme.png)](garrett-theme.png) | [![Amber Settings and Garrett dashboard](orcus-theme.png)](orcus-theme.png) |
 
 The choice stays in `~/.config/meshtor/appearance`. A live session discards it at shutdown. An installation keeps it on the encrypted root filesystem. The desktop choice stays local. The **Page accent** on a hosted Internet belongs to its signed page. The 0rcus design uses locally bundled [Chakra Petch](../rootfs/usr/local/share/fonts/meshtor/chakrapetch-OFL.txt) and [Rajdhani](../rootfs/usr/local/share/fonts/meshtor/rajdhani-OFL.txt).
 
@@ -66,7 +80,7 @@ Open **Home → Settings** and choose **Display**, **Graphics** or **Sound**. Yo
 
 **Display** lists the active screens and the resolutions and refresh rates each one reports. Choose a screen, resolution and rate, then select **Apply display**. The **Preview** line and confirmation dialog show the new size, refresh rate and aspect ratio. Choose **Keep changes** within 15 seconds. If the picture disappears, wait for the previous mode to return. **Revert** restores it immediately. **Preferred mode** selects the screen’s recommendation for you to try. **Forget saved modes** returns to automatic selection at the next sign-in. If necessary, boot with **Safe graphics** to skip mode changes.
 
-A wide VM window can show margins on either side of a 4:3 desktop. Use the [0.6.7 launcher](build.md#trying-a-build) for proportional resizing in an accelerated QEMU window.
+A wide VM window can show margins on either side of a 4:3 desktop. Use the [0.6.8 launcher](build.md#trying-a-build) for proportional resizing in an accelerated QEMU window.
 
 ![Loom previewing 1280 × 960 at 60 Hz in a wide QEMU window](loom-display-fit.png)
 
@@ -119,7 +133,7 @@ If playback stays at zero, press **F10** to open **Page**. Check that **JavaScri
 
 ### Back, Forward and Home
 
-In 0.6.7, **Back** and **Forward** use this tab’s history. At the first page Back is disabled. **Alt+Left** and **Alt+Right** use the same controls. **Alt+Home** closes the site, clears this tab’s history and returns to Internets.
+**Back** and **Forward** use this tab’s history. At the first page Back is disabled. **Alt+Left** and **Alt+Right** use the same controls. **Alt+Home** closes the site, clears this tab’s history and returns to Internets.
 
 When you leave a site, Web closes its Tor route. It holds up to 32 eligible addresses in each direction in memory. Returning across sites opens a new route, so you may need to sign in again. Form submissions, Garrett account pages and addresses with common sign-in tokens are excluded from that list. **New private session**, a change of Internet or closing the tab clears the list.
 
@@ -162,27 +176,27 @@ Choose **Discover** on the Internets page and scroll to **Global pages**. Use [*
 
 ## Owner access and apps
 
-The normal live desktop logs into `user`, with root locked. The public password `meshtor` authenticates only the standard live account. `su` by itself asks for the root password. `sudo passwd root` requires an administrator. For software installation, choose **Owner session** in the boot menu. Set a temporary root password directly on the VM or computer's console. It stays off the command line. The desktop still runs as `user`. There is no built-in administrator password or automatic passwordless elevation. The person controlling the boot media and console controls this live system.
+**MeshTor OS 0.6.8** asks for a temporary password twice on the computer or VM console before opening the live desktop. Use 12 to 128 printable US keyboard characters, with no leading or trailing spaces. Nothing appears while you type. The desktop runs as `user`. Use your temporary password for full `sudo` access. Each invocation asks again. Run `sudo -i` for a root shell and `exit` to leave it. The root login starts locked. Rebooting discards the password.
+
+**Older media with 0.6.7** has a different boot menu. The default live account has no administrator access. For that version, choose **Owner session** and use the temporary root password with `su -`.
 
 Each installed account has its own home directory, desktop settings and saved Internets. Only the administrator can add accounts or install system packages through Software. Sign-out closes applications and the active account’s local portal. Screen lock keeps applications running. All users share the same unlocked disk, boot settings and installed packages. Administrators can access other users’ files. Power off to lock the disk.
 
 On an installed system, root starts locked and the `user` account can use `sudo` with its login password. Run `sudo passwd root` only if you want to enable a separate root password. Changing a login or root password does not change the disk passphrase.
 
-**To add Firefox ESR in MeshTor OS**, connect to Global or another Internet with web access. Run `apps` in Terminal and choose **5**. The installer refreshes Debian’s catalog and asks you to approve the package installation. Run `firefox-esr` from Terminal afterward. Web remains the default. The standard live session keeps administrator access locked. Use the **Owner session** for a temporary install or install MeshTor OS on an encrypted disk to keep the browser and updates. Installing any browser alone does not grant it network access. It must support MeshTor's local proxy.
+**To add Firefox ESR in MeshTor OS**, connect to Global or another Internet with web access. Run `apps` in Terminal and choose **5**. The installer refreshes Debian’s catalog and asks you to approve the package installation. Run `firefox-esr` from Terminal afterward. Web remains the default. Live installs disappear at power off. Use an encrypted installation to keep the browser and updates. Installing any browser alone does not grant it network access. It must support MeshTor's local proxy.
 
-In a Tor session with web access enabled, run `apps` in Terminal, choose **Refresh catalog**, search by package name and choose **Install one package**. Authenticate at the terminal when requested. For an installed system, use `sudo apt update`, `apt search hello` and `sudo apt install hello` from Terminal. For a live Owner session use the temporary root password with the following commands.
+In a Tor session with web access enabled, run `apps` in Terminal, choose **Refresh catalog**, search by package name and choose **Install one package**. Or run these commands as the installed owner or live user on 0.6.8.
 
 ```bash
-su -
-apt update
+sudo apt update
 apt search hello
-apt install hello
-exit
+sudo apt install hello
 ```
 
 [APT configuration](../rootfs/etc/apt/apt.conf.d/95meshtor) sends Debian repository traffic through `socks5h://127.0.0.1:9150/`. The image uses HTTPS repositories with certificate checking and Debian archive signatures. APT resolves remote names through the proxy. [Debian proxy documentation](https://manpages.debian.org/trixie/apt/apt-transport-http.1.en.html) · [Debian archive authentication](https://manpages.debian.org/trixie/apt/apt-secure.8.en.html)
 
-Installing packages executes code with administrative privileges. Use trusted packages only. A root process can change the firewall. An installed app that needs direct sockets, UDP or a custom port may fail. The package catalog, installed apps, downloads and temporary root password disappear with the live session. Installed systems retain package changes. Check free memory before large installs. Browser downloads alone do not install applications.
+Installing packages executes code with administrative privileges. Use trusted packages only. A root process can change the firewall. An installed app that needs direct sockets, UDP or a custom port may fail. The package catalog, installed apps, downloads and temporary password disappear with the live session. Installed systems retain package changes. Check free memory before large installs. Browser downloads alone do not install applications.
 
 **Tools** includes a file manager, text editor, system monitor and Python 3. For Python projects use `python3 -m venv myenv` and `source myenv/bin/activate`. Git, pip, nano, jq, curl, wget, ZIP tools and manual pages are included. Package installers other than APT may need their own proxy configuration.
 

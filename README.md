@@ -8,7 +8,11 @@ MeshTor OS is brought to you by the [Fuck Data Brokers community](https://agent.
 
 **Boot a USB drive and host your own Internet.** MeshTor OS is a Linux desktop that connects people peer to peer over Tor. Open **Web → Create Internet**, name your network and send a friend an invitation. They can open your signed front page, read a sensor at `garden.mesh` or get files from you. You need no MeshTor account, rented server, public domain or router setup.
 
-**[Download MeshTor OS 0.6.7 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.6.7/meshtor-os-0.6.7-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.6.7) · [Tour the desktop](docs/desktop.md)
+**[Download MeshTor OS 0.6.8 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.6.8/meshtor-os-0.6.8-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.6.8) · [Tour the desktop](docs/desktop.md)
+
+[![Loom’s Start panel with Garrett, quick launch and network status in a live MeshTor OS 0.6.8 VM](docs/loom-start.png)](docs/desktop.md)
+
+**New in 0.6.8** · Click the hat to open Start. Press **Super+G** to bring up Agent Garrett from any app. [See the changes and screenshots](docs/release-0.6.8.md).
 
 ## How the peers meet
 
@@ -32,9 +36,17 @@ Leave **List on Global** off for an invitation-only Internet. MeshTor creates a 
 
 **What stays private?** Your `.mesh` names resolve locally. New Internets start with public DNS and web access off. When enabled, ordinary web traffic uses your own Tor gateway, even with zero peers. Your neighbors never act as your web exits. Public posts are readable by strangers, and logins can identify you. Web has different fingerprinting protections from Tor Browser. [Privacy and network modes](docs/privacy.md)
 
-## Meet Loom
+## Meet Agent Garrett on Loom
 
-[![Loom’s violet and mint Home screen with Web, Chat, Friends, Mail and workspaces](docs/loom-home.png)](docs/desktop.md)
+Give Garrett control for a session and it can open apps, arrange windows and work in dedicated Web tabs. Leave control off when you just want to chat. You can connect a local model or sign in for hosted chat over Tor. [How desktop control works](docs/desktop.md#open-agent-garrett)
+
+[![Garrett running on Loom with the matching mint and violet desk](docs/loom-dashboard.png)](docs/desktop.md#open-agent-garrett)
+
+Switch themes under **Start → Settings** and watch the open desk change with the taskbar. Open either theme below for a full-size view. [See Garrett’s model settings on Loom](docs/desktop.md#choose-an-appearance).
+
+| [Agent Garrett](docs/garrett-theme.png) | [0rcus](docs/orcus-theme.png) |
+| --- | --- |
+| [![Agent Garrett in monochrome](docs/garrett-theme.png)](docs/garrett-theme.png) | [![Amber highlights in 0rcus](docs/orcus-theme.png)](docs/orcus-theme.png) |
 
 | [Browse 22 onion sites](docs/desktop.md#browse-onion-sites) | [Create an email address](docs/desktop.md#mail) |
 | --- | --- |
@@ -46,7 +58,8 @@ Leave **List on Global** off for an invitation-only Internet. MeshTor creates a 
 
 1. Mount the ISO as a virtual DVD in a VM, or write it as a disk image to a spare USB drive. **Writing the USB erases it.** The [VM launchers](docs/build.md#trying-a-build) default to 2 GiB of RAM.
 2. Boot from the DVD or USB. The default **Start MeshTor OS live - Automatic global mesh** joins Global. Choose **Private networks only** to skip it.
-3. Connect to Wi-Fi or Ethernet. When Home shows **TOR READY**, open **Web**. You can browse with zero peers.
+3. Choose a private [administrator password](docs/desktop.md#owner-access-and-apps) and type it twice at the console. It lasts until shutdown.
+4. Click the hat or press **Super+Space** to open Start. Connect to Wi-Fi or Ethernet. When Home shows **TOR READY**, open **Web**. You can browse with zero peers.
 
 Live sessions discard changes at shutdown. Public chat can reach people beyond your direct peers. [Privacy and network modes](docs/privacy.md)
 
