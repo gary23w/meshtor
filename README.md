@@ -2,12 +2,12 @@
 
 MeshTor OS is a Linux desktop for x86-64 PCs. Open **Internets** to explore the Global mesh or create an Internet for your household, friends or devices. Each Internet has its own signed front page and private names. You can publish a directory listing, share a private invitation or connect two computers without an Internet connection. No MeshTor account or subscription is required.
 
-**[Download MeshTor OS 0.6.1 for x86-64](https://github.com/gary23w/meshtor/releases/download/v0.6.1/meshtor-os-0.6.1-amd64.iso)** · [SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.6.1/SHA256SUMS) · [Release notes and source files](https://github.com/gary23w/meshtor/releases/tag/v0.6.1)
+**[Download MeshTor OS 0.6.2 for x86-64](https://github.com/gary23w/meshtor/releases/download/v0.6.2/meshtor-os-0.6.2-amd64.iso)** · [SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.6.2/SHA256SUMS) · [Release notes and source files](https://github.com/gary23w/meshtor/releases/tag/v0.6.2)
 
-MeshTor OS 0.6.1 · Debian 13 · MeshTor engine 0.5.0 · Live session or encrypted installation
+MeshTor OS 0.6.2 · Debian 13 · MeshTor engine 0.5.0 · Live session or encrypted installation
 
 ```text
-66dd0e282836d4b5b4fb407acd3b7094cf63d47b3f0d30df57ecacfc6ece4c6b  meshtor-os-0.6.1-amd64.iso
+05e94fa28093bbf921e6fc3c2242358045320321b53b00150549c8e37bf72018  meshtor-os-0.6.2-amd64.iso
 ```
 
 > **Privacy depends on the mode you choose.** The default boot joins Global. Switching Internets leaves Global discovery running. For private participation only, select **Private networks only** at boot. For local cable or LAN use, select **Offline peers on a local network**. LAN peers see your local address. No mode guarantees anonymity.
@@ -16,11 +16,11 @@ MeshTor OS 0.6.1 · Debian 13 · MeshTor engine 0.5.0 · Live session or encrypt
 >
 > **This release has no independent security audit.** The ISO is unsigned. MeshTor Web uses WebKitGTK and a separate Tor isolation group for each site session. For high-risk browsing, read the [Tor Project's warning about other browsers](https://support.torproject.org/tor-browser/security/using-tor-with-other-browsers/) before relying on this system.
 
-## What’s new in 0.6.1
+## What’s new in 0.6.2
 
-**One-click Agent Garrett upgrades are built in.** In a regular MeshTor Web tab, open [Agent Garrett downloads](https://gary23w.github.io/agent-garrett/), click **Upgrade Garrett on MeshTor OS** and wait for **Done**. This works immediately after booting the live image or installing to an encrypted disk. The app also uses Garrett’s standard sign-in page.
+**Agent Garrett 1.1.79 is ready on first boot.** Each new image includes the latest stable Linux release verified during the build. One-click upgrades are built in for later releases. In a regular MeshTor Web tab, open [Agent Garrett downloads](https://gary23w.github.io/agent-garrett/), click **Upgrade Garrett on MeshTor OS** and wait for **Done**. This works immediately after booting the live image or installing to an encrypted disk. The app also uses Garrett’s standard sign-in page.
 
-See the [release notes](docs/release-0.6.1.md), [Garrett upgrade instructions](#updating-agent-garrett) and [OS installation guidance](#updating-a-system).
+See the [release notes](docs/release-0.6.2.md), [Garrett upgrade instructions](#updating-agent-garrett) and [OS installation guidance](#updating-a-system).
 
 ## Using the desktop
 
@@ -32,7 +32,7 @@ See the [release notes](docs/release-0.6.1.md), [Garrett upgrade instructions](#
 - In MeshTor Web, type search words and press Enter, then choose **Search DuckDuckGo**. The query goes to DuckDuckGo Lite on its onion service. To use its own search form, open the DuckDuckGo shortcut on a new tab. Search suggestions stay off. DuckDuckGo sees searches you send.
 - [Live browser results](docs/edge-preview.md#live-tor-results) include incomplete loads and network usage. More peers can supply shared material. Regular site requests continue through each machine’s own Tor connection.
 
-**Agent Garrett 1.1.78 is optional.** Open it from the taskbar. Desktop control and access to dedicated browser tabs are off by default. Enabling them lets the agent read and operate those tabs and manage windows. Editing in Neovim requires a second choice. The app also has local tools with your Linux account’s permissions. Keep personal logins separate. Hosted chat sends prompts and tool results to Garrett and can use credits. Signing in identifies you to the service. [Release 0.6.0 sign-in and local mode](docs/edge-preview.md#agent-garrett)
+**Agent Garrett is optional.** Open it from the taskbar. Desktop control and access to dedicated browser tabs are off by default. Enabling them lets the agent read and operate those tabs and manage windows. Editing in Neovim requires a second choice. The app also has local tools with your Linux account’s permissions. Keep personal logins separate. Hosted chat sends prompts and tool results to Garrett and can use credits. Signing in identifies you to the service. [Release 0.6.0 sign-in and local mode](docs/edge-preview.md#agent-garrett)
 
 **Create account** opens [Garrett’s default login page](https://agent.garrettstimpson.ca/login). To connect the desktop app, choose **Open Garrett → Sign in with Agent Garrett**. The same hosted page opens through Tor and keeps the authorization request that returns you to the app. Garrett controls the page’s appearance. Use email in the dedicated window. External sign-in providers require a separate browser. **Restart sign-in** clears the temporary browser session and opens the original request again. It won’t resubmit a form. If the request expires, start again from the app.
 
@@ -390,12 +390,12 @@ Private sessions use their own credentials. Keep them out of the public channel,
 
 Use a clean, trusted x86-64 Linux build VM. The project includes the MeshTor engine source and Cargo lockfile in [vendor/meshtor](vendor/meshtor). No separate website checkout is needed. The desktop uses Openbox, tint2 and a small [Python launcher](rootfs/usr/local/bin/mesh-home). The image includes Debian packages and selected non-free Wi-Fi firmware.
 
-Use a recent stable Rust toolchain with Cargo (tested with 1.97.1), a C/C++ build toolchain and these Debian build packages. The build needs network access for Cargo dependencies, Debian packages and the pinned Linux Agent Garrett package. [The installer](install-garrett.sh) verifies the archive checksum before extraction. Set `GARRETT_ARCHIVE` in the build environment to supply the matching file locally. The runtime firewall applies inside the booted image.
+Use a recent stable Rust toolchain with Cargo (tested with 1.97.1), a C/C++ build toolchain and these Debian build packages. The build needs network access for Cargo dependencies, Debian packages and the latest stable Agent Garrett release. [The installer](install-garrett.sh) checks the signed package list with the same release key used by the desktop updater. It verifies the x86-64 Linux archive and runs the bundled launcher as an unprivileged user inside the image. An absolute `GARRETT_ARCHIVE` path can supply the archive locally. The file must match the current signed checksum, and release discovery still requires network access. The runtime firewall applies inside the booted image.
 
 ```bash
 sudo apt-get update
 sudo apt-get install build-essential pkg-config libssl-dev ca-certificates curl \
-  debootstrap debian-archive-keyring squashfs-tools util-linux
+  debootstrap debian-archive-keyring squashfs-tools util-linux python3 gpg gpgv genisoimage
 bash build.sh
 sudo bash assemble.sh
 (cd out && sha256sum --check SHA256SUMS)
@@ -403,23 +403,33 @@ sudo bash assemble.sh
 
 [build.sh](build.sh) stages the Rust sources, runs the release tests with Tor enabled and places three programs in `out/bin/`. [assemble.sh](assemble.sh) uses root for debootstrap, chroots, temporary mounts and image assembly. Review it and [configure.sh](configure.sh) first. Run `configure.sh` only through the assembler inside the image. Move any previous image, checksums and package list out of `out/` before rebuilding.
 
-- `out/meshtor-os-0.6.1-amd64.iso` includes the live desktop and offline installer.
+- `out/meshtor-os-0.6.2-amd64.iso` includes the live desktop and offline installer.
 - `out/SHA256SUMS` contains its checksum and `out/packages.txt` records the installed package versions.
 - Debian mirrors change over time. Rebuilds may produce a different hash. The published image is unsigned.
+
+### Checking Garrett before release
+
+The assembler reads the finished ISO and compares the bundled files with a fresh copy of the latest verified Linux package. An unavailable release, an invalid signature, a stale cache or a version change stops the build. Allow about 1.5 GB of temporary space for this check. For a preview or repack, start with a disposable image tree named `root`, omit the old `opt/agent-garrett`, `usr/share/applications/agent-garrett.desktop` and `usr/local/bin/garrett` entries during extraction, then run `bash "$src/install-garrett.sh" root` before compression. Here `$src` is the absolute path of this checkout.
+
+Use `python3 -I -B tools/garrett_release.py verify path/to/image.iso` to check a candidate without publishing. This compares against the current stable release, so old images are expected to fail when Garrett advances. The version and signed archive digest used at build time are recorded in `/opt/agent-garrett/release.sha256`.
+
+For a public release, stage the ISO, SHA256SUMS, source files and notes in a GitHub release draft with its matching tag and commit. Check the publishing account and boot the candidate. Use `python3 -I -B tools/publish_iso.py DRAFT_ID path/to/image.iso` with the authenticated GitHub CLI. This command publishes the draft as latest only after matching the uploaded ISO and checksum to the local image and running the Garrett check again. If Garrett has advanced, rebuild and retest before publication.
+
+### Trying a build
 
 To try a build with QEMU and KVM, install `qemu-system-x86` on the build host and run the following as a normal user. This example creates a networked VM without a hard disk. It will contact Tor and participate in public discovery.
 
 ```bash
 qemu-system-x86_64 -enable-kvm -cpu host -m 3072 -smp 3 -vga virtio \
   -nic user,model=virtio-net-pci -boot d \
-  -cdrom out/meshtor-os-0.6.1-amd64.iso
+  -cdrom out/meshtor-os-0.6.2-amd64.iso
 ```
 
-For one desktop at native size, use `python3 tools/live_pair.py --single out/meshtor-os-0.6.1-amd64.iso`. When the ISO lives on a Windows drive under `/mnt`, the helper makes a temporary Linux copy and verifies the copy against the original. Allow space for one ISO in `/tmp`. The copy is removed at normal exit. This check cannot authenticate the original.
+For one desktop at native size, use `python3 tools/live_pair.py --single out/meshtor-os-0.6.2-amd64.iso`. When the ISO lives on a Windows drive under `/mnt`, the helper makes a temporary Linux copy and verifies the copy against the original. Allow space for one ISO in `/tmp`. The copy is removed at normal exit. This check cannot authenticate the original.
 
 **Settings → Graphics** reports the session's rendering mode. To test a host with working QEMU GTK GL and VirGL support, add `--virgl` to the helper command. This enables 3D at both ends. The default 2D path measured lower input latency on our WSLg test system. Use `MESHTOR_SOFTWARE_RENDERING=1 web` in the guest to diagnose browser rendering problems.
 
-For two side-by-side live VMs on Linux or WSLg, install QEMU with GTK support, `x11-utils` and `x11-xserver-utils` on the host. From an X11 session with access to KVM, run `python3 tools/live_pair.py out/meshtor-os-0.6.1-amd64.iso`. Each guest gets 3 GiB, three virtual CPUs, a VirtIO display, its own network and no disk. The helper sizes both GTK surfaces via X11. On WSLg, keep layout changes on that side to avoid a stale Windows mirror. If needed, run `python3 tools/live_pair.py --arrange PID1 PID2` with the two printed Linux process IDs to restore their layout without rebooting.
+For two side-by-side live VMs on Linux or WSLg, install QEMU with GTK support, `x11-utils` and `x11-xserver-utils` on the host. From an X11 session with access to KVM, run `python3 tools/live_pair.py out/meshtor-os-0.6.2-amd64.iso`. Each guest gets 3 GiB, three virtual CPUs, a VirtIO display, its own network and no disk. The helper sizes both GTK surfaces via X11. On WSLg, keep layout changes on that side to avoid a stale Windows mirror. If needed, run `python3 tools/live_pair.py --arrange PID1 PID2` with the two printed Linux process IDs to restore their layout without rebooting.
 
 Use `-nic none` in place of the networking option for an offline trial. To try the installer, add a **new, empty** virtual disk to this example. Run `qemu-img create -f qcow2 meshtor-test.qcow2 24G` in a fresh directory and add `-drive file=meshtor-test.qcow2,format=qcow2,if=virtio` to QEMU. Select the installer from the ISO. After setup powers off, remove the `-cdrom` argument and change `-boot d` to `-boot c`. Keep the same virtual disk. Physical storage and Wi-Fi hardware remain untested.
 
@@ -427,7 +437,7 @@ Use `-nic none` in place of the networking option for an offline trial. To try t
 
 In a regular **MeshTor Web** tab, open [Agent Garrett downloads](https://gary23w.github.io/agent-garrett/) and click **Upgrade Garrett on MeshTor OS**. You can also use **Upgrade Agent Garrett** in the MeshTor OS section. Wait for **Done**. An open app can finish its work. The launcher uses the updated version the next time you open Garrett.
 
-The original 0.6.0 ISO predates the button. On an encrypted installation from that image, the owner can [enable upgrades once](https://gary23w.github.io/agent-garrett/meshtor.html#setup). The setup package checks for the original browser and launcher before adding support. Restart MeshTor Web afterward. MeshTor OS 0.6.1 includes the updater. Skip this setup on 0.6.1.
+The original 0.6.0 ISO predates the button. On an encrypted installation from that image, the owner can [enable upgrades once](https://gary23w.github.io/agent-garrett/meshtor.html#setup). The setup package checks for the original browser and launcher before adding support. Restart MeshTor Web afterward. MeshTor OS 0.6.1 and later include the updater. Skip this setup on those versions.
 
 To rebuild the older setup ZIP, use the [0.6.0 compatibility source](https://github.com/gary23w/meshtor/tree/c07d38b93d8bdd8c6c3b0f98fe5afbcade5ce382) and run `python3 tools/garrett_setup.py --build meshtor-setup.zip` there. It retains the browser interface used by the original account window.
 
@@ -435,13 +445,17 @@ Each upgrade uses the signed Agent Garrett APT repository through MeshTor and ch
 
 ### Updating a system
 
-**Moving to MeshTor OS 0.6.1** requires new boot media. If you only want to update Garrett on an installed 0.6.0 system, use the [one-time setup](#updating-agent-garrett) above and keep your current installation. There is no in-place OS upgrade. The browser, portal and gateway ship together. Copying the browser alone leaves it without its private connection service.
+**Moving to MeshTor OS 0.6.2** requires new boot media. If you already use 0.6.1, [update Garrett with one click](#updating-agent-garrett) to get the same app without reinstalling the OS. If you only want to update Garrett on an installed 0.6.0 system, use the [one-time setup](#updating-agent-garrett) above and keep your current installation. There is no in-place OS upgrade. The browser, portal and gateway ship together. Copying the browser alone leaves it without its private connection service.
 
 **Live sessions** disappear at shutdown. Save anything you need to encrypted storage first. Download the ISO and SHA256SUMS from the same release. Verify the hash, write the ISO to fresh media and boot it. Keep the previous working image until you have tested the new one. You may need to enter Wi-Fi settings again. Booting the live OS does not change a standalone MeshTor installation.
 
-**Installed systems** can update Debian packages through MeshTor with `sudo apt update` and `sudo apt upgrade`. Reboot after kernel updates. MeshTor-specific programs and policy files come from the image and have no automatic update channel. Debian package updates alone will not upgrade an older installation to 0.6.1. Make a verified encrypted backup of your files, settings, saved network keys and invitations. Try 0.6.1 live before reinstalling. **Running the installer again erases the entire selected disk.**
+**Installed systems** can update Debian packages through MeshTor with `sudo apt update` and `sudo apt upgrade`. Reboot after kernel updates. MeshTor-specific programs and policy files come from the image and have no automatic update channel. Debian package updates alone will not upgrade an older installation to 0.6.2. Make a verified encrypted backup of your files, settings, saved network keys and invitations. Try 0.6.2 live before reinstalling. **Running the installer again erases the entire selected disk.**
 
 ## What we tested
+
+### Release 0.6.2 checks
+
+All 138 Python tests passed. A fresh live VM launched Agent Garrett 1.1.79 directly from the image. Both the desktop process and the command-line launcher used the bundled version. Over Tor, the first click on the download page reported that Garrett was already up to date. The release check rejected the earlier 0.6.1 image and an invalid cached package. Testing did not include a new encrypted installation or physical hardware.
 
 ### Release 0.6.1 checks
 
@@ -534,8 +548,8 @@ python3 bench/live_pages.py --live-tor --scenario mixed --paths 2 "$binary" "$di
 
 The project source uses the [MIT license](LICENSE). Debian packages, firmware and third-party libraries retain their own licenses. Installed package copyright files are under `/usr/share/doc/` in the live system.
 
-The [release](https://github.com/gary23w/meshtor/releases/tag/v0.6.1) includes the OS and MeshTor code in GitHub's source archives. [sources.tsv](https://github.com/gary23w/meshtor/releases/download/v0.6.1/sources.tsv) maps installed packages to sources and lists each source file's SHA-256. [SOURCE-SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.6.1/SOURCE-SHA256SUMS) covers the source archives, the source map and the installed package manifest.
+The [release](https://github.com/gary23w/meshtor/releases/tag/v0.6.2) includes the OS and MeshTor code in GitHub's source archives. [sources.tsv](https://github.com/gary23w/meshtor/releases/download/v0.6.2/sources.tsv) maps installed packages to sources and lists each source file's SHA-256. [SOURCE-SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.6.2/SOURCE-SHA256SUMS) covers the source archives, the source map and the installed package manifest.
 
-The Debian source archives are [desktop additions](https://github.com/gary23w/meshtor/releases/download/v0.6.1/debian-desktop.tar), [browser and runtime](https://github.com/gary23w/meshtor/releases/download/v0.5.0/debian-browser.tar), [Debian A](https://github.com/gary23w/meshtor/releases/download/v0.4.0/debian-a.tar), [Debian B](https://github.com/gary23w/meshtor/releases/download/v0.4.0/debian-b.tar) and [fonts](https://github.com/gary23w/meshtor/releases/download/v0.4.0/debian-fonts.tar). The [Agent Garrett 1.1.78 release](https://github.com/gary23w/agent-garrett/releases/tag/v1.1.78) supplies the Linux x86-64 archive pinned in [install-garrett.sh](install-garrett.sh).
+The Debian source archives are [desktop additions](https://github.com/gary23w/meshtor/releases/download/v0.6.2/debian-desktop.tar), [browser and runtime](https://github.com/gary23w/meshtor/releases/download/v0.5.0/debian-browser.tar), [Debian A](https://github.com/gary23w/meshtor/releases/download/v0.4.0/debian-a.tar), [Debian B](https://github.com/gary23w/meshtor/releases/download/v0.4.0/debian-b.tar) and [fonts](https://github.com/gary23w/meshtor/releases/download/v0.4.0/debian-fonts.tar). MeshTor OS 0.6.2 includes the [Agent Garrett 1.1.79 Linux x86-64 archive](https://github.com/gary23w/agent-garrett/releases/tag/v1.1.79). The [build tool](tools/garrett_release.py) resolves the stable version for each new image.
 
 Extract the archive containing the package and use `dpkg-source -x` with its .dsc file. The [Rust crates](https://github.com/gary23w/meshtor/releases/download/v0.5.0/rust-crates.tar) contain the Rust dependencies for the Linux target. Verify individual crates against [Cargo.lock](vendor/meshtor/Cargo.lock).

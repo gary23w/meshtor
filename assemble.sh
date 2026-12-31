@@ -5,13 +5,13 @@ set -euo pipefail
     echo "Use sudo bash assemble.sh on x86-64 Linux." >&2
     exit 1
 }
-for cmd in debootstrap unshare mksquashfs chroot sha256sum tar curl; do
+for cmd in debootstrap unshare mksquashfs unsquashfs isoinfo chroot sha256sum tar curl python3 gpg gpgv; do
     command -v "$cmd" >/dev/null
 done
 cd "$(dirname "$0")"
 export src=$PWD bin="$PWD/out/bin"
 out="$PWD/out"
-iso=meshtor-os-0.6.1-amd64.iso
+iso=meshtor-os-0.6.2-amd64.iso
 for file in live games meshtor; do test -f "$bin/$file"; done
 for file in "$iso" SHA256SUMS packages.txt; do
     if [[ -e "$out/$file" || -L "$out/$file" ]]; then
@@ -101,6 +101,8 @@ mksquashfs root tools/image/live/filesystem.squashfs -noappend -comp zstd -Xcomp
     var/log/bootstrap.log var/log/fontconfig.log var/log/lastlog var/log/wtmp var/log/btmp var/log/journal var/log/installer > squash.log 2>&1 || { tail -12 squash.log;exit 1; }
 chroot tools grub-mkrescue -o /meshtor-live.iso /image -- -volid MESHTOR_LIVE > grub.log 2>&1 || { tail -12 grub.log;exit 1; }
 tail -4 grub.log
+# Check the finished image against a fresh release lookup before exporting any files.
+python3 -I -B "$src/tools/garrett_release.py" verify tools/meshtor-live.iso
 ls -lh tools/meshtor-live.iso
 sha256sum tools/meshtor-live.iso
 install -m 0644 tools/meshtor-live.iso "$out/$iso"

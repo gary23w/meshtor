@@ -1,26 +1,15 @@
 #!/bin/bash
-# Install the upstream Linux release into a disposable image tree only.
+# Install the current signed Linux release into a disposable image tree only.
 set -euo pipefail
 root=${1:?missing image root}
 test "$root" = root
-test -d "$root/usr/local/bin" && test ! -e "$root/opt/agent-garrett"
-version=1.1.78
-digest=e9d5a896f0b1ba579f1fa0747c7e4bdda64c38a8d530eecb361e23d172721211
-if [[ -n "${GARRETT_ARCHIVE:-}" ]];then
-    archive=$GARRETT_ARCHIVE
-else
-    archive=$(mktemp)
-    trap 'rm -f -- "$archive"' EXIT
-    curl -qfLsS --proto '=https' --max-time 180 --retry 2 \
-        "https://github.com/gary23w/agent-garrett/releases/download/v$version/agent-garrett-$version-linux-x86_64.tar.gz" -o "$archive"
-fi
-test "$(sha256sum -- "$archive" | cut -d ' ' -f1)" = "$digest"
-mkdir -p "$root/opt"
-tar --no-same-owner --no-same-permissions -C "$root/opt" -xzf "$archive"
+test -d "$root/usr/local/bin" && test ! -e "$root/opt/agent-garrett" || exit 1
+version=$(python3 -I -B "$(dirname "$0")/tools/garrett_release.py" install)
 p="$root/opt/agent-garrett"
-test -x "$p/lib/agent-garrett/garrett" && test -x "$p/lib/agent-garrett/bin/neuron"
-test -f "$p/lib/agent-garrett/LICENSE"
-# The OS installs the official silhouette in configure.sh.
+# Run the signed launcher unprivileged inside the image, before sealing it.
+actual=$(chroot --userspec=65534:65534 "$root" /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp \
+    /opt/agent-garrett/bin/agent-garrett --build-version)
+[[ "$actual" = "$version" ]] || { echo "Garrett reports $actual, expected $version." >&2; exit 1; }
 install -Dm644 "$p/share/applications/agent-garrett.desktop" "$root/usr/share/applications/agent-garrett.desktop"
 ln -s agent-garrett "$root/usr/local/bin/garrett"
-printf '%s  %s\n' "$digest" "agent-garrett-$version-linux-x86_64.tar.gz" >"$p/release.sha256"
+echo "Bundled Agent Garrett $version."
