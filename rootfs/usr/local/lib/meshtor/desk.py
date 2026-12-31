@@ -5,24 +5,24 @@ import tkinter as tk
 import appearance
 
 FONT = "DejaVu Sans"
+MONO = "DejaVu Sans Mono"
 THEME = appearance.THEMES[appearance.read()]
 BG, PANEL, LINE, TILE = THEME.bg, THEME.panel, THEME.edge, THEME.raised
 MINT, TEXT, DIM, HEADING = THEME.accent, THEME.text, THEME.muted, THEME.heading
-GOLD, BLUE, WARN = {
-    "standard": ("#ffca82", "#96caff", "#ff9f99"),
-    "garrett": ("#ffffff", "#dddddd", "#ffffff"),
-    "ember": ("#ffb35c", "#ffc789", "#ff9984"),
-}[THEME.variant]
+GOLD, BLUE, WARN = THEME.caution, THEME.secondary, THEME.danger
 
 
-def init(root, title, width, height):
+def init(root, title, width, height, icon=None):
     root.title(title)
     root.configure(bg=BG)
     width = min(width, root.winfo_screenwidth() - 32)
     height = min(height, root.winfo_screenheight() - 78)
     root.geometry(f"{width}x{height}+{max(0,(root.winfo_screenwidth()-width)//2)}"
                   f"+{max(0,(root.winfo_screenheight()-height)//2-20)}")
-    root._icon = tk.PhotoImage(file=THEME.icon)
+    if icon:
+        root._icon = tk.PhotoImage(file=THEME.app_icon(icon))
+    else:
+        root._icon = getattr(root.master, "_icon", None) or tk.PhotoImage(file=THEME.icon)
     root.iconphoto(True, root._icon)
     root.option_add("*Font", "{DejaVu Sans} 10")
     root.option_add("*selectBackground", LINE)
@@ -32,7 +32,9 @@ def init(root, title, width, height):
     root.option_add("*Scrollbar.troughColor", BG)
     root.option_add("*Scrollbar.borderWidth", 0)
     root.option_add("*Scrollbar.highlightThickness", 0)
-    root.option_add("*Scrollbar.width", 11)
+    root.option_add("*Scrollbar.width", 9)
+    root.option_add("*Scrollbar.relief", "flat")
+    root.option_add("*Scrollbar.elementBorderWidth", 0)
     if isinstance(root, tk.Tk):
         text_menus(root)
 
@@ -87,15 +89,15 @@ def button(parent, title, action, accent=False, **kw):
                      font=(FONT, 10, "bold" if accent else "normal"),
                      cursor="hand2", padx=12, pady=8, bg=MINT if accent else TILE,
                      fg=BG if accent else TEXT, disabledforeground=LINE if accent else DIM,
-                     highlightthickness=1, highlightbackground=LINE, highlightcolor=BLUE,
+                     highlightthickness=1, highlightbackground=MINT if accent else LINE, highlightcolor=BLUE,
                      activebackground=BLUE if accent else LINE,
                      activeforeground=BG if accent else MINT, **kw)
 
 
 def field(parent, **kw):
-    return tk.Entry(parent, bg=BG, fg=TEXT, insertbackground=MINT, relief="flat",
+    return tk.Entry(parent, bg=PANEL if parent["bg"] == BG else BG, fg=TEXT, insertbackground=MINT, relief="flat",
                     highlightthickness=1, highlightcolor=MINT, highlightbackground=LINE,
-                    font=(FONT, 11), **kw)
+                    font=(FONT, 11), bd=4, **kw)
 
 
 def launch(*args):
@@ -109,18 +111,30 @@ def term(*args, title="Terminal"):
            *(["-e", *args] if args else []))
 
 
-def tile(parent, row, col, name, note, action, color=MINT):
-    card = box(parent, PANEL, highlightthickness=1, highlightbackground=LINE,
-               padx=14, pady=10, takefocus=True)
-    card.grid(row=row, column=col, padx=5, pady=5, sticky="nsew")
-    label(card, name, color, 12, True).pack(fill="x")
+def heading(parent, title, note):
+    bar = box(parent)
+    bar.pack(fill="x")
+    icon = parent.winfo_toplevel()._icon.subsample(2)
+    mark = label(bar, "", image=icon)
+    mark.icon = icon
+    mark.pack(side="left", padx=(0, 10))
+    label(bar, title, TEXT, 18, True).pack(side="left")
+    label(parent, note, DIM, 10).pack(anchor="w", pady=(6, 0))
+
+
+def tile(parent, row, col, name, note, action):
+    card = box(parent, BG, highlightthickness=1, highlightbackground=BG, highlightcolor=MINT,
+               padx=10, pady=7, takefocus=True)
+    card.grid(row=row, column=col, padx=6, pady=1, sticky="nsew")
+    box(card, LINE, height=1).pack(fill="x", pady=(0, 9))
+    label(card, name, TEXT, 11, True).pack(fill="x")
     label(card, note, DIM, 9, wraplength=208).pack(fill="x", pady=(4, 0))
     for widget in (card, *card.winfo_children()):
         widget.configure(cursor="hand2")
         widget.bind("<Button-1>", lambda _e: action())
         for event in ["<Enter>", "<FocusIn>"]:
-            widget.bind(event, lambda _e: card.config(highlightbackground=color))
+            widget.bind(event, lambda _e: card.config(highlightbackground=MINT))
         for event in ["<Leave>", "<FocusOut>"]:
-            widget.bind(event, lambda _e: card.config(highlightbackground=LINE))
+            widget.bind(event, lambda _e: card.config(highlightbackground=BG))
     card.bind("<Return>", lambda _e: action())
     card.bind("<space>", lambda _e: action())

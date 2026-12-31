@@ -129,10 +129,10 @@ def run():
             time.sleep(.35)
 
         try:
-            tap(200, 456)
-            tap(445, 279)
+            tap(200, 424)
+            tap(445, 273)
             current = (345, 290, 230, 26)
-            selection = (986, 333, 99, 23)
+            selection = (991, 321, 95, 23)
             before = pixels(*current)
             initial = pixels(*selection)
             if len(set(before)) < 10 or len(set(initial)) < 10:
@@ -140,10 +140,10 @@ def run():
             tabs, menus = [], []
             for i in range(10):
                 for xx in (812, 1020, 611):
-                    move(xx, 155)
+                    move(xx, 147)
                     tabs.append(measure((340, 200, 480, 95), click))
                     time.sleep(.10)
-                move(1095, 347)
+                move(1095, 333)
                 menus.append(measure((997, 400, 98, 225), click))
                 time.sleep(.08)
                 key("End")

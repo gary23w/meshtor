@@ -3,6 +3,9 @@ import random
 import time
 import tkinter as tk
 
+# Remain a standalone starter file when copied into a Studio project.
+BG, LINE, PANEL, INK = "#0c1011", "#30403f", "#1d2929", "#edf5f0"
+CATCHER, BALL = "#59f2ad", "#bc9dff"
 W, H = 600, 400
 SPEED = 400
 GRAVITY = 135
@@ -12,17 +15,16 @@ class Orbit:
     def __init__(self, window):
         self.window = window
         window.title("Orbit catch")
-        self.screen = tk.Canvas(window, width=W, height=H, bg="#0e0c16", highlightthickness=0)
+        self.screen = tk.Canvas(window, width=W, height=H, bg=BG, highlightthickness=0)
         self.screen.pack()
         self.keys = set()
         for i in range(62):
             x, y = i * 171 % W, i * i * 11 % H
-            self.screen.create_oval(x, y, x + 2, y + 2, fill="#655a62", width=0)
-        for x in range(-200, W + 201, 50):
-            self.screen.create_line(W / 2, 275, x, H, fill="#382333")
-        for j in range(10):
-            y = 275 + 1.6 * j * j
-            self.screen.create_line(0, y, W, y, fill="#382333")
+            self.screen.create_oval(x, y, x + 2, y + 2, fill=LINE, width=0)
+        for i in range(4):
+            y = 365 + i * 8
+            self.screen.create_line(0, y, 180, y - 22, 400, y + 24, W, y - 8,
+                                    fill=LINE, smooth=True)
         window.bind("<KeyPress>", self.press)
         window.bind("<KeyRelease>", lambda e: self.keys.discard(e.keysym))
         window.bind("<FocusOut>", self.pause)
@@ -79,17 +81,17 @@ class Orbit:
         c.delete("sprite")
         x, y = self.ball, self.y
         for s in (17, 10):
-            c.create_oval(x-s, y-s, x+s, y+s, fill="#573127" if s > 10 else "#ffae54",
-                          outline="#ff752e", tags="sprite")
+            c.create_oval(x-s, y-s, x+s, y+s, fill=PANEL if s > 10 else BALL,
+                          outline=BALL, tags="sprite")
         for side in (-1, 1):
             c.create_line(self.x, 342, self.x+side*31, 342, self.x+side*40, 330,
-                          fill="#86ffdc", width=6, tags="sprite")
+                          fill=CATCHER, width=6, tags="sprite")
         c.create_text(24, 22, anchor="w", text=f"ORBIT   ·   {self.score:03}           LIVES   {self.lives}",
-                      font=("DejaVu Sans Mono", 13, "bold"), fill="#fff3d4", tags="sprite")
+                      font=("DejaVu Sans Mono", 13, "bold"), fill=INK, tags="sprite")
         if self.paused:
-            c.create_text(W/2, 189, justify="center", text=("Round over\n" if not self.lives else "Catch the embers\n")
+            c.create_text(W/2, 189, justify="center", text=("Round over\n" if not self.lives else "Catch the falling orbs\n")
                           + "Left and Right to move    ·    Space to play or pause",
-                          font=("DejaVu Sans", 13), fill="#fff3d4", tags="sprite")
+                          font=("DejaVu Sans", 13), fill=INK, tags="sprite")
         self.window.after(80 if self.paused else 16, self.frame)
 
 

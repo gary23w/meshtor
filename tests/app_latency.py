@@ -1,6 +1,6 @@
 """Host-visible interaction probes for display_input.py --disposable --apps.
 
-Use an isolated 1280 × 800 guest with no network adapter, Peaceful,
+Use an isolated 1280 × 800 guest with no network adapter, Loom,
 Home in front and no apps open. Never submit forms or send messages.
 """
 import math
@@ -44,7 +44,7 @@ def web_interaction(key, move, click, pixels, measure):
 
 
 def exercise(key, move, click, pixels, measure):
-    move(165, 151)
+    move(165, 143)
     click()
     time.sleep(.6)
     # The label on the middle tile is obscured by the default windows.
@@ -73,11 +73,11 @@ def exercise(key, move, click, pixels, measure):
         ms = round((time.perf_counter() - started)*1000, 1)
         print(name, "first visible change", ms, flush=True)
         results.setdefault(name, []).append(ms)
-        if name == "Internets":
+        if name == "Web":
             # The bright library heading on the dark local page appears
             # after the WebKit view, not when GTK first maps the toolbar.
             def heading():
-                red = pixels(112, 465, 165, 30)[2::4]
+                red = pixels(90, 375, 150, 32)[2::4]
                 return 300 < sum(value > 210 for value in red) < 2500
             wait_for(heading)
             results.setdefault("Library-painted", []).append(round((time.perf_counter()-started)*1000, 1))
@@ -90,10 +90,10 @@ def exercise(key, move, click, pixels, measure):
 
     # First and subsequent starts share the same guest kernel cache.
     for trial in range(3):
-        for i, name in enumerate(("Internets", "Chat", "Games", "Friends", "Files", "Tools"), 1):
+        for i, name in enumerate(("Web", "Chat", "Games", "Friends", "Files", "Tools"), 1):
             launch(name, (str(i),))
             if i == 1:
-                move(357, 277)
+                move(357, 285)
                 click()
                 time.sleep(.15)
                 for j in range(8):
@@ -101,17 +101,17 @@ def exercise(key, move, click, pixels, measure):
                     results.setdefault("Web-scroll", []).append(
                         measure((120, 185, 140, 88), lambda: key(direction)))
                     time.sleep(.38)
-                move(165, 151)
+                move(165, 143)
             close()
         for name, keys in (("Terminal", ("Control_L", "Alt_L", "t")),
-                           ("Web", ("Super_L", "b")), ("Editor", ())):
+                           ("Address bar", ("Super_L", "b")), ("Editor", ())):
             if not keys:
-                move(671, 568)
+                move(671, 550)
             launch(name, keys)
-            move(165, 151)
+            move(165, 143)
             close()
         for index in (1, 2, 3, 4, 5, 6):
-            for y in (151 + 51*index, 151):
+            for y in (143 + 47*index, 143):
                 move(174, y)
                 results.setdefault("Navigate", []).append(measure((325, 81, 145, 24), click))
                 time.sleep(.28)

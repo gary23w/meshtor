@@ -57,11 +57,15 @@ def main():
         if op == 1:
             # Fresh process, browser context and first submitted route for each target.
             order = ["torweb", "onion"]
+            diverse = "--two-sites" in sys.argv
+            if diverse:
+                order.extend(("debian", "debonion"))
             if (rounds + index) % 2:
                 order.reverse()
             rounds += 1
             jobs = [["web_launch.py", "--disposable", "--quick", "--meter", "--global-scale",
-                     "--first-" + target] for target in [*order, "tor"]]
+                     "--first-" + target] + (["--two-sites"] if diverse else [])
+                    for target in [*order, "tor"]]
         elif "--built-pack" in sys.argv or "--source-images" in sys.argv:
             if op not in (4, 5, 6, 7):
                 return 1

@@ -5,6 +5,7 @@ import inspect
 import json
 from pathlib import Path
 import sys
+from urllib.parse import urlsplit
 
 if "--disposable" not in sys.argv or Path("/etc/meshtor-installed").exists():
     raise SystemExit("Use --disposable only on fresh test images.")
@@ -23,6 +24,26 @@ def traffic():
 
 def ms(start):
     return round(1000 * (time.monotonic() - start))
+
+
+def response_proof(view, url, label):
+    # Count an unfinished document separately only when the expected site
+    # actually answered. Never return its address, text, headers or title.
+    if not view:
+        return 0, 0, 0
+    main = view.get_main_resource()
+    response = main.get_response() if main else None
+    if not response:
+        return 0, 0, 0
+    status = response.get_status_code()
+    expected = urlsplit(url)
+    actual = urlsplit(response.get_uri() or "")
+    same = (actual.netloc == expected.netloc and
+            actual.scheme in {expected.scheme, "https"} and
+            actual == urlsplit(view.get_uri() or ""))
+    word = "tor project" if label in ("torweb", "onion") else "debian"
+    title = label != "tor" and word in (view.get_title() or "").lower()
+    return status, int(same), int(title)
 
 
 # A local test-only proxy for readable text. Never log DOM content or URLs.
@@ -164,9 +185,14 @@ def main():
         if "--reverse" in sys.argv:
             targets.reverse()
     if "--global-scale" in sys.argv:
-        targets = [(k, u) for k, u in targets if k in ("tor", "onion", "torweb")]
+        include = {"tor", "onion", "torweb"}
+        if "--two-sites" in sys.argv:
+            include.update(("debian", "debonion"))
+        targets = [(k, u) for k, u in targets if k in include]
         targets = [(k, u) for k, u in targets if not any(x.startswith("--first-") for x in sys.argv)
                    or "--first-" + k in sys.argv]
+        if not targets:
+            return 1
     for label, url in targets:
         pictures = quick and label != "deblight"
         if "--compare-images" in sys.argv:
@@ -213,6 +239,8 @@ def main():
             wait(lambda: b.readable, max(0, 52 - (time.monotonic() - start)))
         elapsed = ms(start)
         end_bytes = traffic()
+        if "--two-sites" in sys.argv and "--global-scale" in sys.argv:
+            report("proof-" + label, *response_proof(b.site, url, label))
         valid = bool(loaded and b.commit and b.site.get_uri())
         if valid and label in ("debian", "torweb", "debonion", "deblight"):
             marker = b"Tor Project" if label == "torweb" else b"Debian"
@@ -238,6 +266,10 @@ def main():
                    round((b.readable-start)*1000) if b.readable else -1,
                    *(b.fault or (-1, -1)), round(100*b.site.get_estimated_load_progress()) if b.site else -1)
             visible = b.visible_bytes or initial
+            if "--two-sites" in sys.argv and b.visible_bytes:
+                # Text detection can finish after WebKit's load event. Keep
+                # the interval ending at the later of these two observations.
+                end_bytes = tuple(max(early, last) for early, last in zip(visible, end_bytes))
             report("net-" + label, *(a - b for a, b in zip(visible + end_bytes, initial + initial)))
         failures += int(not (valid and safeguards))
         if not valid and b.site:

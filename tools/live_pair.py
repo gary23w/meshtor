@@ -13,6 +13,8 @@ import sys
 import tempfile
 import time
 
+DEFAULT_MEMORY_MIB = 2048
+
 
 def renderer(env):
     tool = shutil.which("glxinfo") or shutil.which("glxinfo.x86_64-linux-gnu")
@@ -73,6 +75,46 @@ def display_backend(virgl, auto):
     return env, virgl
 
 
+def stage_media(iso, copy, *, expected=None):
+    """Copy into a private directory and verify the bytes QEMU will read."""
+    # A second CD in WSL's page cache can cost more than the guest itself.
+    # Advise only on our new copy, never on the source or other VMs' pages.
+    def release(stream, start, end):
+        if end > start and hasattr(os, "posix_fadvise"):
+            try:
+                os.posix_fadvise(stream.fileno(), start, end - start, os.POSIX_FADV_DONTNEED)
+            except OSError:
+                pass  # Cache advice is optional. Verification is mandatory.
+
+    block_size, span = 2 << 20, 32 << 20
+    sync = getattr(os, "fdatasync", os.fsync)
+    checksum = hashlib.sha256()
+    with iso.open("rb") as src, copy.open("xb") as dst:
+        tail = 0
+        while block := src.read(block_size):
+            checksum.update(block)
+            dst.write(block)
+            if dst.tell() - tail >= span:
+                dst.flush()
+                sync(dst.fileno())
+                release(dst, tail, dst.tell())
+                tail = dst.tell()
+        dst.flush()
+        sync(dst.fileno())
+    copy.chmod(0o400)
+    checked = hashlib.sha256()
+    with copy.open("rb") as verify:
+        tail = 0
+        while block := verify.read(block_size):
+            checked.update(block)
+            if verify.tell() - tail >= span:
+                release(verify, tail, verify.tell())
+                tail = verify.tell()
+        release(verify, tail, verify.tell())
+    if checked.digest() != checksum.digest() or (expected is not None and checked.hexdigest() != expected):
+        raise OSError("VM media copy failed verification")
+
+
 @contextmanager
 def boot_media(iso, *, stage=None):
     """On WSL, replace repeated DrvFs reads with one verified local copy."""
@@ -84,15 +126,7 @@ def boot_media(iso, *, stage=None):
     # Never cache the user's home, guest RAM, writes or a persistent disk.
     with tempfile.TemporaryDirectory(prefix="meshtor-media-", dir="/tmp") as directory:
         copy = Path(directory) / "live.iso"
-        checksum = hashlib.sha256()
-        with iso.open("rb") as src, copy.open("xb") as dst:
-            while block := src.read(1024*1024):
-                checksum.update(block)
-                dst.write(block)
-        copy.chmod(0o400)
-        with copy.open("rb") as verify:
-            if hashlib.file_digest(verify, "sha256").digest() != checksum.digest():
-                raise OSError("VM media copy failed verification")
+        stage_media(iso, copy)
         yield copy
 
 
@@ -115,7 +149,7 @@ def audio_backend(env):
     return None
 
 
-def command(iso, number, single=False, *, virgl=False, clipboard=None, offline=False, memory_mib=3072,
+def command(iso, number, single=False, *, virgl=False, clipboard=None, offline=False, memory_mib=DEFAULT_MEMORY_MIB,
             audio=None, early_fences=False):
     # Host GL presentation and guest 3D must agree. Keep the 2D backend
     # available for WSLg and other hosts where the GL bridge adds latency.
@@ -228,7 +262,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("iso", type=Path, nargs="?")
     parser.add_argument("--single", action="store_true", help="Open one desktop at its native size")
-    parser.add_argument("--memory-mib", type=int, default=3072, help="RAM per VM in MiB. Use 1024 for the 1 GiB test.")
+    parser.add_argument("--memory-mib", type=int, default=DEFAULT_MEMORY_MIB,
+                        help="RAM per VM in MiB (default %(default)s). Use 1024 for the 1 GiB test.")
     backend = parser.add_mutually_exclusive_group()
     backend.add_argument("--virgl", action="store_true",
                          help="Use guest VirGL and GTK GL on hosts with working 3D acceleration")

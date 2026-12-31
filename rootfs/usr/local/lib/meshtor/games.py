@@ -4,18 +4,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from desk import *
 
 root = tk.Tk(className="MeshGames")
-init(root, "MeshTor · Games", 820, 604)
+init(root, "Games", 820, 604, "games")
 body = box(root, padx=20, pady=18)
 body.pack(fill="both", expand=True)
-label(body, "Games", TEXT, 22, True).pack(anchor="w")
-label(body, "Play offline or open a private multiplayer world over Tor.", DIM).pack(anchor="w")
+heading(body, "Games", "Play offline or start a private game over Tor.")
 top = box(body)
 top.pack(fill="x", pady=(10, 0))
 for i in range(3):
     top.columnconfigure(i, weight=1, uniform="top")
-tile(top, 0, 0, "The Sunless Reach", "Solo adventure · Arrow keys", lambda: term("sunless", title="The Sunless Reach"), GOLD)
+tile(top, 0, 0, "The Sunless Reach", "Solo adventure", lambda: term("sunless", title="The Sunless Reach"))
 tile(top, 0, 1, "Host a game", "Start a world and invite friends", lambda: term("host", title="Host a multiplayer game"))
-tile(top, 0, 2, "Join a game", "Use a game ID and password", lambda: term("play", "-", "-", title="Join a game"), BLUE)
+tile(top, 0, 2, "Join a game", "Use a game ID and password", lambda: term("play", "-", "-", title="Join a game"))
 
 # Only packaged executables, never names received over the network.
 games = """net bridges mines solo tents untangle flood fifteen blackbox cube dominosa filling flip
@@ -40,15 +39,15 @@ def show(number):
     for i, name in enumerate(games[page * 16:page * 16 + 16]):
         exe = "/usr/games/sgt-" + name
         btn = button(grid, names.get(name, name.title()), lambda path=exe: launch("/usr/bin/env", "GTK_THEME=Adwaita", path))
-        btn.grid(row=i // 4, column=i % 4, sticky="nsew", padx=5, pady=5)
+        btn.grid(row=i // 4, column=i % 4, sticky="nsew", padx=3, pady=3)
         grid.rowconfigure(i // 4, weight=1)
-    count.configure(text=f"Simon Tatham’s puzzles · {page + 1} of 3")
+    count.configure(text=f"Simon Tatham’s puzzles · {page + 1} of {(len(games)+15)//16}")
 
 
 count = label(nav, "", DIM)
 count.pack(side="left")
 button(nav, "Orbit catch", lambda: launch("python3", "-I", "/usr/local/lib/meshtor/orbit.py")).pack(side="left", padx=8)
-button(nav, "Next   →", lambda: show(page + 1), True).pack(side="right")
-button(nav, "←   Previous", lambda: show(page - 1)).pack(side="right", padx=8)
+button(nav, "Next", lambda: show(page + 1), True).pack(side="right")
+button(nav, "Previous", lambda: show(page - 1)).pack(side="right", padx=8)
 show(0)
 root.mainloop()

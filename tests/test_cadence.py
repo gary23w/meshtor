@@ -9,6 +9,18 @@ from cadence import analyse, read
 
 
 class CadenceTest(unittest.TestCase):
+    def test_strict_checks_intervals_and_rolling_windows(self):
+        self.assertTrue(analyse([8333, 8333, 8334] * 80)["strict_pass"])
+        self.assertFalse(analyse([8334] * 240)["strict_pass"])
+        # A sequence can have exactly 120 completions per rolling second
+        # while hiding long waits between alternating fast frames.
+        burst = analyse([4000, 13000, 8000] * 80)
+        self.assertEqual((burst["average_fps"], burst["rolling_min"]), (120, 120))
+        self.assertFalse(burst["strict_pass"])
+        self.assertFalse(analyse([5000] * 200 + [5001], 200)["strict_pass"])
+        result = analyse([16_666, 16_667, 25_000, 25_001] + [8000] * 125)
+        self.assertEqual((result["over_2_periods"], result["over_25_ms"]), (3, 1))
+
     def test_regular_swaps_and_partial_tail(self):
         result = analyse([5000] * 401, 200)
         self.assertEqual(result["average_fps"], 200)

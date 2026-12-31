@@ -1,8 +1,8 @@
 #!/bin/bash
 # Installed owners use their login password. Live owners set a temporary root password.
 set -u
-printf '\nMeshTor Software\n\n'
-printf 'MeshTor Web is included. Open Internets for HTTPS and onion sites.\n'
+printf '\nSoftware\n\n'
+printf 'Open Web to browse HTTPS and onion sites.\n'
 printf 'Debian packages use MeshTor and signed catalogs. Choose a Tor Internet with web access.\n'
 printf 'Firefox ESR is optional. Neither browser provides all Tor Browser protections.\n'
 if [[ -f /etc/meshtor-installed ]]; then

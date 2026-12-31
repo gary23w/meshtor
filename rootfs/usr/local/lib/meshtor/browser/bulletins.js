@@ -131,7 +131,7 @@ function renderSubscriptions(board) {
     const remaining = Math.floor(feed.remaining / 1024);
     const sources = feed.revision ? feed.contributors +
       (feed.contributors === 1 ? " contributor · " : " contributors · ") : "";
-    const line = row("↓",feed.title,feed.origin + " · " + feed.message + " · " +
+    const line = row(feed.title,feed.origin + " · " + feed.message + " · " +
       sources + remaining + " KiB left · " + feed.minutes + " min");
     if (feed.revision) {
       const open = button("Open with assets",async () => {
@@ -178,7 +178,7 @@ function renderBoard(board) {
         const info = Math.ceil(item.total/1024) + " KiB · " + item.sources +
           (item.sources === 1 ? " provider" : " providers") +
           (item.origin ? " · Assets for " + item.origin : item.image ? " · With image" : "");
-        const line = row("↙",item.title,info,button(item.origin ? "Get assets" : "Get page",async () => {
+        const line = row(item.title,info,button(item.origin ? "Get assets" : "Get page",async () => {
           await change("global-fetch",{id:item.id},generation);
           poll();
         }));

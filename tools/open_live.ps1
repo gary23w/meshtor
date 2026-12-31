@@ -6,7 +6,7 @@ param(
     [switch]$Clipboard,
     [switch]$Offline,
     [switch]$NoAudio,
-    [ValidateRange(512,65536)][int]$MemoryMiB = 3072
+    [ValidateRange(512,65536)][int]$MemoryMiB = 2048
 )
 $ErrorActionPreference = 'Stop'
 $wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'

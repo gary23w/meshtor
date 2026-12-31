@@ -6,8 +6,8 @@ sys.path.insert(0, "/usr/local/lib/meshtor")
 
 # VirtIO pays for many small XRender operations per page, especially across
 # the virtual GL bridge. Rasterize the GTK launcher into one image instead.
-# GDK reads this at initialization. Keep the user's setting and don't pass our
-# launcher preference on to games, Web or any other child process.
+# GDK reads this at initialization. Preserve an existing session setting.
+# A launcher-local fallback should not change other apps' environments.
 local_paint = "GDK_RENDERING" not in os.environ and Path("/sys/module/virtio_gpu").exists()
 if local_paint:
     os.environ["GDK_RENDERING"] = "image"

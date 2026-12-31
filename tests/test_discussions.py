@@ -87,6 +87,45 @@ class Discovery(unittest.TestCase):
         self.addCleanup(server.shutdown)
         return server.server_port
 
+    def test_automatic_mesh_listing_without_a_chat_window(self):
+        owner, outbound = self.host()
+        middle, forwarded = self.node()
+        last, local = self.node()
+        for h in (owner, middle, last):
+            h.records["global"]["web"] = False
+            h.public.relays = set(h.public.peers)
+            h.public.lines = lambda: iter(())
+        owner.public.relays = {"one"}
+        owner.directory_tick(200)
+        self.assertEqual([who for who, _ in outbound], ["*", "one"])
+        middle.public.lines = lambda: iter([("one", "1", outbound[-1][1])])
+        middle.directory_tick(201)
+        self.assertEqual([who for who, _ in forwarded], ["two"])
+        last.public.lines = lambda: iter([("one", "1", forwarded[-1][1])])
+        last.directory_tick(202)
+        self.assertEqual(last.chat_directory()["directory"][0]["id"], owner.active)
+        self.assertTrue(last.chat_directory()["directory"][0]["via"])
+        self.assertNotIn("token", last.chat_directory()["directory"][0])
+        last.directory_tick(203)
+        self.assertEqual(len(local), 1)
+        owner.record["listed"] = False
+        owner.directory_tick(230)
+        self.assertEqual(len(outbound), 2)
+
+    def test_saved_listing_requires_consent_to_widen(self):
+        owner, outbound = self.host()
+        owner.record.pop("mesh")
+        owner.public.relays = {"one"}
+        owner.public.lines = lambda: iter(())
+        edit = dict(action="edit", generation=owner.generation, listed=True, color="mint",
+                    intro="Still local", title="Ivy")
+        owner.change(edit)
+        owner.directory_tick(200)
+        self.assertEqual([who for who, _ in outbound], ["*"])
+        owner.change(dict(edit, mesh=True))
+        owner.directory_tick(230)
+        self.assertEqual([who for who, _ in outbound], ["*", "*", "one"])
+
     def test_owner_opt_in_one_extra_link_then_expiry(self):
         owner, outbound = self.host()
         middle, forwarded = self.node()
@@ -279,6 +318,28 @@ class Interface(unittest.TestCase):
         self.assertEqual(c.compose.get(), "private draft")
         c.select(BOB)
         self.assertNotIn(BOB, c.unread)
+
+    def test_late_parent_fills_in_an_open_thread(self):
+        c = self.client()
+        key = "abcd" * 4
+        c.handle(["IN", BOB, "2:" + "1"*16, line("First reply", "Fern", key)])
+        c.open_thread(key)
+        c.handle(["IN", ALICE, "2:" + key, line("Question", "River")])
+        self.assertEqual([m.body for m in c.visible], ["Question", "First reply"])
+
+    def test_relay_is_replyable_but_never_a_contact(self):
+        c = self.client()
+        key = "abcd" * 4
+        c.handle(["IN", BOB, "2:" + key, line("New thread", "Fern")])
+        first = c.discussions.topics[key].first
+        self.assertTrue(first.relayed)
+        self.assertIn("via mesh", first.author)
+        self.assertFalse(first.peer)
+        self.assertNotIn(BOB, c.discussions.names)
+        c.open_thread(key)
+        c.compose.insert(0, "I see it")
+        c.send_text()
+        self.assertIn(("Re [" + key + "] I see it").encode(), c.link.outgoing.get_nowait())
 
     def test_reply_routing_mention_and_prevent_broadcasting_credentials(self):
         c = self.client()

@@ -48,8 +48,12 @@ def prepare(profile):
     if not target.exists():
         with target.open("xb") as f:
             f.write(data)
-    elif target.read_bytes() != data:
-        raise ValueError("Local plugin changed")
+    else:
+        # Older installations differ only in the label for Web. Preserve
+        # their copy and continue rejecting any change to executable content.
+        legacy = data.replace(b'description = "Web tabs', b'description = "MeshTor Web tabs', 1)
+        if target.read_bytes() not in (data, legacy):
+            raise ValueError("Local plugin changed")
 
 
 def start(profile):
@@ -60,19 +64,18 @@ def start(profile):
     from garrett_bridge import Session
     from garrett_editor import Editor
     import appearance
-    window = Gtk.Window(title="Agent Garrett  ·  MeshTor OS")
+    window = Gtk.Window(title="Agent Garrett")
     window.set_icon_name("agent-garrett")
     window.set_default_size(544, 500)
     window.set_position(Gtk.WindowPosition.CENTER)
     css = Gtk.CssProvider()
     theme = appearance.THEMES[appearance.read()]
     accent, bg, panel, edge = theme.accent, theme.bg, theme.panel, theme.edge
-    css.load_from_data(f"""
+    css.load_from_data((appearance.gtk_css(theme) + f"""
         window, viewport, scrolledwindow {{ background:{bg};color:{theme.text};border:0; }}
         #detail {{color:{theme.muted};}}
-        #tag {{color:{accent};font:bold 11px 'DejaVu Sans';letter-spacing:1px;}}
         #name {{font:bold 26px '{theme.heading}';}}
-        #permissions {{background:{panel};border:1px solid {edge};border-radius:9px;padding:10px;}}
+        #permissions {{background:{panel};border:1px solid {edge};border-radius:2px;padding:10px;}}
         #actions {{border-top:1px solid {edge};padding:14px 20px;}}
         button {{background:{panel};border:1px solid {edge};padding:9px;color:{theme.text};}}
         button:focus, button:hover {{border-color:{accent};}}
@@ -85,7 +88,7 @@ def start(profile):
         checkbutton {{color:{theme.text};padding:4px;}}
         checkbutton:disabled {{color:#999999;}}
         checkbutton check:checked {{color:{bg};background:{accent};border-color:{accent};}}
-    """.encode())
+    """).encode())
     Gtk.StyleContext.add_provider_for_screen(window.get_screen(), css, 700)
     shell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
     window.add(shell)
@@ -109,10 +112,9 @@ def start(profile):
     header.pack_start(icon, False, False, 0)
     title = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
     header.pack_start(title, True, True, 0)
-    label("MESHTOR OS", "tag", title)
     label("Agent Garrett", "name", title)
     notice = label("For hosted chat, open Garrett and sign in by email. Prompts and tool results go to Garrett over Tor and may use credits.")
-    label("Local mode needs your own model. Choose it in Settings → Models. A model running on this computer needs no cloud login. A remote provider can see your prompts. Garrett remembers the mode.", "detail")
+    label("Local mode needs your own model. Choose it under Models in Settings. A model running on this computer needs no cloud login. A remote provider can see your prompts. Garrett remembers the mode.", "detail")
     options = Gtk.Box(name="permissions", orientation=Gtk.Orientation.VERTICAL, spacing=3)
     frame.pack_start(options, False, False, 0)
 
@@ -204,8 +206,8 @@ def start(profile):
             revoke()
             notice.set_text("Could not open the app. Check the local profile, plugin and available space.")
             return
-        notice.set_text("Choose your model in Settings → Models. Cloudflare is optional." if source == local else
-                        "Sign in with Agent Garrett in the desktop app. To leave local mode, open Settings → Models.")
+        notice.set_text("Choose your model under Models in Settings. Cloudflare is optional." if source == local else
+                        "Sign in with Agent Garrett in the desktop app. To leave local mode, open Models in Settings.")
         local.set_sensitive(False)
         join.set_sensitive(False)
         access.set_sensitive(False)

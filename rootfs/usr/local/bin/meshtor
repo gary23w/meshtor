@@ -59,7 +59,7 @@ if os.getuid()==732 and sys.argv[1:]==["--service"]:
 name=os.path.basename(sys.argv[0])
 args=sys.argv[1:] if name=="meshtor" else [name,*sys.argv[1:]]
 if not args:
-    print("MeshTor Linux\n  status    chat    friends    share    games    apps    tools    web    mesh-page    dns    proxies    wifi\n  room    host    play    serve    connect    directory    find    keygen    bench")
+    print("MeshTor OS\n  status    chat    friends    share    games    apps    tools    web    mesh-page    dns    proxies    wifi\n  room    host    play    serve    connect    directory    find    keygen    bench")
     print("Use chat for the public mesh or chat - - for a private room.")
     sys.exit()
 if args[0] in {"keygen","bench"}:os.execv(binary,[binary,*args])

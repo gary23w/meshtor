@@ -37,11 +37,11 @@ function button(label, fn, cls) {
 async function handle(fn) {
   try { await fn(); } catch (err) { warn(err.message); }
 }
-function row(symbol, title, detail, ...buttons) {
+function row(title, detail, ...buttons) {
   const line = tag("div",undefined,"row");
   const desc = tag("div",undefined,"description");
   desc.append(tag("strong",title),tag("p",detail));
-  line.append(tag("span",symbol,"badge"),desc,...buttons);
+  line.append(desc,...buttons);
   return line;
 }
 function section(title, control) {
@@ -114,9 +114,9 @@ function syncLibrary() {
   if ($("destination").open) {
     if (state.generation !== selectedGeneration || (chosen?.edition && chosen.edition !== state.edition?.id)) return $("destination").close();
     $("visit").disabled = !allowed() && !canWait();
-    $("visit").textContent = canWait() ? "Open when Tor connects" : "Open via Tor ↗";
+    $("visit").textContent = canWait() ? "Open when Tor connects" : "Open via Tor";
     $("route").textContent = allowed() || canWait() ?
-      "Opens through Tor using this tab’s page settings. Signing in can identify you. MeshTor Web offers less fingerprint protection than Tor Browser." :
+      "Opens through Tor using this tab’s page settings. Signing in can identify you. Web offers less fingerprint protection than Tor Browser." :
       $("gate").textContent;
   }
 }
@@ -137,7 +137,7 @@ function siteCard(item) {
   const choice = button("",() => showSite(item),"site");
   const label = tag("span");
   label.append(tag("strong",item.name),tag("small",item.description));
-  choice.append(symbol(item.category),label,tag("span","↗","arrow"));
+  choice.append(symbol(item.category),label);
   choice.setAttribute("aria-haspopup","dialog");
   siteCards.set(item,choice);
   return choice;
@@ -154,7 +154,7 @@ function filterSites() {
     sites.replaceChildren(...visible);
   }
   $("expand").hidden = set.length<=6;
-  $("expand").textContent = expanded ? "Show fewer ↑" : "View all " + set.length + " sites ↓";
+  $("expand").textContent = expanded ? "Show fewer" : "View all " + set.length + " sites";
   for(const b of $("categories").children) b.setAttribute("aria-pressed",String(category === b.textContent));
 }
 async function loadSites() {
@@ -269,7 +269,7 @@ function renderCopy(visible) {
       if (e.received || e.sync || e.paused) controls.append(button(e.complete ? "Clear copy" : "Stop and clear",() => act("discard")));
     }
     if (e.source && (allowed() || canWait())) {
-      controls.append(button("Open live site ↗",() => {
+      controls.append(button("Open live site",() => {
         if (state.generation !== generation || state.edition?.id !== id) return;
         showSite({edition:id, name:e.title, url:e.source, source:"Provided by this Internet’s owner. Check the address independently. This copy is separate from the live site."});
       }));
@@ -295,7 +295,6 @@ function render() {
   const heading = s.doc?.title || s.title;
   if (drawnTheme !== s.theme) {
     document.body.dataset.theme = s.theme;
-    drawGlobe();
     drawnTheme = s.theme;
     const picker = $("desktopTheme");
     if (picker) picker.value = s.theme;
@@ -317,13 +316,13 @@ function render() {
   $("transport").dataset.ready = String(s.connected);
   $("policy").textContent = (offline ? "Local only" : s.web ? "Tor web allowed" : "Private DNS only") +
     " · " + (s.saved ? "Saved on disk" : "Session only");
-  $("section").textContent = page ? heading + " › " + current : "Front page";
+  $("section").textContent = page ? heading + " · " + current : "Front page";
   $("status").textContent = base ? (offline ? "Local peers only" : s.mode === "private" ? "Unlisted only" : s.globalPeers === 0 ? "Finding peers…" :
       s.globalPeers + (s.globalPeers === 1 ? " direct peer" : " direct peers")) :
     !s.ready ? "Starting link…" : s.owner ? "Hosting · " + s.peers + " connected" :
     s.doc ? "Owner signature verified" : "Waiting for owner…";
   $("kind").textContent = page ? "Device page" : base ?
-    (offline ? "Local network" : s.mode === "private" ? "Invitation only" : "MeshTor · Public network") :
+    (offline ? "Local network" : s.mode === "private" ? "Invitation only" : "Public network") :
     [s.owner ? "Owner" : "Visitor", s.locked ? "Passphrase" : "Invitation", s.owner ? (s.listed ? "Listed" : "Unlisted") : ""].filter(Boolean).join(" · ");
   $("title").textContent = page?.label || heading;
   document.body.toggleAttribute("data-long",$("title").textContent.length > 11);
@@ -332,7 +331,7 @@ function render() {
   const tools = $("tools"), pages = $("pages");
   tools.replaceChildren();
   pages.replaceChildren();
-  if (page) tools.append(button("← Front page",() => openPage(home)));
+  if (page) tools.append(button("Front page",() => openPage(home)));
   if (s.owner) {
     if (page) tools.append(button("Edit page",() => editPage(current)));
     else tools.append(button("Edit front page",editFront),button("Invite",invite));
@@ -342,28 +341,28 @@ function render() {
   renderCollection(!base && !offline && !page);
   renderBoard(s.board);
   if (!base && !page && s.doc) {
-    pages.append(section("Pages & devices",s.owner ? button("+ Add page",() => editPage()) : null));
-    if (!Object.keys(s.doc.pages).length) pages.append(row("◇","No device pages yet",
+    pages.append(section("Pages & devices",s.owner ? button("Add page",() => editPage()) : null));
+    if (!Object.keys(s.doc.pages).length) pages.append(row("No device pages yet",
       s.owner ? "Add a named page to publish text or a sensor reading." : "Only the owner can publish pages."));
     for (const [name,data] of Object.entries(s.doc.pages)) {
-      pages.append(row("◇",data.label,name,button("Open",() => openPage(name))));
+      pages.append(row(data.label,name,button("Open",() => openPage(name))));
     }
   }
   $("toPeers").hidden = $("directory").hidden = !base || s.mode !== "global";
   $("count").textContent = s.directory.length + " listed";
   $("list").replaceChildren();
   for (const item of s.directory) {
-    $("list").append(row("◈",item.name,(item.locked ? "Passphrase" : "Open") + (item.via ? " · Via peer" : "") + " · " + item.id.slice(0,12),
+    $("list").append(row(item.name,(item.locked ? "Passphrase" : "Open") + (item.via ? " · Via mesh" : "") + " · " + item.id.slice(0,12),
       button("Join",() => join(item))));
   }
   if (!s.directory.length) {
-    $("list").append(row("◎",s.globalPeers ? "No listings from your peers" : s.connected ? "Looking for peers" : "Waiting for Tor",
-      "Public Internets appear here when a direct peer shares one."));
+    $("list").append(row(s.globalPeers ? "No listings from your peers" : s.connected ? "Looking for peers" : "Waiting for Tor",
+      "Public Internets arrive through connected peers."));
   }
   $("hint").textContent = s.warning || (base ? (offline ?
     "Both devices need offline boot and a local link. No Tor connection is made." :
     s.mode === "private" ? "This boot has no Global directory." :
-    "Owners can share a listing one link farther from Chat. Verify the owner ID before joining.") :
+    "Listings can travel through several peers. Verify the owner ID before joining.") :
     "Owner ID  " + s.active + (s.owner ? "  ·  Hosting stops when you leave. Closing this tab keeps it running." : ""));
 }
 async function refresh() {
@@ -429,7 +428,13 @@ function modal(title,apply,fn) {
 function listing(enabled) {
   if (state.mode !== "global") return;
   field("List on Global","listed","checkbox",enabled);
-  note("Lists your name and invitation with Global peers. Without a passphrase anyone can join. Removing a listing cannot revoke copies.");
+  if (enabled && !state.mesh) {
+    field("Let peers pass this listing across the mesh","mesh","checkbox",false);
+    note("Your saved listing stays with direct peers unless you enable forwarding.");
+  } else {
+    note("Global peers can pass your name and invitation across the mesh.");
+  }
+  note("Without a passphrase anyone can join. Removing a listing cannot revoke copies.");
 }
 function remember() {
   if (state.storage) field("Save access keys on this encrypted installation","save","checkbox");
@@ -496,7 +501,7 @@ function preferences() {
   };
   label.append(picker);
   $("fields").append(label);
-  note("Applies immediately. Reopen other MeshTor tools to see the new colors.");
+  note("Applies immediately. Reopen other apps to see the new colors.");
   field("Personal name · optional","alias","text",s.alias);
   if (s.active === "global") {
     field("Welcome text","intro","textarea",s.doc.intro,320);

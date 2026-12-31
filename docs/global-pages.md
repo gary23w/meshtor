@@ -2,7 +2,7 @@
 
 ## Send a page to nearby peers
 
-Open **MeshTor Web → Discover → Global pages** with Global selected and web access enabled. On an upgraded system, this section follows the public Internet listings and uses the selected desktop theme.
+Open **Web → Discover → Global pages** with Global selected and web access enabled. On an upgraded system, this section follows the public Internet listings and uses the selected desktop theme.
 
 1. Choose **Publish a page**. Add a short title, up to 512 KiB of public plain text and, optionally, a static PNG up to 1 MiB and 2,048 pixels on each side. Check the text, image and metadata for personal details. Confirm that you have permission to publish.
 2. Give the page ID to readers through a trusted channel if they need to recognize your copy. Anyone can choose the same title. A new publication gets a new signing key.

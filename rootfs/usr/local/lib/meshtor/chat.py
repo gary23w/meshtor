@@ -3,6 +3,7 @@ import collections
 from contextlib import suppress
 import json
 import queue
+import re
 import socket
 import sys
 import threading
@@ -85,22 +86,22 @@ class Link:
 
 
 def chooser(root):
-    init(root, "MeshTor · Private network", 570, 476)
+    init(root, "Friends", 570, 476, "friends")
     view = box(root, padx=30, pady=24)
     view.pack(fill="both", expand=True)
     heading = box(view)
     heading.pack(fill="x")
-    label(heading, "PRIVATE NETWORK", MINT, 10, True).pack(side="left")
+    label(heading, "Friends", MINT, 12, True).pack(side="left")
     if networks.available():
         saved = button(heading, "Saved networks", lambda: bookmarks())
         saved.configure(pady=4)
         saved.pack(side="right")
-    label(view, "Bring your people together", TEXT, 20, True).pack(fill="x", pady=(5, 10))
-    label(view, "Start a private room for messaging and sharing files. Give the code "
+    label(view, "Private network", TEXT, 18, True).pack(fill="x", pady=(5, 10))
+    label(view, "Chat and share files in a private room. Give the code "
           "only to people you trust. Anyone with it can join or host.", DIM,
           wraplength=484).pack(fill="x")
-    button(view, "Create a private network", lambda: enter("NEW"), True).pack(fill="x", pady=18)
-    label(view, "Have a code?", TEXT, 12, True).pack(fill="x")
+    button(view, "Create network", lambda: enter("NEW"), True).pack(fill="x", pady=18)
+    label(view, "Network code", TEXT, 12, True).pack(fill="x")
     code = field(view, show="•", exportselection=False)
     code.pack(fill="x", ipady=7, pady=(7, 6))
     actions = box(view)
@@ -126,7 +127,7 @@ def chooser(root):
             issue.configure(text="Open a room and choose Save network to keep its code.")
             return
         w = tk.Toplevel(root)
-        init(w, "MeshTor · Saved networks", 514, 376)
+        init(w, "Saved networks", 514, 376)
         w.transient(root)
         panel = box(w, padx=22, pady=18)
         panel.pack(fill="both", expand=True)
@@ -195,7 +196,7 @@ class Chat:
         self.private = mode is not None
         self.room_name = "Private room" if self.private else "Public chat"
         self.host = mode and mode.split(" ")[0] in ("HOST", "NEW")
-        init(root, "MeshTor · Chat", 1024, 662)
+        init(root, "Chat", 1024, 662, "chat")
         root.minsize(724, 454)
         self.me = self.invite = self.name = ""
         self.peers = {}
@@ -219,16 +220,16 @@ class Chat:
         self.left.pack_propagate(False)
         masthead = box(self.left)
         masthead.pack(fill="x")
-        self.mark = root._icon.subsample(4)
+        self.mark = root._icon.subsample(2)
         label(masthead, "", image=self.mark).pack(side="left", padx=(0, 9))
-        label(masthead, "MeshTor Chat", TEXT, 13, True).pack(side="left")
+        label(masthead, "Chat", TEXT, 16, True).pack(side="left")
         self.count = label(self.left, "Starting…", DIM, 9)
         self.count.pack(fill="x", pady=(4, 16))
         self.nav = {}
-        routes = [("chat", "#    " + self.room_name, lambda: self.select(ALL))]
+        routes = [("chat", self.room_name, lambda: self.select(ALL))]
         if not self.private:
-            routes += [("threads", "≡    Threads", lambda: self.browse("threads")),
-                       ("internets", "◎    Internets", lambda: self.browse("internets"))]
+            routes += [("threads", "Threads", lambda: self.browse("threads")),
+                       ("internets", "Internets", lambda: self.browse("internets"))]
         for key, name, action in routes:
             item = button(self.left, name, action, anchor="w")
             item.configure(font=(FONT, 10, "bold"), highlightthickness=1, highlightbackground=PANEL, pady=6)
@@ -244,10 +245,10 @@ class Chat:
             self.reveal = button(self.left, "Network code", self.show_code, state="disabled")
             self.reveal.pack(side="bottom", fill="x", pady=6)
         else:
-            button(self.left, "+   Private network", lambda: launch("friends")).pack(
+            button(self.left, "Friends", lambda: launch("friends")).pack(
                 side="bottom", fill="x", pady=6)
 
-        label(self.left, "FIND PEOPLE      Ctrl+K", DIM, 9, True).pack(fill="x", pady=(17, 5))
+        label(self.left, "Find people       Ctrl+K", DIM, 9, True).pack(fill="x", pady=(17, 5))
         self.filter = tk.StringVar(root)
         self.find = field(self.left, textvariable=self.filter, width=1)
         self.find.pack(fill="x", ipady=6)
@@ -293,9 +294,9 @@ class Chat:
         self.sendbtn.pack(side="right", padx=(9, 0), ipady=2)
         self.compose = field(self.bottom, width=1, exportselection=False, validate="key",
                              validatecommand=(root.register(self.limit_draft), "%P"))
-        self.compose.pack(side="left", fill="x", expand=True, ipady=10)
+        self.compose.pack(side="left", fill="x", expand=True, ipady=6)
         self.compose.bind("<Return>", lambda _: self.send_text())
-        self.hint = label(self.main, "Opening a local MeshTor connection…", GOLD, 9)
+        self.hint = label(self.main, "Connecting to the local service…", GOLD, 9)
         self.hint.pack(side="bottom", fill="x", pady=(8, 0))
         self.history = box(self.main)
         self.history.pack(fill="both", expand=True, pady=(8, 0))
@@ -308,22 +309,20 @@ class Chat:
         scroll.configure(command=self.text.yview)
         for name, color in [("You", MINT), ("Peer", BLUE), ("MeshTor", GOLD)]:
             self.text.tag_configure(name, foreground=color, font=(FONT, 10, "bold"))
-        self.text.tag_configure("time", foreground=DIM, font=(FONT, 9))
-        self.text.tag_configure("link", foreground=MINT, font=(FONT, 9, "bold"))
+        self.text.tag_configure("time", foreground=DIM, font=(MONO, 9))
+        self.text.tag_configure("link", foreground=MINT, font=(FONT, 9), underline=True)
         for kind in ("peer", "reply", "visit"):
             self.text.tag_bind(kind, "<Enter>", lambda _: self.text.configure(cursor="hand2"))
             self.text.tag_bind(kind, "<Leave>", lambda _: self.text.configure(cursor="xterm"))
             self.text.tag_bind(kind, "<Button-1>", lambda e, k=kind: self.activate_message(e, k))
         self.empty = box(self.history)
-        self.symbol = root._icon.subsample(2)
-        label(self.empty, "", image=self.symbol).pack(pady=(0, 12))
-        self.empty_title = label(self.empty, "", TEXT, 17, True)
+        self.empty_title = label(self.empty, "", TEXT, 14, True)
         self.empty_title.pack()
         self.empty_note = label(self.empty, "", DIM, 10, wraplength=370)
         self.empty_note.configure(justify="center")
         self.empty_note.pack(pady=(7, 16))
         if not self.private:
-            button(self.empty, "Explore Internets   →", lambda: self.browse("internets")).pack()
+            button(self.empty, "Browse Internets", lambda: self.browse("internets")).pack()
             self.feed = Feed(self)
             root.after(10000, self.check_directory)
             root.bind("<Alt-Key-2>", lambda _: self.browse("threads"))
@@ -374,7 +373,7 @@ class Chat:
 
     def show_id(self):
         w = tk.Toplevel(self.root)
-        init(w, "MeshTor · My identity", 548, 374 if not self.private else 272)
+        init(w, "My identity", 548, 374 if not self.private else 272)
         w.transient(self.root)
         panel = box(w, padx=23, pady=18)
         panel.pack(fill="both", expand=True)
@@ -412,7 +411,7 @@ class Chat:
 
     def save_network(self):
         w = tk.Toplevel(self.root)
-        init(w, "MeshTor · Save network", 520, 290)
+        init(w, "Save network", 520, 290)
         w.transient(self.root)
         panel = box(w, padx=22, pady=18)
         panel.pack(fill="both", expand=True)
@@ -440,7 +439,7 @@ class Chat:
                 issue.configure(text="Could not save. Check the disk and the 64-network limit.")
                 return
             w.destroy()
-            self.status("Saved. Open Private network → Saved networks to return.", MINT)
+            self.status("Saved. In Friends, open Saved networks to return.", MINT)
 
         bar = box(panel)
         bar.pack(side="bottom", fill="x")
@@ -538,15 +537,16 @@ class Chat:
     def draw(self):
         total = len(self.peers)
         if self.me:
-            self.count.configure(text=f"●   {total} connected" if total else "○   Looking for peers",
+            self.count.configure(text=f"{total} connected" if total else "Looking for peers",
                                  fg=MINT if total else GOLD)
         self.schedule_people()
         active = "threads" if self.page == "thread" else self.page
         for key, item in self.nav.items():
             selected = active == key and self.current == ALL
-            item.configure(bg=TILE if selected else PANEL, fg=MINT if selected else TEXT)
+            item.configure(bg=TILE if selected else PANEL, fg=MINT if selected else DIM,
+                           highlightbackground=LINE if selected else PANEL)
         count = self.unread[ALL]
-        self.nav["chat"].configure(text="#    " + self.room_name + (f"    • {count}" if count else ""))
+        self.nav["chat"].configure(text=self.room_name + (f"    • {count}" if count else ""))
         if self.current != ALL:
             title = "Direct  ·  " + short(self.current)
             note = "Only this peer receives your messages. Compare full addresses under My identity."
@@ -557,21 +557,22 @@ class Chat:
             title = self.room_name + (" · Host" if self.host else "")
             note = "All connected members can read this room. Anyone with the code can join."
         elif self.page == "internets":
-            title, note = "Internets", "Discover listings from your peers and return to your own Internets."
+            title, note = "Internets", "Discover public Internets across the mesh or return to yours."
             self.action.configure(text="Create or join", command=lambda: launch("web"), state="normal")
         elif self.page == "threads":
-            title, note = "Threads", "Public conversations on this link. Select a post to read or reply."
-            self.action.configure(text="+   New post", command=lambda: self.select(ALL), state="normal")
+            title, note = "Threads", "Public conversations across the mesh. Select a post to read or reply."
+            self.action.configure(text="New post", command=lambda: self.select(ALL), state="normal")
         elif self.page == "thread":
-            title, note = "Public thread", "Replies go to all connected peers. Select an author to message privately."
-            self.action.configure(text="←   Threads", command=lambda: self.browse("threads"), state="normal")
+            title, note = "Public thread", "Replies are public. Only direct peers can receive private messages."
+            self.action.configure(text="All threads", command=lambda: self.browse("threads"), state="normal")
         else:
-            title, note = "Public chat", "Everyone on this link can read your posts. Select a name to message privately."
+            title, note = "Public chat", "Posts travel beyond your peers. Select a direct peer to message privately."
             self.action.configure(text="View threads", command=lambda: self.browse("threads"), state="normal")
         self.title.configure(text=title)
         self.note.configure(text=note)
         ready = bool(total) if self.current == ALL else self.peers.get(self.current, False)
-        self.sendbtn.configure(state="normal" if ready else "disabled", bg=MINT if ready else TILE, disabledforeground=DIM,
+        self.sendbtn.configure(state="normal" if ready else "disabled", bg=MINT if ready else PANEL, disabledforeground=DIM,
+                               highlightbackground=MINT if ready else LINE,
                                text="Reply" if self.page == "thread" else "Send")
         if self.page == "internets":
             return
@@ -701,13 +702,13 @@ class Chat:
         self.compose.insert(0, f"Internet [{key}] {title}")
         self.status("Review this public post. It references a listing without including an invitation.", MINT)
 
-    def accept(self, destination, address, body, mine=False):
+    def accept(self, destination, address, body, mine=False, relay_id=""):
         if destination == ALL and CREDENTIAL.search(body):
             self.append(destination, "MeshTor", "A possible invitation or room code was hidden.")
             return
         if destination == ALL and not self.private:
-            message = self.discussions.receive(address, body, mine)
-            if address in self.discussions.names:
+            message = self.discussions.receive(address, body, mine, relay_id)
+            if message.peer in self.discussions.names:
                 self.schedule_people()
             if self.page == "threads":
                 self.schedule_feed()
@@ -737,6 +738,11 @@ class Chat:
         page = getattr(self, "page", "chat")
         first_line = 1
         if page == "thread" and message.topic == self.topic:
+            topic = self.discussions.topics.get(self.topic)
+            if topic and topic.first is message:
+                # The parent can arrive after a reply via a different path.
+                self.render()
+                return
             # Retain the original post above the newest 49 replies.
             expired = self.visible.pop(1) if len(self.visible) >= 50 else None
             first_line = 4
@@ -745,7 +751,7 @@ class Chat:
             if message.author != "You":
                 self.unread[dest] = min(999, self.unread[dest] + 1)
                 if dest == ALL:
-                    self.nav["chat"].configure(text=f"#    {self.room_name}    • {self.unread[dest]}")
+                    self.nav["chat"].configure(text=f"{self.room_name}    • {self.unread[dest]}")
                 else:
                     self.schedule_people()
             return
@@ -771,10 +777,10 @@ class Chat:
         tags = (tag, "peer") if message.peer else (tag,)
         self.text.insert("end", message.author, tags, "     " + message.stamp, ("time",))
         if message.topic and self.page != "thread":
-            self.text.insert("end", "      Thread  ↗", ("link", "reply"))
+            self.text.insert("end", "      View thread", ("link", "reply"))
         if message.invitation or message.listing:
             action = "Review invite" if message.invitation else "View listing"
-            self.text.insert("end", "      " + action + "  ↗", ("link", "visit"))
+            self.text.insert("end", "      " + action, ("link", "visit"))
         self.text.insert("end", "\n" + message.body + "\n\n", ())
 
     def activate_message(self, event, kind):
@@ -812,8 +818,8 @@ class Chat:
             elif self.private:
                 title, note = "Your private room", "Use the network code to invite people you trust."
             else:
-                title = "Start a conversation"
-                note = "Post a question or share a listed Internet. Each public post starts a thread."
+                title = "No posts yet"
+                note = "Each post starts a public thread. Join a private room in Friends to limit who can read it."
             self.empty_title.configure(text=title)
             self.empty_note.configure(text=note)
             self.empty.place(relx=.5, rely=.46, anchor="center")
@@ -892,7 +898,7 @@ class Chat:
             else:
                 self.accept(dest, self.me, public or text, mine=True)
             if self.current == dest and self.page in ("chat", "thread"):
-                self.status(f"Queued for {count} of {eligible} peers. No read receipts.",
+                self.status(f"Queued for {count} of {eligible} direct peers. No read receipts.",
                             MINT if count == eligible else GOLD)
         else:
             self.append(dest, "MeshTor", "Not sent. Peer unavailable or queue full.")
@@ -933,7 +939,10 @@ class Chat:
                 except (ValueError, RecursionError, TypeError):
                     return
             if valid_text(body):
-                self.accept(target, peer, body)
+                if direct in ("0", "1"):
+                    self.accept(target, peer, body)
+                elif not self.private and re.fullmatch(r"2:[0-9a-f]{16}", direct):
+                    self.accept(ALL, peer, body, relay_id=direct[2:])
         elif op == "INVALID":
             self.failed = True
             self.status("The code failed its checksum. Reopen Private network and check the code.", WARN)
@@ -946,7 +955,7 @@ class Chat:
             self.pending.clear()
             self.peers.clear()
             self.draw()
-            self.count.configure(text="●   Offline", fg=WARN)
+            self.count.configure(text="Offline", fg=WARN)
             if self.private:
                 self.shelf.sync(set(), {})
                 self.reveal.configure(state="disabled")
@@ -954,7 +963,7 @@ class Chat:
                     self.bookmark.config(state="disabled")
             if not getattr(self, "failed", False):
                 if not self.private:
-                    self.status("Waiting for MeshTor. Retrying automatically.", WARN)
+                    self.status("Waiting for the local service. Retrying automatically.", WARN)
                     self.root.after(4000, self.retry)
                 else:
                     self.status("Room disconnected. Check Tor, then reopen Private network. Up to four rooms at once.", WARN)
@@ -1004,7 +1013,7 @@ class Chat:
             self.files_window.lift()
             return
         w = self.files_window = tk.Toplevel(self.root)
-        init(w, "MeshTor · Private files", 728, 466)
+        init(w, "Private files", 728, 466)
         panel = box(w, padx=18, pady=14)
         panel.pack(fill="both", expand=True)
         label(panel, "Shared files", TEXT, 17, True).pack(fill="x")

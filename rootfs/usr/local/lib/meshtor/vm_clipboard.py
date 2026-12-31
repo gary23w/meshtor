@@ -77,7 +77,15 @@ def host(path):
     import tkinter as tk
     from tkinter import ttk
     root = tk.Tk()
-    root.title("MeshTor VM clipboard")
+    root.title("Clipboard")
+    # This helper also ships alone on the host, outside the guest theme.
+    style = ttk.Style(root)
+    style.theme_use("clam")
+    style.configure(".", background="#13191b", foreground="#edf5f0", font=("DejaVu Sans", 10))
+    style.configure("TButton", background="#1d2929", padding=9, bordercolor="#30403f",
+                    lightcolor="#1d2929", darkcolor="#1d2929")
+    style.map("TButton", foreground=[("disabled", "#acbdb9"), ("active", "#59f2ad")],
+              background=[("active", "#0c1011")], bordercolor=[("focus", "#59f2ad")])
     root.resizable(False, False)
     panel = ttk.Frame(root, padding=14)
     panel.pack()
@@ -121,8 +129,8 @@ def host(path):
         except OSError:
             close()
 
-    send = ttk.Button(panel, text="Host → VM", command=lambda: transfer(True), state="disabled")
-    take = ttk.Button(panel, text="VM → Host", command=lambda: transfer(False), state="disabled")
+    send = ttk.Button(panel, text="Copy to VM", command=lambda: transfer(True), state="disabled")
+    take = ttk.Button(panel, text="Copy to host", command=lambda: transfer(False), state="disabled")
     send.grid(row=1, column=0, sticky="ew", padx=(0, 5))
     take.grid(row=1, column=1, sticky="ew", padx=(5, 0))
 

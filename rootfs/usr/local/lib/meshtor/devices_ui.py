@@ -45,8 +45,8 @@ class ResolutionButton(Gtk.Button):
         super().__init__()
         self.set_always_show_image(True)
         self.set_image_position(Gtk.PositionType.RIGHT)
-        self.arrow = Gtk.Image.new_from_icon_name("pan-down-symbolic", Gtk.IconSize.BUTTON)
-        self.set_image(self.arrow)
+        self.toggle_icon = Gtk.Image.new_from_icon_name("view-list-symbolic", Gtk.IconSize.BUTTON)
+        self.set_image(self.toggle_icon)
         field(section, "Resolution", self)
         self.stack = pack(section, Gtk.Stack(homogeneous=False))
         self.controls = column(10)
@@ -70,7 +70,7 @@ class ResolutionButton(Gtk.Button):
             self.close_choices()
         elif self.index >= 0:
             self.stack.set_visible_child_name("choices")
-            self.arrow.set_from_icon_name("pan-up-symbolic", Gtk.IconSize.BUTTON)
+            self.toggle_icon.set_from_icon_name("window-close-symbolic", Gtk.IconSize.BUTTON)
             path = Gtk.TreePath.new_from_indices([self.index])
             self.view.set_cursor(path)
             self.view.scroll_to_cell(path, None, True, .5, 0)
@@ -78,7 +78,7 @@ class ResolutionButton(Gtk.Button):
 
     def close_choices(self):
         self.stack.set_visible_child_name("controls")
-        self.arrow.set_from_icon_name("pan-down-symbolic", Gtk.IconSize.BUTTON)
+        self.toggle_icon.set_from_icon_name("view-list-symbolic", Gtk.IconSize.BUTTON)
         self.grab_focus()
 
     def choose(self, view, path, column):
@@ -87,7 +87,7 @@ class ResolutionButton(Gtk.Button):
 
     def set_sizes(self, options):
         self.stack.set_visible_child_name("controls")
-        self.arrow.set_from_icon_name("pan-down-symbolic", Gtk.IconSize.BUTTON)
+        self.toggle_icon.set_from_icon_name("view-list-symbolic", Gtk.IconSize.BUTTON)
         self.index = -1
         self.model.clear()
         for option in options:
@@ -130,7 +130,7 @@ class DevicePanel:
         self.revision = 0
         self.page = None
         self.tabs = {}
-        tabs = [button("Back", lambda: desk.go("Settings"), "go-previous-symbolic")]
+        tabs = [button("Settings", lambda: desk.go("Settings"), "loom-settings-symbolic")]
         tabs[0].set_tooltip_text("All settings")
         for name, icon, _ in DEVICES:
             tab = button(name, lambda t=name: self.show_page(t), icon)

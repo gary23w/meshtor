@@ -22,6 +22,26 @@ chmod 755 /usr/local/lib/meshtor/garrett_open/xdg-open
 update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/local/bin/web 200
 update-alternatives --install /usr/bin/gnome-www-browser gnome-www-browser /usr/local/bin/web 200
 python3 -I -c 'import gi; gi.require_version("WebKit2", "4.1"); from gi.repository import WebKit2'
+# WebKit imports successfully even when the image cannot decode MP4. Check
+# actual factories with a fresh registry so stale metadata cannot hide missing
+# plugins. The temporary registry is specific to the build machine.
+python3 -IB - <<'PY'
+import ctypes as c
+import os
+import tempfile
+with tempfile.TemporaryDirectory() as folder:
+    os.environ["GST_REGISTRY_1_0"] = os.path.join(folder, "registry.bin")
+    gst = c.CDLL("libgstreamer-1.0.so.0")
+    gst.gst_init(None, None)
+    gst.gst_element_factory_make.argtypes = (c.c_char_p, c.c_char_p)
+    gst.gst_element_factory_make.restype = c.c_void_p
+    gst.gst_object_unref.argtypes = (c.c_void_p,)
+    for factory in ("qtdemux", "avdec_h264", "avdec_aac", "matroskademux", "vp8dec", "opusdec"):
+        element = gst.gst_element_factory_make(factory.encode(), None)
+        if not element:
+            raise SystemExit("Web is missing a GStreamer element " + factory)
+        gst.gst_object_unref(element)
+PY
 python3 -I -B -c 'import ctypes, cairo, OpenGL.GL, gi; ctypes.CDLL("libSDL2-2.0.so.0"); gi.require_version("Gtk", "3.0"); from gi.repository import Gtk; assert Gtk.GLArea'
 test -x /usr/local/bin/rain
 for tool in xrandr wpctl pw-dump pw-play pavucontrol; do command -v "$tool" >/dev/null; done
@@ -42,13 +62,9 @@ for size in 16 32 48 64 128 256; do
       <image x="4" y="4" width="120" height="120" filter="url(#rim)" xlink:href="data:image/png;base64,%s"/></svg>' \
         "$(base64 -w0 /usr/local/share/meshtor/agent-garrett.png)" | \
         rsvg-convert -w "$size" -h "$size" > "$target/agent-garrett.png"
-    rsvg-convert -w "$size" -h "$size" /usr/share/icons/hicolor/scalable/apps/meshtor.svg > "$target/meshtor.png"
 done
+/usr/bin/python3 -I -B /usr/local/lib/meshtor/identity.py
 ln -s /usr/share/icons/hicolor/128x128/apps/meshtor.png /usr/share/pixmaps/meshtor.png
-sed -e 's/#ff6a1f/#6de4c0/g;s/#ffad55/#a4ffe2/g;s/#ff4517/#32ba9a/g' \
-    /usr/share/icons/hicolor/scalable/apps/meshtor.svg | rsvg-convert -w 128 -h 128 >/usr/share/pixmaps/meshtor-standard.png
-sed -e 's/#ff6a1f/#ffffff/g;s/#ffad55/#dddddd/g;s/#ff4517/#aaaaaa/g' \
-    /usr/share/icons/hicolor/scalable/apps/meshtor.svg | rsvg-convert -w 128 -h 128 >/usr/share/pixmaps/meshtor-garrett.png
 install -d -m 700 -o user -g user /home/user/Downloads /home/user/Documents
 systemctl enable nftables NetworkManager meshtor mesh-tools mesh-pages meshtor-test meshtor-owner getty@tty1
 systemctl set-default graphical.target
@@ -56,7 +72,7 @@ systemctl mask systemd-timesyncd.service systemd-resolved.service apt-daily.time
 printf 'nameserver 127.0.0.1\noptions timeout:10 attempts:1\n' >/etc/resolv.conf
 cat >/etc/issue <<'BANNER'
 
-   [M]  MeshTor OS    LIVE SESSION
+   MeshTor OS    Live session
 
         Username    user
         Password    meshtor
@@ -78,20 +94,10 @@ for glyph in close close_hover close_pressed; do
     install -m644 /usr/local/share/meshtor/close.xbm "$theme/$glyph.xbm"
 done
 for glyph in iconify max max_toggled; do
-    for state in hover pressed; do
-        install -m644 "$theme/$glyph.xbm" "$theme/${glyph}_$state.xbm"
+    for state in "" _hover _pressed; do
+        install -m644 "/usr/local/share/meshtor/$glyph.xbm" "$theme/$glyph$state.xbm"
     done
 done
-# Keep the outside resize border. The inherited inner frame was bright white.
-sed -i -E 's/^(window\.client\.padding\.(width|height) *:).*/\1 0/' "$theme/themerc"
-cat >>"$theme/themerc" <<'THEME'
-
-window.active.button.close.hover.image.color: #ffac99
-window.active.button.close.pressed.image.color: #ff806c
-window.inactive.button.close.unpressed.image.color: #536878
-window.inactive.button.close.hover.image.color: #af3e32
-window.inactive.button.close.pressed.image.color: #852c22
-THEME
 sed -i -e 's@<name>Clearlooks</name>@<name>MeshTor</name>@' -e 's@<number>4</number>@<number>1</number>@' -e '/^<applications>$/a\  <application class="MeshHome"><decor>no</decor><position force="yes"><x>center</x><y>center</y></position></application>' /etc/xdg/openbox/rc.xml
 # Let people recover Home or open common tools from any application.
 sed -i '/<keybind key="W-e">/,/<\/keybind>/d; /<\/keyboard>/i\
@@ -100,33 +106,9 @@ sed -i '/<keybind key="W-e">/,/<\/keybind>/d; /<\/keyboard>/i\
   <keybind key="W-A-s"><action name="Execute"><command>/usr/local/bin/mesh-speech</command></action></keybind>\
   <keybind key="C-A-t"><action name="Execute"><command>/usr/bin/xfce4-terminal --disable-server</command></action></keybind>\
   <keybind key="W-b"><action name="Execute"><command>/usr/local/bin/web --focus-address</command></action></keybind>' /etc/xdg/openbox/rc.xml
-# Keep the original window controls and masks across all three palettes.
+# layout.py writes the colours, font settings and panel profiles for all three.
 cp -a /usr/share/themes/MeshTor /usr/share/themes/MeshTorEmber
-sed -i -e 's/#475057/#241214/g' -e 's/#EFF0F1/#ece4da/g' \
-    -e '/window.inactive.title.bg.color/s/#ece4da/#140a0d/' \
-    -e '/window.inactive.border.color/s/#ece4da/#392329/' \
-    -e '/window.active.border.color/s/#241214/#ff6a1f/' \
-    -e '/window.active.button.\*.hover.image.color/s/#FDFEFF/#ffb35c/' \
-    /usr/share/themes/MeshTorEmber/openbox-3/themerc
-sed 's@<name>MeshTor</name>@<name>MeshTorEmber</name>@' /etc/xdg/openbox/rc.xml >/usr/local/share/meshtor/ember.xml
-sed -e 's/#000000 60/#140a0d 100/g' -e 's/#ffffff 40/#ff6a1f 100/g' \
-    -e 's/#aaaaaa 22/#ff6a1f 25/g' -e 's/#777777 20/#391810 75/g' \
-    -e 's/^rounded = 4/rounded = 0/' -e 's/^task_font_color = .*/task_font_color = #ece4da 100/' \
-    /etc/xdg/tint2/tint2rc >/usr/local/share/meshtor/ember.panel
 cp -a /usr/share/themes/MeshTor /usr/share/themes/MeshTorGarrett
-sed -i -E '
-    /color *:/ {
-        s/#[[:xdigit:]]{6}/#ffffff/
-        /(\.bg|\.client|\.separator)\.color/ s/#ffffff/#000000/
-        /(\.inactive|\.disabled|\.pressed)\..*(text|image)\.color/ s/#ffffff/#aaaaaa/
-        /window\.inactive\.border|menu\.separator/ s/#[[:xdigit:]]{6}/#494949/
-        /menu\.items\.active\.bg|osd\.hilight\.bg/ s/#000000/#ffffff/
-        /menu\.items\.active\.text/ s/#ffffff/#000000/
-    }' /usr/share/themes/MeshTorGarrett/openbox-3/themerc
-sed 's@<name>MeshTor</name>@<name>MeshTorGarrett</name>@' /etc/xdg/openbox/rc.xml >/usr/local/share/meshtor/garrett.xml
-sed -e 's/#000000 60/#000000 100/g;s/#ffffff 40/#ffffff 100/g' \
-    -e 's/#aa4400/#494949/g;s/#aa7733/#ffffff/g;s/#cc7700/#666666/g;s/#ffffaa/#444444/g' \
-    /etc/xdg/tint2/tint2rc >/usr/local/share/meshtor/garrett.panel
 /usr/bin/python3 -I -B /usr/local/lib/meshtor/layout.py
 gtk-update-icon-cache -f -t /usr/share/icons/hicolor
 fc-cache -f >/dev/null

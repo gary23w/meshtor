@@ -1,0 +1,5 @@
+workload,ram_gib,runs,passed,fps,fps_min,fps_max,p95_ms,p99_ms,worst_ms,worst_second_fps,late_pct,frames_ge_25ms,frames,key_median_ms,key_p95_ms,missed,keys,tab_p95_ms,menu_p95_ms,settings_missed,min_available_mib,avg_memory_pressure_pct,min_windows_available_mib,largest_rss_mib,health_misses,health_total
+mixed,1,2,0,118.252,117.562,118.942,9.83,12.141,634.163,5,0.775,21,14192,13.0,19.0,10,504,53.9,49.0,0,169,0.045,3026,1357.4,0,240
+mixed,2,2,0,119.148,118.494,119.802,9.89,11.928,166.677,75,0.65,12,14299,13.2,18.0,2,505,57.1,50.7,0,1097,0.0,1512,2078.3,0,240
+mixed,4,2,0,117.761,117.374,118.147,9.884,12.207,376.61,8,0.892,28,14133,12.9,18.3,2,505,58.2,49.6,0,2976,0.0,1941,2273.3,0,240
+mixed,8,2,0,119.321,119.277,119.364,9.856,11.911,157.563,77,0.635,15,14320,13.4,19.0,0,504,55.5,50.9,0,6985,0.0,618,2349.1,0,239

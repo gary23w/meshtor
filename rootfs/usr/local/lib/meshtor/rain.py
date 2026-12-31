@@ -263,7 +263,11 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False):
     # The live system has ctypes. Avoid probing for an optional NumPy install.
     ArrayDatatype.getRegistry().registerReturn("ctypesarrays")
 
-    window = Gtk.Window(title="Digital rain  ·  MeshTor OS")
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import appearance
+    palette = appearance.THEMES[appearance.read()]
+    window = Gtk.Window(title="Rain")
     screen = window.get_screen()
     display = window.get_display()
     monitor = display.get_primary_monitor() or display.get_monitor(0)
@@ -272,20 +276,19 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False):
     window.set_position(Gtk.WindowPosition.CENTER)
     window.set_icon_name("utilities-system-monitor")
     css = Gtk.CssProvider()
-    css.load_from_data(b"""
-        window { background: #0d1212; color: #f3faf7; }
-        #heading { font: bold 17px 'DejaVu Sans'; }
-        #details { color: #b4cac3; font: 12px 'DejaVu Sans'; }
-        #state { color: #8cedbe; font: bold 14px 'DejaVu Sans'; }
-        #warning { color: #ffb37d; font: bold 14px 'DejaVu Sans'; }
-        button { padding: 5px 15px; }
-    """)
+    css.load_from_data((appearance.gtk_css(palette) + f"""
+        #heading {{ font: bold 17px '{palette.heading}'; }}
+        #details {{ color: {palette.muted}; font: 12px 'DejaVu Sans Mono'; }}
+        #state {{ color: {palette.accent}; font: bold 14px 'DejaVu Sans Mono'; }}
+        #warning {{ color: {palette.caution}; font: bold 14px 'DejaVu Sans'; }}
+        button {{ padding: 5px 15px; }}
+    """).encode())
     Gtk.StyleContext.add_provider_for_screen(screen, css, 700)
     layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
     window.add(layout)
     bar = Gtk.Box(spacing=16, border_width=14)
     layout.pack_start(bar, False, False, 0)
-    bar.pack_start(Gtk.Label(label="Digital rain", name="heading"), False, False, 0)
+    bar.pack_start(Gtk.Label(label="Rain", name="heading"), False, False, 0)
     selector = Gtk.ComboBoxText()
     for rate in RATES:
         selector.append_text(f"{rate} FPS")
@@ -394,7 +397,7 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False):
 
     def tick(widget, clock):
         if widget.get_error():
-            finish(2, "OpenGL unavailable", "Check Settings → Graphics. This test requires OpenGL 3.3.")
+            finish(2, "OpenGL unavailable", "Check Graphics in Settings. This test requires OpenGL 3.3.")
             return False
         widget.queue_render()
         return True
@@ -449,7 +452,7 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False):
             scene.draw(*size, now - start)
             pending = tick_id is not None
         except Exception as error:
-            finish(2, "Could not draw rain", f"Check Settings → Graphics. {type(error).__name__}")
+            finish(2, "Could not draw rain", f"Check Graphics in Settings. {type(error).__name__}")
         return True
 
     def painted(clock):

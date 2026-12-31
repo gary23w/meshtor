@@ -5,7 +5,7 @@ import sys
 from xml.etree import ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from appearance import THEMES
+from appearance import DEFAULT, THEMES, gtk_css
 
 DESKS = ("Browse", "Build", "Play")
 PINS = ("meshtor-home", "meshtor-web", "agent-garrett", "pcmanfm", "xfce4-terminal", "geany")
@@ -32,8 +32,26 @@ def windows(config):
     config = config.replace("<drawContents>yes", "<drawContents>no")
     config = config.replace("<popupTime>875", "<popupTime>200")
     config = config.replace("pcmanfm /home/user", "pcmanfm")
+    config = config.replace("<name>sans</name>", "<name>DejaVu Sans</name>")
+    config = config.replace("<size>8</size>", "<size>9</size>")
     ElementTree.fromstring(config)
     return config
+
+
+def panel_inks(p):
+    # Shipped tint2 background IDs, in order. Selected windows get an
+    # underline that stays visible even if the window is covered.
+    result = []
+    for bg, edge, sides in ((p.panel, p.edge, "T"), (p.panel, p.panel, "B"),
+                            (p.raised, p.accent, "B"), (p.raised, p.caution, "B"),
+                            (p.panel, p.edge, "TBLR")):
+        block = dict(rounded="0", border_sides=sides, border_width="2" if sides == "B" else "1")
+        for state, fill, line in (("", bg, edge), ("_hover", p.raised, p.secondary),
+                                  ("_pressed", p.bg, p.accent)):
+            block["background_color" + state] = fill + " 100"
+            block["border_color" + state] = line + " 100"
+        result.append(block)
+    return result
 
 
 def panel(config, theme):
@@ -44,19 +62,30 @@ def panel(config, theme):
         "taskbar_name_font_color": theme.muted + " 100",
         "taskbar_name_font": "DejaVu Sans Bold 9", "task_font": "DejaVu Sans 9",
         "task_padding": "4 3 4", "task_thumbnail": "0", "clock_padding": "9 0",
+        "task_font_color": theme.muted + " 100", "task_active_font_color": theme.text + " 100",
+        "clock_font_color": theme.text + " 100", "tooltip_font_color": theme.text + " 100",
+        "time1_font": "DejaVu Sans Mono Bold 10", "time2_font": "DejaVu Sans 8",
         "time2_format": "%a %d %b", "clock_rclick_command": "wmctrl -x -a MeshHome",
     }
     if theme.variant == "garrett":
         values.update(launcher_icon_asb="100 -100 0", task_icon_asb="100 -100 0",
                       task_active_icon_asb="100 -100 0", systray_icon_asb="100 -100 0")
     home = f"/usr/local/share/meshtor/{theme.variant}-home.desktop"
+    inks = iter(panel_inks(theme))
+    background = {}
     output, pinned = [], False
     for line in config.splitlines():
         key = line.partition("=")[0].strip()
-        if key == "launcher_item_app":
+        if key == "rounded":
+            background = next(inks, {})
+        if key in background:
+            output.append(f"{key} = {background[key]}")
+        elif key == "launcher_item_app":
             if not pinned:
                 for name in PINS:
                     item = home if name == "meshtor-home" else f"{name}.desktop"
+                    if name in PIN_ICONS:
+                        item = f"/usr/local/share/meshtor/{theme.variant}-{name}.desktop"
                     output.append(f"launcher_item_app = {item}")
                 pinned = True
         elif key in values:
@@ -76,15 +105,96 @@ def profile(root, theme):
     return share / f"{theme.variant}.xml", share / f"{theme.variant}.panel"
 
 
+PIN_ICONS = {"meshtor-web": ("Web", "web"), "geany": ("Editor", "editor"),
+             "pcmanfm": ("Files", "files"), "xfce4-terminal": ("Terminal", "terminal")}
+
+
+def install_frame(root, p):
+    folder = root / "usr/share/themes" / p.system_name
+    frame = folder / "openbox-3"
+    frame.mkdir(parents=True, exist_ok=True)
+    (frame / "themerc").write_text(f"""border.width: 1
+padding.width: 4
+padding.height: 4
+window.client.padding.width: 0
+window.handle.width: 0
+window.label.text.justify: left
+window.active.border.color: {p.edge}
+window.inactive.border.color: {p.edge}
+window.*.client.color: {p.bg}
+window.*.title.bg: flat
+window.active.title.bg.color: {p.raised}
+window.inactive.title.bg.color: {p.panel}
+window.*.label.bg: parentrelative
+window.*.button.*.bg: parentrelative
+window.active.button.*.image.color: {p.text}
+window.inactive.button.*.image.color: {p.muted}
+window.*.button.*.pressed.image.color: {p.secondary}
+window.*.button.*.hover.image.color: {p.accent}
+window.*.button.close.hover.image.color: {p.danger}
+window.active.label.text.color: {p.text}
+window.inactive.label.text.color: {p.muted}
+window.*.title.separator.color: {p.edge}
+menu.border.width: 1
+menu.border.color: {p.edge}
+menu.separator.color: {p.edge}
+menu.items.text.color: {p.text}
+menu.items.disabled.text.color: {p.muted}
+menu.items.active.text.color: {p.bg}
+menu.items.active.disabled.text.color: {p.muted}
+menu.items.bg: flat
+menu.items.bg.color: {p.panel}
+menu.items.active.bg: flat
+menu.items.active.bg.color: {p.accent}
+menu.title.text.color: {p.text}
+menu.title.bg: flat
+menu.title.bg.color: {p.raised}
+osd.border.width: 1
+osd.border.color: {p.edge}
+osd.bg: flat
+osd.bg.color: {p.panel}
+osd.hilight.bg: flat
+osd.hilight.bg.color: {p.accent}
+osd.unhilight.bg: flat
+osd.unhilight.bg.color: {p.edge}
+osd.label.bg: flat
+osd.label.bg.color: {p.raised}
+osd.label.text.color: {p.text}
+""")
+    gtk = folder / "gtk-3.0"
+    gtk.mkdir(exist_ok=True)
+    (gtk / "gtk-dark.css").write_text(
+        '@import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-contained-dark.css");\n'
+        + gtk_css(p) + f"""
+        toolbar, menubar, headerbar, statusbar {{background:{p.panel};color:{p.text};}}
+        .view, textview text {{background-color:{p.bg};color:{p.text};}}
+        treeview.view, iconview.view {{background:{p.bg};color:{p.text};}}
+        treeview.view:selected, treeview.view:selected:focus, iconview.view:selected,
+        iconview.view:selected:focus, textview text selection {{background:{p.raised};color:{p.accent};}}
+        treeview.view header button {{background:{p.panel};color:{p.muted};}}
+        paned separator {{background:{p.edge};}}
+        """)
+
+
 def install(root):
     share = root / "usr/local/share/meshtor"
-    home = (root / "usr/share/applications/meshtor-home.desktop").read_text()
+    apps = root / "usr/share/applications"
+    home = (apps / "meshtor-home.desktop").read_text()
+    base_rc, base_bar = profile(root, THEMES[DEFAULT])
+    config, panel_config = windows(base_rc.read_text()), base_bar.read_text()
     for theme in THEMES.values():
+        install_frame(root, theme)
         rc, bar = profile(root, theme)
-        rc.write_text(windows(rc.read_text()))
-        bar.write_text(panel(bar.read_text(), theme))
+        rc.write_text(config.replace("<name>MeshTor</name>", f"<name>{theme.system_name}</name>"))
+        bar.write_text(panel(panel_config, theme))
         (share / f"{theme.variant}-home.desktop").write_text(
             home.replace("Icon=meshtor\n", f"Icon={theme.icon}\n"))
+        for app, (label, glyph) in PIN_ICONS.items():
+            # Only change the main entry, keeping executable, arguments and actions intact.
+            raw = (apps / f"{app}.desktop").read_text()
+            raw = re.sub(r"(?m)^Name=.*", f"Name={label}", raw, count=1)
+            raw = re.sub(r"(?m)^Icon=.*", f"Icon={theme.app_icon(glyph)}", raw, count=1)
+            (share / f"{theme.variant}-{app}.desktop").write_text(raw)
     for name in PINS:
         if not (root / f"usr/share/applications/{name}.desktop").is_file():
             raise ValueError(f"Missing launcher for {name}")

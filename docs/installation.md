@@ -15,7 +15,7 @@ Download the [0.6.5 ISO](https://github.com/gary23w/meshtor/releases/download/v0
 Compare all 64 characters with the ISO entry in SHA256SUMS. Uppercase and lowercase are equivalent. If they differ, discard the download.
 
 ```text
-d18517ea080869517d5582746edda174e49a6e4ce0804b1171eb6195a8cb5ef4  meshtor-os-0.6.5-amd64.iso
+5c8a2b047bc51d47cced40a2c7e460f26882c0a8abc14b243b7bd1f4485130ec  meshtor-os-0.6.5-amd64.iso
 ```
 
 The ISO is unsigned. Matching hashes help detect corruption. For stronger assurance, check the value through an independent trusted source. Someone who replaces both the ISO and the checksum can make them match.
@@ -29,17 +29,19 @@ The ISO is unsigned. Matching hashes help detect corruption. For stronger assura
 
 1. Boot from your USB drive or virtual DVD. Choose **Start MeshTor OS live**. The desktop signs you into a temporary `user` session. Try **Safe graphics** if the display stays blank. The live entry is the default. For persistent storage, follow the [installation steps](#encrypted-installation) instead.
 2. Plug in Ethernet or choose **Wi-Fi** and select your network. For Tor you need IPv4 connectivity, a reasonably accurate hardware clock and a network that permits Tor. The image disables automatic time synchronization and direct captive portal checks.
-3. Wait for **Tor connected**. Open **Internets** to choose a network or enter an HTTPS or .onion address in the browser, **Chat** for connected peers, or **Games** to play locally. Run `status` in Terminal to check the connection. Shut down from the desktop when you finish.
+3. When Home shows **TOR READY**, open **Web** to choose a network or enter an HTTPS or .onion address in the browser, **Chat** for connected peers, or **Games** to play locally. Run `status` in Terminal to check the connection. Shut down from the desktop when you finish.
 
 | What you see | What it means |
 | --- | --- |
-| Connecting to Tor or waiting for MeshTor | The local gateway is starting or the network link is down. Check the link and clock. The service retries automatically. |
-| Looking for peers | Tor and the local gateway have started. You can try an HTTPS site now. Public chat has nobody to deliver to yet. |
+| CONNECTING | The local gateway is starting or the network link is down. Check the link and clock. The service retries automatically. |
+| TOR READY with 0 direct peers | Tor and the local gateway have started. You can try an HTTPS site now. Public chat has nobody to deliver to yet. |
 | One or more direct peers | Those peers can receive new chat lines and exchange contact hints with you. The count only covers your immediate neighbors. |
 
 The status check reads a local control socket. The desktop also looks for a default IPv4 route. It cannot guarantee the next site is reachable. Turn off the network adapter if you want a completely disconnected session. Closing Chat leaves global discovery running on a standard boot.
 
-![Live desktop with Internets, Chat, Games, Private network, Files and Tools](desktop.png)
+![Home with Web, Chat, Games, Friends, Files and Tools](loom-home.png)
+
+The 0.6.4 release uses **Tor connected** for **TOR READY** and **Internets** for **Web**.
 
 ## Encrypted installation
 
@@ -54,7 +56,7 @@ The status check reads a local control socket. The desktop also looks for a defa
 5. Recheck the target. Type the exact erase confirmation displayed for that device. Any other response cancels. After confirmation, leave the machine powered on. When setup reports that the disk is locked, press Enter to power off, remove the ISO and boot from the installed disk.
 6. Enter the disk passphrase at the unlock prompt. At `meshtor login`, type `user` followed by the separate login password when prompted. Use **Lock** when you step away. The desktop also requests a screen lock after ten idle minutes. Type the login password on the dark screen and press Enter to unlock it. Shut down fully to lock the disk.
 
-![An installed MeshTor desktop in private-only mode, showing the unlocked disk and the Lock control](installed.png)
+![An earlier release in private-only mode, showing the unlocked disk and the Lock control](installed.png)
 
 ### What disk encryption covers
 
@@ -83,9 +85,9 @@ The [network list](../rootfs/usr/local/lib/meshtor/networks.py) saves up to 64 n
 
 The [0.6.5 release](release-0.6.5.md) includes Agent Garrett 1.1.79. You can update Garrett independently of the OS.
 
-In a regular **MeshTor Web** tab, open [Agent Garrett downloads](https://gary23w.github.io/agent-garrett/) and click **Upgrade Garrett on MeshTor OS**. You can also use **Upgrade Agent Garrett** in the MeshTor OS section. Wait for **Done**. An open app can finish its work. The launcher uses the updated version the next time you open Garrett.
+In a regular **Web** tab, open [Agent Garrett downloads](https://gary23w.github.io/agent-garrett/) and click **Upgrade Garrett on MeshTor OS**. You can also use **Upgrade Agent Garrett** in the MeshTor OS section. Wait for **Done**. An open app can finish its work. The launcher uses the updated version the next time you open Garrett.
 
-The original 0.6.0 ISO predates the button. On an encrypted installation from that image, the owner can [enable upgrades once](https://gary23w.github.io/agent-garrett/meshtor.html#setup). The setup package checks for the original browser and launcher before adding support. Restart MeshTor Web afterward. MeshTor OS 0.6.1 and later include the updater. Skip this setup on those versions.
+The original 0.6.0 ISO predates the button. On an encrypted installation from that image, the owner can [enable upgrades once](https://gary23w.github.io/agent-garrett/meshtor.html#setup). The setup package checks for the original browser and launcher before adding support. Restart Web afterward. MeshTor OS 0.6.1 and later include the updater. Skip this setup on those versions.
 
 To rebuild the older setup ZIP, use the [0.6.0 compatibility source](https://github.com/gary23w/meshtor/tree/c07d38b93d8bdd8c6c3b0f98fe5afbcade5ce382) and run `python3 tools/garrett_setup.py --build meshtor-setup.zip` there. It retains the browser interface used by the original account window.
 

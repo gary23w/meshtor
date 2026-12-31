@@ -60,6 +60,8 @@ def trial(machine):
     title = "Tor field notes"
     secret_title = "Private workshop"
     post = "Which trail is open today?"
+    other_post = "Is anyone meeting at the trailhead?"
+    other_reply = "I can meet you there at noon."
     answers = {"A": "The ridge path is open.", "C": "The river path is open.", "B": "Thanks for both reports."}
 
     def mark(event, *values):
@@ -87,10 +89,7 @@ def trial(machine):
         return request(action, generation=request("chat-directory")["generation"], **fields)
 
     def yes(title, message, **kw):
-        if title == "Reach more peers":
-            assert machine == "A"
-        else:
-            assert machine == "B" and address("A") in message
+        assert machine == "B" and address("A") in message
         report("confirmed")
         return True
 
@@ -106,9 +105,12 @@ def trial(machine):
 
     def act(key):
         nonlocal room
-        if key == "p" and machine == "B":
+        if key == "p" and machine in "AC":
             c.select("*")
-            send(c, post)
+            send(c, post if machine == "A" else other_post)
+        elif key == "q" and machine == "A":
+            c.open_thread(next(k for k, t in c.discussions.topics.items() if t.first.body == other_post))
+            send(c, other_reply)
         elif key == "r":
             c.open_thread(thread())
             send(c, answers[machine])
@@ -121,9 +123,6 @@ def trial(machine):
         elif key == "d":
             c.browse("internets")
             root.lift()
-        elif key == "s" and machine == "A":
-            assert c.internets.snapshot["listed"] and c.feed.wider.winfo_ismapped()
-            c.feed.wider.invoke()
         elif key == "v" and machine == "C":
             state = c.internets.snapshot
             assert len(state["directory"]) == 1 and state["directory"][0]["via"]
@@ -188,15 +187,35 @@ def trial(machine):
             once("wrong-rejected")
         for m in c.logs.get("*", ()):
             assert not m.invitation and not chat.CREDENTIAL.search(m.body) and m.author != "MeshTor"
+        def validate(m, origin):
+            if machine == origin:
+                assert m.author == "You" and not m.peer and not m.relayed
+            elif set((machine, origin)) == {"A", "C"}:
+                assert m.relayed and not m.peer and m.author.startswith("Guest" + origin + " ")
+                assert "via mesh" in m.author and "Guest" + origin not in c.discussions.names.values()
+            else:
+                assert not m.relayed and m.peer == address(origin)
+
+        public = [m.body for m in c.logs.get("*", ())]
+        assert len(public) == len(set(public))
         for topic in c.discussions.topics.values():
             if topic.first.body == post:
+                validate(topic.first, "A")
                 once("question")
                 for m in topic.replies:
                     for name, value in answers.items():
-                        if value == m.body and (machine == name or m.peer == address(name)):
+                        if value == m.body:
+                            validate(m, name)
                             once("answer-" + name)
-        if machine == "A" and "question" in seen:
-            author = c.discussions.topics[thread()].first.peer
+            if topic.first.body == other_post:
+                validate(topic.first, "C")
+                once("question-C")
+                for m in topic.replies:
+                    if m.body == other_reply:
+                        validate(m, "A")
+                        once("followup-A")
+        if machine == "A" and "GuestB" in c.discussions.names.values():
+            author = address("B")
             for m in c.logs.get(author, ()):
                 if m.invitation:
                     once("invite")

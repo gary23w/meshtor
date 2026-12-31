@@ -163,6 +163,10 @@ def launch(url):
     window.set_default_size(1010, 710)
     window.maximize()
     window.set_icon_name("agent-garrett")
+    import appearance
+    css = Gtk.CssProvider()
+    css.load_from_data(appearance.gtk_css(appearance.THEMES[appearance.read()]).encode())
+    Gtk.StyleContext.add_provider_for_screen(window.get_screen(), css, 700)
     frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
     window.add(frame)
     bar = Gtk.Box(spacing=12, margin=10)

@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -15,6 +16,40 @@ import vm_clipboard
 
 
 class Rendering(unittest.TestCase):
+    @unittest.skipUnless(hasattr(os, "posix_fadvise"), "Linux VM staging")
+    def test_staging_releases_only_private_media_and_keeps_last_partial_block(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source.iso"
+            with source.open("wb") as f:
+                f.seek(32 << 20)
+                f.write(b"tail")
+            hints = []
+
+            def advise(fd, start, size, flag):
+                self.assertFalse(os.path.samestat(os.fstat(fd), source.stat()))
+                self.assertEqual(flag, os.POSIX_FADV_DONTNEED)
+                hints.append((start, size))
+
+            with patch.object(os, "posix_fadvise", advise), live_pair.boot_media(source, stage=True) as copy:
+                self.assertEqual(copy.stat().st_mode & 0o777, 0o400)
+                self.assertEqual(copy.stat().st_size, source.stat().st_size)
+                self.assertEqual(hints, [(0, 32 << 20), (0, 32 << 20), (32 << 20, 4)])
+            self.assertFalse(copy.exists())
+            self.assertTrue(source.exists())
+
+    @unittest.skipUnless(hasattr(os, "posix_fadvise"), "Linux VM staging")
+    def test_media_checksum_still_required_if_cache_advice_fails(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(os, "posix_fadvise", side_effect=OSError):
+            source = Path(tmp) / "source.iso"
+            source.write_bytes(b"disc")
+            with live_pair.boot_media(source, stage=True) as copy:
+                self.assertEqual(copy.read_bytes(), b"disc")
+            with self.assertRaisesRegex(OSError, "verification"):
+                live_pair.stage_media(source, Path(tmp) / "bad.iso", expected="0" * 64)
+            with self.assertRaises(FileExistsError):
+                live_pair.stage_media(source, source)
+            self.assertEqual(source.read_bytes(), b"disc")
+
     @patch.dict(os.environ, {}, clear=True)
     @patch("rendering.os.access", return_value=True)
     @patch("rendering.subprocess.run")
@@ -193,13 +228,15 @@ class Rendering(unittest.TestCase):
                 cmd = live_pair.command("test.iso", 1, single=True, virgl=virgl, early_fences=enabled)
                 self.assertEqual(option in cmd, enabled and virgl)
 
-    def test_one_gib_guest(self):
+    def test_guest_memory_defaults_and_override(self):
         with patch("live_pair.os.cpu_count", return_value=8):
+            single = live_pair.command("sample.iso", 1, single=True)
+            self.assertEqual(single[single.index("-m")+1], "2048")
             one = live_pair.command("sample.iso", 1, single=True, memory_mib=1024)
             self.assertEqual(one[one.index("-m")+1], "1024")
             self.assertEqual(one[one.index("-smp")+1], "4")
             pair = live_pair.command("sample.iso", 1)
-            self.assertEqual(pair[pair.index("-m")+1], "3072")
+            self.assertEqual(pair[pair.index("-m")+1], "2048")
             self.assertEqual(pair[pair.index("-smp")+1], "3")
 
     def test_single_desktop_reads_live_media_off_the_display_thread(self):

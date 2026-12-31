@@ -184,12 +184,13 @@ def configure(root, disk, esp, boot, data, login, mode):
     # Clear stale firmware text before the standard cryptsetup prompt.
     write(root, "etc/initramfs-tools/scripts/init-premount/meshtor-banner", r"""#!/bin/sh
 if [ "$1" = prereqs ]; then exit 0; fi
-printf '\033[2J\033[H\033[1;36mMeshTor OS - Encrypted disk\033[0m\n\n' >/dev/console
+printf '\033[2J\033[H\033[1;32mMeshTor OS - Encrypted disk\033[0m\n\n' >/dev/console
 printf 'Enter your disk passphrase to start. US keyboard.\n\n' >/dev/console
 """, 0o755)
     cmdline = "noresume nohibernate systemd.gpt_auto=0" + {"1": "", "2": " meshtor.private", "3": " meshtor.offline"}[mode]
     write(root, "etc/default/grub",
           'GRUB_DISTRIBUTOR="MeshTor OS"\nGRUB_TIMEOUT=3\nGRUB_DISABLE_RECOVERY=true\n'
+          'GRUB_COLOR_NORMAL="light-gray/black"\nGRUB_COLOR_HIGHLIGHT="black/light-green"\n'
           'GRUB_DISABLE_OS_PROBER=true\nGRUB_CMDLINE_LINUX_DEFAULT="quiet"\n'
           f'GRUB_CMDLINE_LINUX="{cmdline}"\n')
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -273,7 +274,7 @@ def install(selected, key, login, mode):
 
 
 def wizard():
-    print("\033[2J\033[H\033[1;36mMeshTor OS - Encrypted installation\033[0m")
+    print("\033[2J\033[H\033[1;32mMeshTor OS - Encrypted installation\033[0m")
     print("Offline setup - US keyboard - Press Enter at disk selection to cancel.")
     print("This erases ONE ENTIRE DISK. Back up your files first. No dual boot.")
     print("Files, software and settings use LUKS2. Boot files stay readable.")

@@ -2,6 +2,76 @@
 
 [All guides](README.md) · [Released image and earlier tests](testing.md)
 
+## MeshTor OS 0.6.5 on 1 GiB
+
+**Neither renderer sustained 120 FPS in every rolling second.** The two GPU trials averaged 119.58 and 119.59 guest FPS. The host window showed about 118 updates per second while typing. Software rendering averaged 120.0 guest FPS but the window updated about 63 times per second. All 757 test keystrokes produced a visible change before the next key.
+
+| One-minute trial and frame log | Guest FPS | p95 / p99 frame | Longest | Slowest rolling second | Frames over 25 ms | Visible updates/s during typing |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [VirGL 1](rain-0.6.5/virgl-1.csv) | 119.58 | 9.90 / 12.16 ms | 34.92 ms | 96 | 5 | 118.1 |
+| [VirGL 2](rain-0.6.5/virgl-2.csv) | 119.59 | 9.85 / 11.68 ms | 23.32 ms | 97 | 0 | 118.4 |
+| [VirtIO 2D and llvmpipe](rain-0.6.5/software.csv) | 120.00 | 8.43 / 8.76 ms | 12.73 ms | 119 | 0 | 63.5 |
+
+Each run had a median of 120 completed swaps per fixed second. Both GPU trials slowed most in the first measured second. Four of the first trial's five frames over 25 ms occurred in the first 0.51 seconds. Its longest frame coincided with raising Home around 37 seconds.
+
+The 0.6.4 download had 57 frames over 25 ms, including 20 over 50 ms, in its one-minute GPU trial. The two new GPU trials had five and zero over 25 ms and none over 50 ms. The host had substantially more memory available during the newer trials, so these measurements cannot isolate the impact of a particular change.
+
+| Trial | Keys within 125 ms | Key p95 / worst | Settings tabs | Resolution menus | Guest memory available, minimum | Health checks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| VirGL 1 | 252/252 | 15.9 / 22.5 ms | 30/30 | 10/10 | 169 MiB | 121/121 |
+| VirGL 2 | 252/252 | 17.8 / 23.6 ms | 30/30 | 10/10 | 182 MiB | 121/121 |
+| VirtIO 2D | 253/253 | 19.9 / 22.6 ms | 30/30 | 10/10 | 164 MiB | 120/120 |
+
+### How to read these numbers
+
+We booted the [0.6.5 ISO](release-0.6.5.md) in one diskless KVM guest at a time under WSL, with four virtual CPUs, 1,024 MiB, no network adapter and a 1280 × 800 desktop. We sampled the host process list 64 times per run. We used the [mixed workload](../tests/harness_load.py) with Web, Mousepad, Terminal and the signed Agent Garrett 1.1.79 application in local mode. No AI model ran. Garrett pauses its animation when unfocused. Rain measured OpenGL swaps for one minute at 1220 × 591. The GPU used [patched QEMU](graphics.md#optional-qemu-experiment), VirGL, D3D12 and an RTX 5070.
+
+The [display probe](../tests/display_input.py) sampled changing pixels in the private X11 window during typing. We use the host's raw monotonic clock for the rate because its adjusted clock advanced about 32 seconds in 30.3 raw seconds. The key and click deadlines used the original adjusted clock. Neither measurement counts physical monitor refreshes. Windows had at least 7.5 GiB available during these samples. The host logged no WSL swap activity during the measured minutes.
+
+The second VirGL run and the 2D run passed the [Rain thresholds](graphics.md). The stricter check below requires at least 120 completions in every full sliding second and no interval over 8,334 microseconds. It returns a failure for all three recordings.
+
+```sh
+python3 tests/cadence.py --strict docs/rain-0.6.5/*.csv
+```
+
+
+## Application response
+
+We started one offline VirGL guest at a time from the same ISO. Each memory setting had three passes through the apps. The [window probe](../tests/app_latency.py) timed the first visible change after launch. For Web we also timed when the onion library heading first appeared. Launches shared the guest’s filesystem cache within a run.
+
+| Median of three launches, ms | 1 GiB | 2 GiB |
+| --- | ---: | ---: |
+| Web | 450.6 | 447.7 |
+| Onion library heading | 972.0 | 1,021.5 |
+| Chat | 208.2 | 185.6 |
+| Games | 125.5 | 125.9 |
+| Friends | 160.1 | 160.3 |
+| Files | 258.8 | 253.0 |
+| Tools | 129.2 | 128.5 |
+| Terminal | 156.2 | 155.3 |
+| Web address bar shortcut | 207.8 | 205.5 |
+| Editor | 239.9 | 251.9 |
+
+| Time to visible change, p95 in ms | Samples per guest | 1 GiB | 2 GiB |
+| --- | ---: | ---: | ---: |
+| Home navigation | 36 | 63.3 | 67.2 |
+| Onion library scrolling | 24 | 41.1 | 40.0 |
+| Filtering 1,000 local rows | 24 | 49.6 | 52.0 |
+| Scrolling 1,000 local rows | 24 | 31.1 | 52.3 |
+
+Both guests passed all checks. The [local test page](../tests/web_interaction.py) reached both window edges and changed half the rows on each edit. [All 276 timings](rain-0.6.5/app-times.csv) use the host's monotonic clock. During short checks it advanced about 6% faster than the raw clock. The table keeps the original times. Small differences between these runs do not establish an advantage for either memory setting.
+
+## First visits and peer discovery
+
+Two readers visited the Tor Project and Debian sites over live Tor. Four guests per build formed networks with one, two and three direct neighbors. The updated test build included the 0.6.5 networking work and preceded the final Chat integration. The transfer timings in the [earlier file sharing trial](ordinary-first-live.md) used a verified asset pack. Ordinary visits in this test used each reader’s own Tor connection.
+
+| Route | Completed before → after | Median time to readable text | Median time to finish |
+| --- | ---: | ---: | ---: |
+| HTTPS over Tor | 24/24 → 21/24 | 1.39 → 2.01 s | 6.31 → 8.69 s |
+| Onion service | 17/24 → 21/24 | 5.14 → 5.77 s | 10.72 → 12.51 s |
+
+All 24 updated onion visits reached readable text. Three HTTPS visits failed before a response, then succeeded on the next round. The separate Tor checks went from 12/12 to 11/12. WSL stopped accepting new commands for about nine minutes before the last stage. The first pair connected more slowly and two later guests reached their target peer counts more quickly. These trials show no general speed gain. See the [method, failures and traffic](route-performance.md), [visit records](route-visits.csv) and [discovery times](route-discovery.csv).
+
 ## Graphics on the 0.6.4 download
 
 **Rain averaged 114.7 FPS and missed the 120 FPS target.** During the minute, 53 of 57 intervals lasting at least 25 ms ended before Settings opened. The longest took 135.3 ms. The stalls clustered around 15–17 and 33–34 seconds.
@@ -19,6 +89,19 @@
 The [published ISO](release-0.6.4.md) ran in one 1 GiB guest using the GPU setup and mixed workload described below. The host recorded only one VM at each of 64 checks. The guest reported at least 196 MiB of available memory. Windows was short of memory and WSL briefly stopped accepting commands during the run. These measurements do not establish which part of the system caused the stalls. Guest swap rates do not measure the physical display.
 
 The [frame intervals](rain-0.6.4/published-gpu.csv) are rounded to microseconds. To recalculate, run `python3 tests/cadence.py docs/rain-0.6.4/published-gpu.csv`. The slowest full sliding second had fewer frames than any fixed second because the longest slowdown crossed a boundary.
+
+### Does more RAM prevent pauses?
+
+Eight follow-up trials used the 0.6.4 download, with one VM at a time and two one-minute mixed runs at each size. The workload combined Rain with Web, Mousepad, Agent Garrett, typing and Settings. All eight runs had a frame of at least 25 ms. Extra guest memory alone did not prevent pauses on this host.
+
+| Guest RAM | Mean FPS | Worst frame across both runs | Lowest available guest memory | Late key responses |
+| --- | ---: | ---: | ---: | ---: |
+| 1 GiB | 118.25 | 634.2 ms | 169 MiB | 10 of 504 |
+| 2 GiB | 119.15 | 166.7 ms | 1,097 MiB | 2 of 505 |
+| 4 GiB | 117.76 | 376.6 ms | 2,976 MiB | 2 of 505 |
+| 8 GiB | 119.32 | 157.6 ms | 6,985 MiB | 0 of 504 |
+
+Host load varied between trials. The longest frame in the second 1 GiB run took 53 ms. A single worst frame is a poor guide to the amount of RAM needed. [Measurements by memory size](rain-0.6.4/ram.csv)
 
 ## MeshTor OS 0.6.4 pre-release trials
 

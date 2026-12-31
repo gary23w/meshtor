@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=MeshTor Web
+Name=Web
 Comment=Browse private Internets, onion sites and HTTPS
-Icon=web-browser
+Icon=/usr/share/pixmaps/web-standard.png
 Exec=/usr/local/bin/web %u
 Terminal=false
 Categories=Network;WebBrowser;

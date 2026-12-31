@@ -76,11 +76,11 @@ def install_profiles(root, network):
     mode = {"1": "Global", "2": "Private", "3": "Local cable"}[network]
     # agetty renders the banner, then hands the terminal to ordinary login.
     (root / "etc/issue").write_text(
-        "\033[1;33m\n   [M]    MeshTor OS    LOCAL SIGN IN\033[0m\n"
+        "\033[1;32m\n   MeshTor OS    Sign in\033[0m\n"
         f"          Disk unlocked   |   {mode}\n\n"
         "   Enter your Linux username, then your login password.\n"
         "   First sign in as user. Passwords stay hidden as you type.\n\n"
-        "   Settings > Accounts    Manage local logins\n"
+        "   Accounts in Settings   Manage local logins\n"
         "   Power off              Lock the disk again\n\n")
 
 
@@ -114,7 +114,7 @@ def menu():
     if not INSTALLED.is_file():
         print("Use an encrypted installation to keep local accounts.")
         return
-    print("MeshTor OS · Accounts\n\nSigned in as", pwd.getpwuid(os.getuid()).pw_name)
+    print("Accounts\n\nSigned in as", pwd.getpwuid(os.getuid()).pw_name)
     print("Each account has a private home. Administrators can access all homes.")
     print("The disk passphrase and system software are shared.\n\n1  Change my login password")
     admin = administrator()

@@ -6,6 +6,45 @@ See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer test
 
 ## What we tested
 
+### Release 0.6.5 checks
+
+The combined image uses the verified 0.6.4 Debian filesystem as its base. We rebuilt the MeshTor binaries with the locked Rust dependencies, installed 56 additional Debian packages, applied the changed desktop files, regenerated icons and desktop profiles, and rebuilt the compressed filesystem and GRUB boot media. The package list has 831 entries. We checked the new source files against the SHA-256 values in Debian's authenticated indexes.
+
+- All 385 Rust tests and 280 Python tests passed. We ran the Python suite inside the assembled Debian tree on a private virtual display. Rain's shader coverage passed at all 17 offsets.
+- The offline browser preview passed at widths of 1280, 800, 360 and 320 pixels. It checked the active category underline, theme changes, local navigation and private pages without external requests. The site asset import and consent checks also passed.
+- We checked the embedded Agent Garrett 1.1.79 files against its signed Linux bundle and compared the kernel, initial RAM disk, boot menu and SquashFS read back from the ISO with the build inputs.
+- The [media test](../tests/web_media.py) uses short synthetic clips with silent audio tracks, a user gesture and a sandboxed, ephemeral WebKit view. Each clip must finish and display at least five distinct pictures. On the assembled filesystem, WebM, MP4 and fragmented MP4 displayed 13, 13 and 14 sampled pictures respectively. WebKit reported missing WebVTT encoding and the optional H.264 parser. Some subtitles or streams may fail. This check covers local decoding. Streaming services, DRM, audible output and Tor throughput were outside its scope.
+
+The 1 GiB VirGL guest booted the same ISO with networking disabled. All three clips also played to completion there, with 14 sampled pictures each. One initial QEMU screen capture request failed before the workload began on the accelerated display. We restarted that guest and ran the measured trials without QEMU screenshots. The independent X11 pixel observer remained active. The [measurements and raw frame logs](benchmarks.md#meshtor-os-065-on-1-gib) include the slow periods.
+
+#### Boot and desktop
+
+We booted the ISO under BIOS and UEFI. In a 1 GiB UEFI guest without a network adapter, the private session reached Home and four services were active. The installed Chat relay, Web, MeshTor service binary and desktop icon matched the build hashes. The guest reported the new libav package.
+
+In Web, we pasted and copied text using the address bar shortcuts and the toolbar buttons. For the button test, we replaced the clipboard contents after pasting, then confirmed that Copy restored the selected text. F10 opened the borderless Page button’s menu. Page rounding was off by default.
+
+We installed from the ISO to a blank 13 GiB virtual disk with 2.5 GiB of RAM and no network adapter. The installer finished and locked the disk. We removed the ISO, booted from the disk, entered the disk passphrase and signed in as `user` with a different password. The root filesystem was ext4 on `/dev/mapper/meshroot` inside a LUKS partition. Private mode persisted. The local portal ran as the signed-in user and returned HTTP 200. No system services reported failures.
+
+#### VM defaults and staging
+
+The standard Windows launcher booted the verified image with 2,048 MiB, four virtual CPUs and VirGL at 1280 × 800. The 1 GiB performance runs used an explicit memory setting. A separate staging test copied the 1,135,112,192-byte 0.6.4 ISO inside WSL, checked it against its published SHA-256 and measured zero resident pages of that private copy immediately afterward. Cache advice depends on host support. This test does not measure the Windows source file or the RAM needed during use.
+
+#### Three guests on the release image
+
+We checked the ISO checksum before and after the test. All three 896 MiB guests ran the release kernel, boot files and production applications with temporary test controls in RAM. We verified 19 files in each guest. The peers used a separate discovery group over live Tor.
+
+All three guests connected directly to each other. Ordinary chat and replies passed, and a separate observer saw signed second-hop messages. For the relay check, an external filter hid direct public messages between A and C from the receiving applications. All three physical links stayed up. The observers confirmed signed posts and replies through B in both directions. C discovered A’s public Internet through B, joined and verified the owner’s initial and updated content.
+
+With the filter removed, B sent a private invitation to A. Cancel, reopen, rejection of a wrong passphrase, successful join, private room code delivery and two-way chat passed. C received no private messages or invitation codes. A and C both saw B’s public listing. C joined and verified B’s page.
+
+We switched to 1024 × 768 at 60 Hz, rolled back to 1280 × 800 at 120 Hz and restored the graphics settings. Changing volume, muting, unmuting and test playback worked. Both channels in the captured WAV contained a signal. The test did not cover physical speakers, microphones or multiple monitors.
+
+#### Earlier test with a chain of peers
+
+The Chat integration test used three 896 MiB development guests over live Tor. Test-only limits formed an A–B–C chain without a direct Global A–C link. Both endpoints posted and replied through B without duplicate lines. C discovered A's listed Internet and joined it separately, then verified the owner's initial and updated pages. B sent a private room invitation only to A. Cancel, retry, rejection of a wrong passphrase, successful join and two-way private chat passed. C received no private invitation, message or code.
+
+The network run used the development overlay with the new relay and transport. Presentation changes came later. The distribution contains no test topology limits. A separate [simulation](../tests/public_mesh_scale.py) checks forwarding budgets on ideal graphs. It does not predict live network size or delivery rates.
+
 ### Release 0.6.4 checks
 
 - All 381 Rust tests and 254 Python tests passed. Browser interactions passed at 1280 × 800, 800 × 540, 360 × 740 and 320 × 568. The shader coverage check passed at all 17 offsets.

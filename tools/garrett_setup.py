@@ -64,6 +64,6 @@ if __name__ == "__main__":
     elif (len(sys.argv) == 1 and os.geteuid() == 0 and Path("/etc/meshtor-installed").is_file()
           and Path("/opt/agent-garrett/release.sha256").is_file() and LIB.is_dir()):
         enable(Path(sys.argv[0]), LIB)
-        print("Garrett upgrades enabled. Reopen MeshTor Web to use the download page button.")
+        print("Garrett upgrades enabled. Reopen Web to use the download page button.")
     else:
         raise SystemExit("One-time setup is for owners of installed MeshTor OS 0.6.0 systems.")

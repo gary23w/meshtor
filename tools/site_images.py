@@ -41,13 +41,32 @@ def build(origin, paths, public_path="/"):
         if kind != "css":
             name = f"--meshtor-{kind}-{webassets.digest(blob)}"
             styles.append(f'.tile{i} {{ background-image: var({name}, url("{public_path}{path.name}")); }}')
+    return artifacts(root, blobs, "".join(rule + "\n" for rule in styles))
+
+
+def artifacts(root, blobs, css):
     token = webassets.token(root, blobs)
     header = webassets.header_name(token) + ": " + token
     bundle = dict(format="meshtor-site-1", origin=root, token=token,
                   files=[base64.b64encode(blob).decode("ascii") for blob in blobs])
     return {"site.mtpack": json.dumps(bundle, separators=(",", ":")) + "\n",
-            "meshtor.css": "".join(rule+"\n" for rule in styles),
+            "meshtor.css": css,
             "meshtor.headers": header + "\n"}
+
+
+def sites(origin, paths, public_path, mirrors):
+    """Use one input snapshot. Every mirror must approve its own token."""
+    if len(mirrors) > 8:
+        raise ValueError("Choose at most eight mirrors.")
+    roots = [webassets.origin(name) for name in [origin, *mirrors]]
+    if len(set(roots)) != len(roots):
+        raise ValueError("Choose distinct site origins.")
+    main = build(roots[0], paths, public_path)
+    yield ".", roots[0], main
+    if mirrors:
+        blobs = webassets.decode(json.loads(main["site.mtpack"])["files"])
+        for n, root in enumerate(roots[1:], 1):
+            yield f"mirror-{n}", root, artifacts(root, blobs, main["meshtor.css"])
 
 
 def write_outputs(directory, files, check, inputs=()):
@@ -80,18 +99,25 @@ def main():
     parser.add_argument("origin", help="HTTPS or v3 onion origin with no path")
     parser.add_argument("files", nargs="+", type=Path, help="Public PNG, JPEG, WebP, static AVIF or restricted CSS in order")
     parser.add_argument("--public-path", default="/", help="Directory used by ordinary image fallbacks")
+    parser.add_argument("--mirror", action="append", default=[], metavar="ORIGIN",
+                        help="Additional public HTTPS or v3 onion origin with the same files (repeatable)")
     parser.add_argument("--output", type=Path, help="Write site.mtpack, meshtor.css and meshtor.headers here")
     parser.add_argument("--check", action="store_true", help="Verify the three outputs without writing")
     args = parser.parse_args()
-    if args.check and not args.output:
-        parser.error("--check requires --output")
+    if (args.check or args.mirror) and not args.output:
+        parser.error("--check and --mirror require --output")
     try:
-        files = build(args.origin, args.files, args.public_path)
-        if args.output:
-            write_outputs(args.output, files, args.check, args.files)
+        for name, root, files in sites(args.origin, args.files, args.public_path, args.mirror):
+            if args.output:
+                directory = args.output / name
+                if name != "." and directory.is_symlink():
+                    raise ValueError("Use a real directory for mirror output.")
+                write_outputs(directory, files, args.check, args.files)
+            if args.mirror:
+                print(f"{name}  {root}")
+            print(files["meshtor.headers"] + "\n" + files["meshtor.css"], end="")
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
-    print(files["meshtor.headers"] + "\n" + files["meshtor.css"], end="")
 
 
 if __name__ == "__main__":

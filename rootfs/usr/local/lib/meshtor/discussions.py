@@ -21,6 +21,7 @@ class Message:
     invitation: str = ""
     listing: str = ""
     stamp: str = field(default_factory=lambda: time.strftime("%H:%M"))
+    relayed: bool = False
 
 
 @dataclass
@@ -40,39 +41,55 @@ def line(body, handle="", topic=""):
     return prefix + (f"Re [{topic}] " if topic else "") + body
 
 
+def post_id(address, body):
+    return hashlib.sha256((address + "\n" + body).encode()).hexdigest()[:16]
+
+
+def parent_id(body):
+    byline = BYLINE.fullmatch(body)
+    reply = REPLY.fullmatch(byline[2] if byline else body)
+    return reply[1] if reply else ""
+
+
 class Discussions:
     def __init__(self):
         self.topics = OrderedDict()
         self.names = OrderedDict()
         self.serial = 0
 
-    def receive(self, address, body, mine=False):
-        # Match the same post on adjacent peers without announcing an index,
-        # requesting older messages or relaying somebody else's text.
-        key = hashlib.sha256((address + "\n" + body).encode()).hexdigest()[:16]
+    def receive(self, address, body, mine=False, relay_id=""):
+        # A relayed sender is a signing-key fingerprint, never a DM address.
+        key = relay_id or post_id(address, body)
         author = "You" if mine else address[2:12]
         byline = BYLINE.fullmatch(body)
         if byline:
             name, body = byline.groups()
-            if not mine:
+            if not mine and not relay_id:
                 self.names[address] = name
                 self.names.move_to_end(address)
                 if len(self.names) > 256:
                     self.names.popitem(last=False)
+            if not mine:
                 author = name + "  ·  " + author
+        if relay_id:
+            author += "  ·  via mesh"
         reply = REPLY.fullmatch(body)
         if reply:
             key, body = reply.groups()
         listing = LISTING.fullmatch(body)
-        message = Message(author, listing[2] if listing else body, "" if mine else address,
-                          key, listing=listing[1] if listing else "")
+        message = Message(author, listing[2] if listing else body, "" if mine or relay_id else address,
+                          key, listing=listing[1] if listing else "", relayed=bool(relay_id))
         self.serial += 1
         if key in self.topics:
-            self.topics[key].replies.append(message)
+            existing = self.topics[key]
+            if not reply and existing.first.author == "MeshTor":
+                existing.first = message
+            else:
+                existing.replies.append(message)
         else:
             if reply:
                 # A reply can arrive without its parent on a partial mesh.
-                topic = Topic(Message("MeshTor", "Earlier post unavailable on this link.", topic=key))
+                topic = Topic(Message("MeshTor", "Earlier post hasn’t arrived.", topic=key))
                 topic.replies.append(message)
             else:
                 topic = Topic(message)

@@ -37,7 +37,7 @@ def main():
       section {padding:12px 90px;height:48px;box-sizing:border-box;border-bottom:1px solid #385361}
       strong {display:inline-block;min-width:180px;color:#71f0d6}
     </style>
-    <header>MeshTor Web · Offline list test<input aria-label="Filter" placeholder="Filter 1,000 entries"></header>
+    <header>Web · Offline list test<input aria-label="Filter" placeholder="Filter 1,000 entries"></header>
     <main></main>
     <script>
       const main = document.querySelector('main'), filter = document.querySelector('input');

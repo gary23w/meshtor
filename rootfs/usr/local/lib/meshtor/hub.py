@@ -13,6 +13,7 @@ import editions
 import library
 import networks
 import pages
+import public_mesh
 from pages import Problem, require, wire
 
 CONTROL = "/run/meshtor/control"
@@ -25,6 +26,7 @@ class Stream:
         self.buffer = b""
         self.peers = set()
         self.capable = set()
+        self.relays = set()
         self.ready = False
         try:
             self.sock.settimeout(1)
@@ -51,7 +53,8 @@ class Stream:
             elif fields[0] == "PEERS":
                 pairs = [item.partition(":") for item in fields[1].split()]
                 self.peers = {peer for peer, _, _ in pairs}
-                self.capable = {peer for peer, _, flag in pairs if flag == "1"}
+                self.capable = {peer for peer, _, flag in pairs if flag in ("1", "2")}
+                self.relays = {peer for peer, _, flag in pairs if flag == "2"}
             elif fields[0] == "IN":
                 yield fields[1:]
             elif fields[0] in ("PRIVATE", "INVALID"):
@@ -83,6 +86,7 @@ class Hub:
         self.records.setdefault("global", {})
         self.active = "global"
         self.ads = {}
+        self.relay = public_mesh.Relay()
         self.forwarded = {}
         self.next_forward = self.next_share = 0
         self.zone = self.public = self.room = self.current_zone = self.view = None
@@ -158,18 +162,19 @@ class Hub:
         self.retry = self.last_ad = 0
         self.routes()
 
+    def remember_listing(self, key, ad):
+        if key in self.records or (key not in self.ads and len(self.ads) >= 96):
+            return
+        old = self.ads.get(key)
+        if not old or (ad["expires"], not ad["via"]) > (old["expires"], not old.get("via")):
+            self.ads[key] = ad
+
     def receive_listing(self, payload, wall, now):
-        # Only an owner-signed opt-in may ride one more link. The normal
-        # listing signature is never valid in this domain, even if rewrapped.
+        # Preserve the original limit for older, one-extra-link permissions.
         wider = payload.startswith(("share1 ", "via1 "))
         raw = payload.split(" ", 1)[1] if wider else payload
         key, ad = pages.read_listing(raw, wall, wider=wider)
-        if key in self.records or (key not in self.ads and len(self.ads) >= 96):
-            return
-        via = payload.startswith("via1 ")
-        old = self.ads.get(key)
-        if not old or (not via, ad["expires"]) > (not old.get("via"), old["expires"]):
-            self.ads[key] = dict(ad, via=via)
+        self.remember_listing(key, dict(ad, via=payload.startswith("via1 ")))
         if (payload.startswith("share1 ") and len(self.public.peers) > 1
                 and now >= self.next_forward and key not in self.forwarded and len(self.forwarded) < 32):
             self.next_forward = now + 2
@@ -188,7 +193,15 @@ class Hub:
         old = self.public.peers
         enabled = self.active == "global" and self.web()
         for peer, direct, payload in self.public.lines():
-            if direct == "1" and enabled:
+            if direct == "2":
+                with suppress(*BAD_DATA):
+                    self.relay.publish(self.public, peer, payload, wall, now)
+            elif direct == "1" and payload.startswith(public_mesh.PREFIX):
+                with suppress(*BAD_DATA):
+                    result = self.relay.receive(self.public, peer, payload, wall, now)
+                    if result:
+                        self.remember_listing(*result)
+            elif direct == "1" and enabled:
                 with suppress(*BAD_DATA):
                     self.board.receive_public(self.public, peer, payload, now)
             elif direct == "0":
@@ -199,6 +212,8 @@ class Hub:
         if self.owner and self.record["listed"] and self.room and self.room.ready and self.public.peers:
             if self.public.peers - old or now - self.last_ad >= 22:
                 self.public.post("*", pages.listing(self.record, wall))
+                if self.record.get("mesh"):
+                    self.relay.advertise(self.public, self.record, wall, now)
                 self.last_ad = now
 
     def connect(self):
@@ -321,7 +336,8 @@ class Hub:
                         for k, a in self.ads.items()
                         if k not in self.records and a["expires"] > time.time()]
             return dict(mode=self.mode, active=self.active, generation=self.generation,
-                        listed=self.record.get("listed", False), records=owned, directory=listings)
+                        listed=self.record.get("listed", False), mesh=self.record.get("mesh", False),
+                        records=owned, directory=listings)
 
     def state(self):
         with self.lock:
@@ -333,6 +349,7 @@ class Hub:
                         alias=self.record.get("alias", ""), saved=self.active in self.saved,
                         start=start if doc and start in doc["pages"] else pages.HOME,
                         generation=self.generation, listed=self.record.get("listed", False),
+                        mesh=directory["mesh"],
                         locked=self.active != "global" and pages.details(self.record["token"])["locked"],
                         web=self.web(), doc=doc, storage=self.storage, warning=self.warning,
                         connected=bool(self.zone), ready=bool(self.room and self.room.ready),
@@ -432,6 +449,8 @@ class Hub:
                     if action == "edit":
                         doc.update(title=data["title"], intro=data["intro"], color=data["color"])
                         record.update(name=doc["title"], listed=self.mode == "global" and data.get("listed") is True)
+                        record["mesh"] = record["listed"] and (not self.record["listed"]
+                            or self.record.get("mesh", False) or data.get("mesh") is True)
                         self.last_ad = 0
                     elif action == "remove":
                         del doc["pages"][data["name"]]

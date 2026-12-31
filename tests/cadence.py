@@ -55,12 +55,17 @@ def analyse(intervals, hz=120):
         "max_ms": ordered[-1] / 1000,
         "max_end_us": ends[intervals.index(ordered[-1]) + 1],
         "over_1_5_periods": sum(2 * us * hz > 3 * SECOND for us in intervals),
+        "over_2_periods": sum(us * hz > 2 * SECOND for us in intervals),
+        "over_25_ms": sum(us > 25_000 for us in intervals),
         "aligned_median": median(aligned),
         "aligned_min": min(aligned),
         "seconds_at_target": sum(count >= hz for count in aligned),
         "full_seconds": len(aligned),
         "rolling_min": fewest,
         "rolling_start_us": start,
+        # The log rounds intervals to whole microseconds. An ideal 120 Hz
+        # stream has both 8333 and 8334 samples. Keep the last partial second.
+        "strict_pass": fewest >= hz and ordered[-1] <= ceil(SECOND / hz),
     }
 
 
@@ -68,5 +73,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path, nargs="+")
     parser.add_argument("--hz", type=int, default=120, choices=(120, 200))
+    parser.add_argument("--strict", action="store_true",
+                        help="Require every rolling second and each measured frame to meet the target")
     args = parser.parse_args()
-    print(json.dumps({str(p): analyse(read(p), args.hz) for p in args.log}, indent=2))
+    reports = {str(p): analyse(read(p), args.hz) for p in args.log}
+    print(json.dumps(reports, indent=2))
+    if args.strict and not all(r["strict_pass"] for r in reports.values()):
+        raise SystemExit(1)

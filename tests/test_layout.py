@@ -28,6 +28,13 @@ class Layout(unittest.TestCase):
             for theme in layout.THEMES.values():
                 rc, bar = layout.profile(root, theme)
                 self.assertIn("<name>Browse</name>", rc.read_text())
+                folder = root / "usr/share/themes" / theme.system_name
+                self.assertIn(f"window.active.title.bg.color: {theme.raised}",
+                              (folder / "openbox-3/themerc").read_text())
+                self.assertIn(f"color:{theme.accent}", (folder / "gtk-3.0/gtk-dark.css").read_text())
+                for name, (_, icon) in layout.PIN_ICONS.items():
+                    launcher = root / "usr/local/share/meshtor" / f"{theme.variant}-{name}.desktop"
+                    self.assertIn(f"Icon={theme.app_icon(icon)}", launcher.read_text())
                 pin = next(line.split(" = ")[1] for line in bar.read_text().splitlines()
                            if line.startswith("launcher_item_app = "))
                 self.assertIn(f"Icon={theme.icon}\n", (root / pin.lstrip("/")).read_text())

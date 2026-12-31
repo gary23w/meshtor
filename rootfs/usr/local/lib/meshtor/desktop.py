@@ -1,5 +1,5 @@
-"""MeshTor workspace. Native GTK controls, one drawing area for decoration."""
-import math
+"""Home, app search and desktop settings."""
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -13,6 +13,7 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
 import accounts
 import appearance
+import wallpaper
 from layout import DESKS
 from workbench import PACKS, TEMPLATES, Indicator, create_project, digest, installed_packs
 
@@ -24,13 +25,37 @@ OFFLINE = "meshtor.offline" in BOOT
 PRIVATE = "meshtor.private" in BOOT
 OWNER = accounts.administrator() if INSTALLED else "meshtor.owner" in BOOT
 ORBIT = ["/usr/bin/python3", "-I", "/usr/local/lib/meshtor/orbit.py"]
-NAV = (("Home", "go-home-symbolic"), ("Applications", "view-grid-symbolic"),
-       ("Studio", "applications-engineering-symbolic"), ("Software", "system-software-install-symbolic"),
-       ("Privacy", "security-high-symbolic"), ("Shortcuts", "input-keyboard-symbolic"),
-       ("Settings", "preferences-system-symbolic"))
+NAV = (("Home", "loom-home-symbolic"), ("Applications", "loom-apps-symbolic"),
+       ("Studio", "loom-studio-symbolic"), ("Software", "loom-software-symbolic"),
+       ("Privacy", "loom-privacy-symbolic"), ("Shortcuts", "loom-keys-symbolic"),
+       ("Settings", "loom-settings-symbolic"))
 DEVICES = (("Display", "video-display-symbolic", "resolution screen refresh rate monitor"),
            ("Graphics", "applications-graphics-symbolic", "gpu acceleration rendering buffering"),
            ("Sound", "audio-volume-high-symbolic", "volume mute audio speakers microphone"))
+
+
+# Match the shipped utilities to the small, single-colour drawings in Home.
+# Other desktop entries keep their icon themes and launch actions.
+APP_GLYPHS = {
+    "atril": "book", "pcmanfm-desktop-pref": "screen", "galculator": "calc",
+    "geany": "editor", "htop": "load", "jstest-gtk": "games", "org.xfce.mousepad": "text",
+    "nvim": "code", "org.xfce.ristretto": "photo", "org.xfce.mousepad-settings": "settings",
+    "tint2conf": "panel", "debian-uxterm": "terminal", "debian-xterm": "terminal",
+    "org.pulseaudio.pavucontrol": "sound", "xarchiver": "archive", "xfce4-terminal-settings": "tools",
+}
+
+
+def app_glyph(app):
+    stem = (app.get_id() or "").removesuffix(".desktop")
+    if stem in APP_GLYPHS:
+        return "loom-" + APP_GLYPHS[stem] + "-symbolic"
+    icon = app.get_icon()
+    if isinstance(icon, Gio.ThemedIcon):
+        theme = Gtk.IconTheme.get_default()
+        for name in icon.get_names():
+            if theme.has_icon(name):
+                return name
+    return "loom-apps-symbolic"
 
 
 def row(space=9):
@@ -64,7 +89,7 @@ def label(title, css="muted", wrap=False):
 def glyph(name, size=18):
     theme = Gtk.IconTheme.get_default()
     if not theme.has_icon(name):
-        name = "go-next-symbolic"
+        name = "application-x-executable-symbolic"
     icon = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.BUTTON)
     icon.set_pixel_size(size)
     return icon
@@ -134,74 +159,47 @@ class AppResults:
         self.count = i + 1
 
 
-def mesh(area, cr, accent, garrett=False):
-    """Rasterize once per widget size and colour, even while typing."""
+def weave(area, cr, palette):
+    """Two bundles of cut threads. Cache the small drawing between exposes."""
     import cairo
     w, h = area.get_allocated_width(), area.get_allocated_height()
-    if w < 1 or h < 1:
+    if min(w, h) < 2:
         return
-    if w*h > 2_000_000:
-        draw_mesh(cr, accent, w, h, garrett)
-        return
-    key = (w, h, accent, garrett)
-    if getattr(area, "_mesh_key", None) != key:
+    key = w, h, palette
+    if getattr(area, "_weave_key", None) != key:
         surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
-        draw_mesh(cairo.Context(surface), accent, w, h, garrett)
-        area._mesh_pixels, area._mesh_key = surface, key
-    cr.set_source_surface(area._mesh_pixels, 0, 0)
+        pen = cairo.Context(surface)
+        pen.scale(w / 336, h / 118)
+        pen.set_line_cap(cairo.LINE_CAP_ROUND)
+
+        def ink(hex_color):
+            color = Gdk.RGBA()
+            color.parse(hex_color)
+            pen.set_source_rgb(color.red, color.green, color.blue)
+
+        # Parallel strands separate at each bend as each cable passes over the other.
+        for dye, x in ((palette.secondary, 124), (palette.accent, 12)):
+            for i in range(8):
+                step = i * 4
+                pen.move_to(x + i * 3, 70 + step)
+                pen.line_to(x + 24 + i * 2, 70 + step)
+                pen.curve_to(x + 58 + i * 2, 70 + step, x + 64 + i * 2, 18 + step, x + 98 + i * 2, 18 + step)
+                pen.curve_to(x + 132 + i * 2, 18 + step, x + 128 + i * 2, 70 + step, x + 160 + i * 2, 70 + step)
+                pen.line_to(x + 180 + i * 3, 70 + step)
+                ink(palette.bg)
+                pen.set_line_width(4.5)
+                pen.stroke_preserve()
+                ink(dye)
+                pen.set_line_width(1.7)
+                pen.stroke()
+        area._weave_pixels, area._weave_key = surface, key
+    cr.set_source_surface(area._weave_pixels, 0, 0)
     cr.paint()
-
-
-def draw_mesh(cr, accent, w, h, garrett):
-    color = Gdk.RGBA()
-    color.parse(accent)
-    def ink(alpha):
-        cr.set_source_rgba(color.red, color.green, color.blue, alpha * (.68 if garrett else 1))
-    cr.set_line_width(1)
-    for x in range(0, w, 16):
-        for y in range(10, h, 16):
-            cr.rectangle(x, y, 1, 1)
-    ink(.22)
-    cr.fill()
-    # perspective grid folded around two peaks
-    def point(i, j):
-        x = i / 32
-        y = j / 17
-        rise = (.58 * math.exp(-((x - .57 + y*.18) ** 2 * 54 + (y-.42)**2*10))
-                + .30 * math.exp(-((x - .83) ** 2 * 64 + (y-.72)**2*9)))
-        return w * (x + y*(x-.52)*.36), h * (.41 + y*.53 - rise + .045*math.cos(14*x+4*y))
-    for j in range(17):
-        for i in range(32):
-            cr.move_to(*point(i, j))
-            for p in ((i+1, j), (i+1, j+1), (i, j+1)):
-                cr.line_to(*point(*p))
-            cr.close_path()
-            cr.set_source_rgba(.05, .05, .05, .74)
-            cr.fill_preserve()
-            ink(min(1, i/9) * (.35 + .43*math.exp(-((i-16)**2/40 + (j-8)**2/26))))
-            cr.stroke()
-    for p in ((15, 7), (26, 12), (6, 15)):
-        x, y = point(*p)
-        for radius, alpha in ((10, .14), (4, .4), (2.5, 1)):
-            ink(alpha)
-            cr.arc(x, y, radius, 0, 2*math.pi)
-            cr.fill()
-    if garrett:
-        # Reuse the outlined silhouette already bundled for the taskbar.
-        icons = Gtk.IconTheme.get_default()
-        if icons.has_icon("agent-garrett"):
-            size = min(w, h, 256)
-            mark = icons.load_icon("agent-garrett", size, Gtk.IconLookupFlags.FORCE_SIZE)
-            mono = mark.copy()
-            mark.saturate_and_pixelate(mono, 0, False)
-            Gdk.cairo_set_source_pixbuf(cr, mono, round((w - size) * .80), h - size + 5)
-            cr.paint()
-    return False
 
 
 class Desktop:
     def __init__(self, session_renderer=None):
-        self.window = Gtk.Window(title="MeshTor")
+        self.window = Gtk.Window(title="Home")
         self.window.set_role("MeshHome")
         self.window.stick()
         self.window.set_decorated(False)
@@ -226,14 +224,14 @@ class Desktop:
         self.css = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_screen(screen, self.css, 700)
         self.apply(appearance.read())
-        frame = row(0)
+        frame = style(row(0), "shell")
         self.window.add(frame)
         self.rail = rail = pack(frame, style(column(3), "rail"))
         rail.set_size_request(149 if self.compact else 182, -1)
         brand = pack(rail, style(row(8), "brand"))
         self.logo = pack(brand, Gtk.Image())
         self.icon()
-        pack(brand, label("MESHTOR", "brandname"), True)
+        pack(brand, label("MeshTor", "brandname"), True)
         self.nav = {}
         for name, icon in NAV:
             self.nav[name] = pack(rail, button(name, lambda n=name: self.go(n), icon, "nav"))
@@ -249,7 +247,7 @@ class Desktop:
         self.location.set_size_request(102 if self.compact else 150, -1)
         self.search = pack(bar, Gtk.SearchEntry(), True)
         self.search.set_width_chars(13)
-        self.search.set_placeholder_text("Search apps")
+        self.search.set_placeholder_text("Search apps    Ctrl+K")
         self.search.get_accessible().set_name("Search applications")
         self.search.connect("changed", self.filter)
         self.search_pending = self.batch = None
@@ -271,9 +269,10 @@ class Desktop:
         self.content = None
         self.scroll.get_child().set_focus_vadjustment(self.scroll.get_vadjustment())
         self.status = pack(main, style(row(10), "footer"))
-        pack(self.status, label("ENCRYPTED DISK   ·   UNLOCKED" if INSTALLED else
-                                "OWNER   ·   LIVE" if OWNER else "LIVE SESSION", "key"), True)
-        self.indicator = pack(self.status, label("Starting", "muted"))
+        pack(self.status, label("Encrypted disk · Unlocked" if INSTALLED else
+                                "Live session · Owner" if OWNER else "Live session", "key"), True)
+        self.indicator = pack(self.status, label("Starting", "fine"))
+        self.indicator.set_no_show_all(True)
         self.apps = None
         self.monitor = Gio.AppInfoMonitor.get()
         self.monitor.connect("changed", self.refresh)
@@ -287,6 +286,8 @@ class Desktop:
 
     def resolution(self, screen):
         # Keep in-progress forms, verification jobs and selections intact.
+        self.pool.submit(wallpaper.apply, appearance.THEMES[self.theme],
+                         (screen.get_width(), screen.get_height()))
         self.width = min(1030, screen.get_width() - 18)
         self.height = min(697, screen.get_height() - 60)
         self.compact = self.width < 900 or self.height < 600
@@ -312,60 +313,59 @@ class Desktop:
             self.cached.clear()
         large, contrast = self.prefs
         palette = appearance.THEMES[name]
+        os.environ["GTK_THEME"] = palette.system_name + ":dark"
+        if contrast:
+            palette = palette._replace(bg="#000000", panel="#080808", raised="#151515", edge="#f6f6f6",
+                                       accent="#ffe151", secondary="#ffffff", text="#ffffff", muted="#ffffff")
+        self.palette = palette
         bg, panel, raised, edge = palette.bg, palette.panel, palette.raised, palette.edge
         accent, fg, soft = palette.accent, palette.text, palette.muted
-        if contrast:
-            bg, panel, raised, edge = "#000000", "#080808", "#151515", "#f6f6f6"
-            accent, fg, soft = "#ffe151", "#ffffff", "#ffffff"
-        self.accent = accent
         size = (15 if self.compact else 17) if large else (12 if self.compact else 14)
-        pad = 7 if self.compact else 11
+        pad = 6 if self.compact else 10
         font = palette.heading
         if hasattr(self, "rail"):
             self.rail.set_size_request((170 if self.compact else 210) if large else
                                        (149 if self.compact else 182), -1)
-        self.css.load_from_data(f"""
-        button, entry {{transition:none;}}
-        window, viewport {{background:{bg};color:{fg};}}
+        self.css.load_from_data((appearance.gtk_css(palette) + f"""
         * {{font: {size}px 'DejaVu Sans'; text-shadow:none;}}
+        .shell {{border:1px solid {edge};}}
         .rail {{background:{panel}; padding:{pad}px; border-right:1px solid {edge};}}
-        .brand {{padding:10px 3px 19px;}}
-        .brandname {{font:bold {14 if self.compact else 17}px '{font}'; color:{fg};letter-spacing:1px;}}
-        .top {{padding:{pad+5}px {pad*2}px;}}
-        entry {{background:{panel};color:{fg};border:1px solid {edge};border-radius:7px;min-height:32px;}}
-        entry:focus {{border-color:{accent};box-shadow:none;}}
-        entry selection, checkbutton check:checked {{background:{accent};color:{bg};border-color:{accent};}}
+        .brand {{padding:7px 6px 16px;}}
+        .brandname {{font:bold {16 if self.compact else 19}px '{font}';color:{fg};}}
+        .top {{padding:{pad+4}px {pad*2}px;}}
+        entry {{min-height:30px;padding:3px 10px;}}
         checkbutton {{color:{fg};}}
-        .footer {{padding:10px 22px;border-top:1px solid {edge};}}
-        button {{background:{panel};color:{fg};border:1px solid {edge};padding:{pad}px;
-                 border-radius:7px; box-shadow:none; transition:none;}}
-        button.nav {{border-color:transparent; background:transparent;color:{soft};
-                     padding:{max(3, min(pad, (self.height - 400) // 24))}px {pad}px;}}
-        .binding {{padding:6px 11px; background:{panel};border-radius:6px;}}
-        .keycap {{font:bold {max(11, size-1)}px 'DejaVu Sans';color:{fg};
-                  background:{raised};border:1px solid {edge};border-bottom-width:2px;
-                  padding:3px 7px;border-radius:5px;}}
-        button.nav.active {{color:{accent};background:{raised};border-color:{edge};}}
+        .footer {{padding:9px 22px;border-top:1px solid {edge};background:{panel};}}
+        button {{padding:{pad}px;}}
+        button.nav {{border:0;border-left:2px solid transparent;background:transparent;color:{soft};
+                     padding:{max(3,min(pad,(self.height-400)//24))}px {pad}px;}}
+        button.nav.active {{color:{accent};background:{raised};border-left-color:{accent};}}
         button.nav.active label {{font-weight:bold;}}
-        button.action image, .key, button.tile image {{color:{accent};}}
+        button.action image, button.desk image, .key {{color:{accent};}}
         .muted {{color:{soft};}}
-        button:hover {{color:{fg}; background:{raised};border-color:{accent};}}
-        button:active {{background:{edge};}}
-        button:focus, checkbutton:focus {{outline:2px solid {accent};outline-offset:-3px;}}
-        .hero {{background:{panel};border:1px solid {edge}; border-radius:10px;}}
-        .heading {{font:bold {size+6}px '{font}';color:{fg};}}
-        .title {{font:bold {size+(10 if self.compact else 18)}px '{font}';color:{fg};}}
-        .key {{font:bold {max(11,size-2)}px 'DejaVu Sans';letter-spacing:1px;}}
+        button.nav:hover, button.desk:hover, button.shortcut:hover {{background:{raised};color:{fg};}}
+        button:active {{background:{raised};}}
+        .binding, .hero {{background:{panel};border-bottom:1px solid {edge};}}
+        .binding {{padding:6px 11px;}}
+        .keytag, .number {{font:{max(11,size-1)}px 'DejaVu Sans Mono';color:{palette.secondary};}}
+        .keytag {{background:{raised};border:1px solid {edge};padding:3px 7px;}}
+        .heading {{font:bold {size+5}px '{font}';color:{fg};}}
+        .title {{font:bold {size+(11 if self.compact else 17)}px '{font}';color:{fg};}}
+        .waiting {{color:{palette.caution};}}
+        .key {{font:bold {max(11,size-2)}px 'DejaVu Sans Mono';letter-spacing:1px;}}
         .block {{font:bold {size+1}px 'DejaVu Sans';color:{fg};}}
         .fine {{font:{max(11,size-1)}px 'DejaVu Sans';color:{soft};}}
         button.primary {{background:{accent};border-color:{accent};color:{bg};}}
         button.primary:focus {{outline-color:#101010;}}
         button.primary:hover {{background:{soft if accent == fg else fg};}}
         button.primary label {{font-weight:bold;}}
-        button.tile {{padding:{pad+2}px;}}
-        button.desk {{padding:7px {pad}px; background:{panel}; border-radius:6px;}}
-        button.desk:hover {{background:{raised};border-color:{accent};}}
-        button.desk image {{color:{accent};}}
+        .network {{border-top:1px solid {edge};border-bottom:1px solid {edge};}}
+        button.shortcut, button.tile {{border:0;border-bottom:1px solid {edge};border-radius:0;
+                                      background:transparent;padding:{pad if self.compact else pad+4}px {pad}px;}}
+        button.shortcut image {{color:{accent};}}
+        button.shortcut:focus, button.tile:hover {{background:{panel};}}
+        button.shortcut:focus {{outline-width:1px;outline-offset:-1px;}}
+        button.desk {{padding:6px {pad}px;}}
         .devices .hero {{padding:{pad+4}px;}}
         .devices treeview.view {{background:{bg};color:{fg};}}
         .devices treeview.view:hover {{background:{raised};}}
@@ -375,11 +375,11 @@ class Desktop:
         .devices switch slider {{background:{fg};}}
         .devices switch:checked slider {{background:{panel};}}
         .devices scale {{padding:10px;}}
-        .devices scale trough, .devices scale highlight {{min-height:6px;border:0;border-radius:6px;padding:0;}}
+        .devices scale trough, .devices scale highlight {{min-height:6px;border:0;border-radius:2px;padding:0;}}
         .devices scale trough {{background:{edge};}}
         .devices scale slider {{background:{fg};border:1px solid {bg};min-width:18px;min-height:18px;margin:-7px;}}
         .devices switch:focus, .devices scale:focus {{outline:2px solid {accent};}}
-        """.encode())
+        """).encode())
         if hasattr(self, "logo"):
             self.icon()
             self.window.queue_draw()
@@ -429,16 +429,21 @@ class Desktop:
             flag, note = "WEB OFF", "This Internet allows peer traffic only."
         else:
             flag = "TOR READY"
-            note = "Web access is ready." if n else "Browse now while peers connect."
+            note = "Web and chat are available." if n else "You can browse while peers connect."
         def update_label(widget, value):
             if widget.get_text() != value:
                 widget.set_text(value)
 
-        update_label(self.indicator, f"{peers}    ·    {flag}")
+        update_label(self.indicator, f"{peers} · {flag}")
         if self.page == "Home":
             update_label(self.network, title)
             update_label(self.detail, note)
-            update_label(self.flag, flag + ("   ·   " if self.compact else "     ·     ") + peers.upper())
+            ctx = self.flag.get_style_context()
+            if not ready or OFFLINE or not web:
+                ctx.add_class("waiting")
+            else:
+                ctx.remove_class("waiting")
+            update_label(self.flag, f"{flag} · {peers.upper()}")
 
     def message(self, title, text, confirm=False):
         dialog = Gtk.MessageDialog(transient_for=self.window, modal=True,
@@ -522,6 +527,7 @@ class Desktop:
                 self.nav[self.page].get_style_context().remove_class("active")
             self.page = page
             self.location.set_text(page)
+            self.indicator.set_visible(page != "Home")
             self.nav[page].get_style_context().add_class("active")
         if not searching:
             self.search.set_text("")
@@ -534,7 +540,7 @@ class Desktop:
         previous = self.content
         self.content = self.cached.get(page)
         if self.content is None:
-            self.content = column(12)
+            self.content = column(8 if self.compact else 14)
             self.stack.add(self.content)
             {"Home": self.home, "Applications": self.applications, "Studio": self.studio,
              "Shortcuts": self.keyboard, "Settings": lambda: self.settings(device),
@@ -549,56 +555,62 @@ class Desktop:
             previous.destroy()
         self.scroll.get_vadjustment().set_value(0)
 
-    def tile(self, name, note, icon, fn, index=0):
-        tile = style(Gtk.Button(), "tile")
-        box = column(5)
-        tile.add(box)
-        top = pack(box, row(6))
-        pack(top, glyph(icon, 21 if self.compact else 24))
-        pack(box, label(name, "block"))
-        if not self.compact:
-            pack(box, label(note, "fine"))
+    def shortcut(self, name, note, icon, fn, index):
+        tile = style(Gtk.Button(), "shortcut")
+        line = row(10 if self.compact else 15)
+        tile.add(line)
+        pack(line, glyph(icon, 21 if self.compact else 26))
+        copy = pack(line, column(3), True)
+        copy.set_valign(Gtk.Align.CENTER)
+        pack(copy, label(name, "block"))
         if self.compact:
             tile.set_tooltip_text(note)
+        else:
+            pack(copy, label(note, "fine"))
+        pack(line, style(Gtk.Label(label=str(index), valign=Gtk.Align.CENTER), "keytag"))
         tile.get_accessible().set_name(f"{name}, {note}, shortcut {index}")
         tile.connect("clicked", lambda *_: fn())
         return tile
 
     def home(self):
-        banner = pack(self.content, style(row(0), "hero"))
+        banner = pack(self.content, style(row(0), "network"))
         heading = pack(banner, column(5), True)
-        heading.set_margin_start(14 if self.compact else 22)
-        heading.set_margin_top(13 if self.compact else 21)
+        heading.set_margin_top(10 if self.compact else 16)
         heading.set_margin_bottom(heading.get_margin_top())
         self.flag = pack(heading, label("", "key"))
         self.network = pack(heading, label("", "title"))
         self.detail = pack(heading, label("", "fine", True))
-        scene = Gtk.DrawingArea()
-        scene.set_size_request(int(self.width * (.235 if self.compact else .30)), 100 if self.compact else 142)
-        scene.connect("draw", lambda area, cr: mesh(area, cr, self.accent, self.theme == "Agent Garrett"))
-        pack(banner, scene)
+        if self.width >= 775 and not self.prefs[1]:
+            scene = Gtk.DrawingArea()
+            scene.set_size_request(204 if self.compact else 330, 82 if self.compact else 118)
+            scene.connect("draw", lambda area, cr: weave(area, cr, self.palette))
+            pack(banner, scene)
         self.connection()
         pack(self.content, label("QUICK LAUNCH", "key"))
         options = [
-            ("Internets", "Web and onion sites", "web-browser-symbolic", lambda: self.run("web")),
-            (("Notes", "Local text editor", "document-edit-symbolic", lambda: self.run("mousepad")) if OFFLINE else
-             ("Chat", "People and threads", "mail-message-new-symbolic", lambda: self.run("chat"))),
-            ("Games", "Arcade and puzzles", "applications-games-symbolic", lambda: self.run("games")),
+            ("Web", "Internets and onion sites", "loom-web-symbolic", lambda: self.run("web")),
+            (("Notes", "Local text editor", "loom-editor-symbolic", lambda: self.run("mousepad")) if OFFLINE else
+             ("Chat", "People and threads", "loom-chat-symbolic", lambda: self.run("chat"))),
+            ("Games", "Arcade and puzzles", "loom-games-symbolic", lambda: self.run("games")),
             (("Network", "Wi-Fi or Ethernet", "network-wired-symbolic", lambda: self.term("wifi")) if OFFLINE else
-             ("Friends", "Private groups", "system-users-symbolic", lambda: self.run("friends"))),
-            ("Files", "Home and downloads", "folder-symbolic", lambda: self.run("pcmanfm", str(HOME))),
-            ("Tools", "Share and manage", "applications-utilities-symbolic", lambda: self.run("tools"))]
-        self.shortcuts = [self.tile(*item, index=i) for i, item in enumerate(options, 1)]
-        grid(self.content, 3, self.shortcuts)
-        grid(self.content, 3, [button("Terminal", self.term, "utilities-terminal-symbolic"),
-                               button("Editor", lambda: self.run("geany"), "document-edit-symbolic"),
-                               button("New project", lambda: self.go("Studio"), "list-add-symbolic", "primary")])
+             ("Friends", "Private groups", "loom-friends-symbolic", lambda: self.run("friends"))),
+            ("Files", "Home and downloads", "loom-files-symbolic", lambda: self.run("pcmanfm", str(HOME))),
+            ("Tools", "Share and manage", "loom-tools-symbolic", lambda: self.run("tools"))]
+        self.shortcuts = [self.shortcut(*item, index=i) for i, item in enumerate(options, 1)]
+        shortcuts = pack(self.content, Gtk.Grid(column_homogeneous=True, column_spacing=24))
+        for i, item in enumerate(self.shortcuts):
+            shortcuts.attach(item, i % 2, i // 2, 1, 1)
+        grid(self.content, 3, [button("Terminal", self.term, "loom-terminal-symbolic"),
+                               button("Editor", lambda: self.run("geany"), "loom-editor-symbolic"),
+                               button("New project", lambda: self.go("Studio"), "list-add-symbolic")])
 
         pack(self.content, label("WORKSPACES", "key"))
         desks = []
-        for idx, (name, icon) in enumerate(zip(DESKS, ("web-browser-symbolic", "applications-engineering-symbolic",
-                                                       "applications-games-symbolic"))):
+        for idx, (name, icon) in enumerate(zip(DESKS, ("loom-web-symbolic", "loom-studio-symbolic",
+                                                       "loom-games-symbolic"))):
             item = button(name, lambda i=idx: self.switch_desk(i), icon, "desk")
+            if not self.compact and not self.prefs[0]:
+                pack(item.get_child(), label(f"Super+F{idx+1}", "number"))
             item.set_tooltip_text(f"Switch to {name}")
             item.get_accessible().set_name(item.get_tooltip_text())
             desks.append(item)
@@ -611,10 +623,10 @@ class Desktop:
                          ("Open Files", "Super+E"), ("Open Terminal", "Ctrl+Alt+T"),
                          ("Switch windows", "Alt+Tab"), ("Screen reader", "Super+Alt+S"))),
             ("Windows and workspaces", (
-                ("Tile left or right", "Super+← or →"), ("Maximize or restore", "Super+↑"),
-                ("Minimize", "Super+↓"), ("Close window", "Alt+F4"),
+                ("Tile left or right", "Super+Left or Right"), ("Maximize or restore", "Super+Up"),
+                ("Minimize", "Super+Down"), ("Close window", "Alt+F4"),
                 *((name, f"Super+F{i}") for i, name in enumerate(DESKS, 1)), ("Window menu", "Alt+Space"))),
-            ("In the launcher", (("Search apps", "Ctrl+K"), ("Quick launch in order", "1 – 6"),
+            ("In the launcher", (("Search apps    Ctrl+K", "Ctrl+K"), ("Quick launch in order", "1 – 6"),
                                  ("Open Agent Garrett", "Ctrl+G"), ("Open Web", "Ctrl+L"),
                                  ("Privacy", "F1"), ("Return to Home", "Esc"))),
             ("Text and clipboard", (("Copy", "Ctrl+C"), ("Paste", "Ctrl+V"),
@@ -623,11 +635,11 @@ class Desktop:
             ("In Chat", (("Find people", "Ctrl+K"), ("Search discussions", "Ctrl+F"),
                          ("Public chat", "Alt+1"), ("Threads", "Alt+2"), ("Internets", "Alt+3"),
                          ("Back", "Esc"))),
-            ("In MeshTor Web", (("Address or search", "Ctrl+L"), ("Find on page", "Ctrl+F"),
+            ("In Web", (("Address or search", "Ctrl+L"), ("Find on page", "Ctrl+F"),
                                 ("New tab", "Ctrl+T"), ("Close tab", "Ctrl+W"),
                                 ("Next tab", "Ctrl+Tab"), ("New window", "Ctrl+N"),
                                 ("Reload", "Ctrl+R"), ("Stop loading", "Esc"),
-                                ("Back or forward", "Alt+← or →"), ("Internets", "Alt+Home"),
+                                ("Back or forward", "Alt+Left or Right"), ("Internets", "Alt+Home"),
                                 ("Zoom in or out", "Ctrl+Plus or Minus"), ("Reset zoom", "Ctrl+0"),
                                 ("Text mode", "Ctrl+Shift+R"), ("Images", "Ctrl+I"),
                                 ("Connection details", "F6"), ("Page settings", "F10"))),
@@ -638,7 +650,7 @@ class Desktop:
             for action, keys in items:
                 line = style(row(8), "binding")
                 pack(line, label(action, "caption", True), True)
-                pack(line, style(Gtk.Label(label=keys), "keycap"))
+                pack(line, style(Gtk.Label(label=keys), "keytag"))
                 cards.append(line)
             grid(self.content, 1 if self.compact or self.prefs[0] else 2, cards)
 
@@ -661,11 +673,12 @@ class Desktop:
             for app in Gio.AppInfo.get_all():
                 ident = app.get_id() or ""
                 if not app.should_show() or ident in ("meshtor.desktop", "tint2.desktop", "openbox.desktop",
-                                                       "meshtor-web.desktop", "xfce4-terminal.desktop"):
+                                                       "meshtor-web.desktop", "xfce4-terminal.desktop",
+                                                       "pcmanfm.desktop"):
                     continue
-                title = app.get_display_name()
+                title = "Editor" if ident == "geany.desktop" else app.get_display_name()
                 index.append((title, app, ident.startswith("sgt-"),
-                              f"{title} {app.get_executable()} {app.get_description() or ''}".casefold()))
+                              f"{title} {app.get_display_name()} {app.get_executable()} {app.get_description() or ''}".casefold()))
             return sorted(index, key=lambda row: row[0].casefold())
 
         def ready(index):
@@ -717,16 +730,17 @@ class Desktop:
         items = []
         device_match = None
         for title, command, icon in [
-            ("MeshTor Web", ["web"], "web-browser-symbolic"),
-            ("Terminal", ["xfce4-terminal"], "utilities-terminal-symbolic"),
-            ("Games", ["games"], "applications-games-symbolic"),
-            ("Orbit catch", ORBIT, "media-playback-start-symbolic"),
-            ("Rain benchmark", ["rain"], "utilities-system-monitor-symbolic"),
-            ("Files", ["pcmanfm", str(HOME)], "folder-symbolic"),
-            ("Tools", ["tools"], "applications-utilities-symbolic"),
-            *((("Chat", ["chat"], "mail-message-new-symbolic"),
-               ("Friends", ["friends"], "system-users-symbolic")) if not OFFLINE else ())]:
-            if q in title.casefold():
+            ("Web", ["web"], "loom-web-symbolic"),
+            ("Terminal", ["xfce4-terminal"], "loom-terminal-symbolic"),
+            ("Games", ["games"], "loom-games-symbolic"),
+            ("Orbit catch", ORBIT, "loom-orbit-symbolic"),
+            ("Rain benchmark", ["rain"], "loom-rain-symbolic"),
+            ("Files", ["pcmanfm", str(HOME)], "loom-files-symbolic"),
+            ("Tools", ["tools"], "loom-tools-symbolic"),
+            *((("Chat", ["chat"], "loom-chat-symbolic"),
+               ("Friends", ["friends"], "loom-friends-symbolic")) if not OFFLINE else ())]:
+            if (q in title.casefold() or (title == "Web" and q in "internets")
+                    or (title == "Files" and q in "pcmanfm file manager")):
                 items.append((title, lambda c=command: self.run(*c), icon))
         if q:
             for title, icon, keywords in DEVICES:
@@ -742,10 +756,10 @@ class Desktop:
                     items.append((title, lambda n=title: self.go(n), icon))
             for idx, name in enumerate(DESKS):
                 if q in f"{name} workspace".casefold():
-                    items.append((name + " workspace", lambda i=idx: self.switch_desk(i), "view-grid-symbolic"))
+                    items.append((name + " workspace", lambda i=idx: self.switch_desk(i), "loom-apps-symbolic"))
         for name, app, puzzle, keywords in self.apps or ():
             if (q or not puzzle) and q in keywords:
-                items.append((name, lambda a=app: self.launch_app(a), None))
+                items.append((name, lambda a=app: self.launch_app(a), app_glyph(app)))
         items.sort(key=lambda item: not item[0].casefold().startswith(q))
         if device_match:
             items.insert(0, device_match)
@@ -755,7 +769,7 @@ class Desktop:
         return self.index_version, self.compact, tuple((title, icon) for title, _, icon in items)
 
     def applications(self):
-        pack(self.content, label("Installed apps     ·     Enter opens the first result", "fine", True))
+        pack(self.content, label("Installed apps · Enter opens the first result", "fine", True))
         self.results = AppResults(self.content, 2 if self.compact else 3)
         self.show_results(self.matches())
 
@@ -842,14 +856,14 @@ class Desktop:
         hint()
         pack(self.content, label("TOOLS", "key"))
         grid(self.content, 2, [
-            button("Projects", self.open_projects, "folder-symbolic"),
-            button("Python console", lambda: self.term("python3"), "utilities-terminal-symbolic"),
+            button("Projects", self.open_projects, "loom-files-symbolic"),
+            button("Python console", lambda: self.term("python3"), "loom-terminal-symbolic"),
             button("Neovim", lambda: self.term("nvim"), "accessories-text-editor-symbolic"),
             button("Agent Garrett", lambda: self.run("/usr/local/bin/agent-garrett"), "agent-garrett"),
-            button("Geany", lambda: self.run("geany"), "document-edit-symbolic"),
-            button("Terminal", self.term, "utilities-terminal-symbolic"),
-            button("Play Orbit catch", lambda: self.run(*ORBIT), "media-playback-start-symbolic"),
-            button("File integrity", lambda: self.go("Privacy"), "security-high-symbolic")])
+            button("Geany", lambda: self.run("geany"), "loom-editor-symbolic"),
+            button("Terminal", self.term, "loom-terminal-symbolic"),
+            button("Play Orbit catch", lambda: self.run(*ORBIT), "loom-orbit-symbolic"),
+            button("File integrity", lambda: self.go("Privacy"), "loom-privacy-symbolic")])
         pack(self.content, label("Python, Git, TinyCC, Make and virtual environments work offline. Choose Integrity lab to practice checking your own files for changes.", wrap=True))
 
     def open_projects(self):
@@ -868,7 +882,7 @@ class Desktop:
         pack(self.content, label("Downloads use Debian’s signed catalog over Tor. Review dependencies and space before approving. External app connections can still be blocked.", "fine", True))
         controls = pack(self.content, row())
         pack(controls, button("Shared apps", lambda: self.term("apps", "--shared"), "folder-download-symbolic"))
-        pack(controls, button("Debian packages", lambda: self.term("apps"), "system-software-install-symbolic"))
+        pack(controls, button("Debian packages", lambda: self.term("apps"), "loom-software-symbolic"))
         pack(controls, button("Refresh", lambda: self.go("Software"), "view-refresh-symbolic"))
         listing = pack(self.content, column(8))
         self.listing = listing
@@ -969,7 +983,7 @@ class Desktop:
         pack(self.content, label("CONNECTIONS", "key"))
         for text in (
                 "Direct internet access is blocked. Web traffic uses this device’s Tor gateway even with zero peers. Local LAN mode reveals your LAN address to peers.",
-                "Normal tabs allow scripts, images and third-party HTTPS. Use the Page menu to restrict them. MeshTor Web has fewer fingerprinting defenses than Tor Browser. Signing in can identify you.",
+                "Normal tabs allow scripts, images and third-party HTTPS. Use the Page menu to restrict them. Web has fewer fingerprinting defenses than Tor Browser. Signing in can identify you.",
                 "Use Chat to find peers, follow public threads and discover listed Internets. Compare full addresses before sending a direct invitation. Use Private boot to disable global discovery.",
                 "Live changes disappear at shutdown. On installed systems, lock the desktop when away. Boot files remain readable."):
             pack(self.content, label(text, "fine", True))
@@ -1012,7 +1026,7 @@ class Desktop:
         if INSTALLED:
             pack(self.content, label("LOCAL LOGIN", "key"))
             grid(self.content, 2, [
-                button("Accounts", lambda: self.term("/usr/local/bin/accounts"), "system-users-symbolic"),
+                button("Accounts", lambda: self.term("/usr/local/bin/accounts"), "loom-friends-symbolic"),
                 button("Sign out", self.logout, "system-log-out-symbolic")])
         pack(self.content, label("ACCESSIBILITY", "key"))
         controls = pack(self.content, row())
@@ -1034,18 +1048,18 @@ class Desktop:
             check.connect("toggled", changed, i)
         grid(self.content, 2, [
             button("Screen reader", lambda: self.run("mesh-speech"), "audio-volume-high-symbolic"),
-            button("Keyboard shortcuts", lambda: self.go("Shortcuts"), "input-keyboard-symbolic")])
+            button("Keyboard shortcuts", lambda: self.go("Shortcuts"), "loom-keys-symbolic")])
         pack(self.content, label("SYSTEM", "key"))
         grid(self.content, 2, [
             button("Wi-Fi", lambda: self.term("wifi"), "network-wireless-symbolic"),
-            button("Controller", lambda: self.run("jstest-gtk"), "input-gaming-symbolic"),
-            button("Rain benchmark", lambda: self.run("rain"), "media-playback-start-symbolic"),
-            button("Performance", lambda: self.term("htop"), "computer-symbolic")])
+            button("Controller", lambda: self.run("jstest-gtk"), "loom-games-symbolic"),
+            button("Rain benchmark", lambda: self.run("rain"), "loom-rain-symbolic"),
+            button("Performance", lambda: self.term("htop"), "loom-load-symbolic")])
 
 
 def main(session_renderer=None):
     GLib.set_prgname("MeshHome")
-    GLib.set_application_name("MeshTor")
+    GLib.set_application_name("Home")
     Gdk.set_program_class("MeshHome")
     desktop = Desktop(session_renderer)
     Gtk.main()

@@ -73,7 +73,7 @@ class Feed:
             self.view.yview_moveto(0)
 
     def threads(self):
-        self.sort.configure(text="Newest   ⇅" if self.newest else "Active   ⇅")
+        self.sort.configure(text="Newest first" if self.newest else "Active first")
         for key, topic in self.chat.discussions.ranked(self.query.get(), self.newest):
             n = len(topic.replies)
             info = f"{n} " + ("reply" if n == 1 else "replies")
@@ -90,7 +90,7 @@ class Feed:
                 if query not in (r["name"] + " " + r["id"]).casefold():
                     continue
                 active = r["id"] == state["active"]
-                status = "Via peer" if r.get("via") else "Listed on Global"
+                status = "Via mesh" if r.get("via") else "Listed on Global"
                 if mine:
                     status = ("Hosting" if r["owner"] else "Current") if active else "My Internets"
                 info = "Passphrase" if r["locked"] else "Open"
@@ -101,7 +101,7 @@ class Feed:
     def refresh(self):
         internet = self.chat.page == "internets"
         state = self.chat.internets.snapshot
-        if internet and state and state["listed"]:
+        if internet and state and state["listed"] and not state.get("mesh"):
             self.wider.pack(before=self.body, anchor="w", pady=(0, 8))
         else:
             self.wider.pack_forget()
@@ -118,10 +118,10 @@ class Feed:
                 msg = "No matches. Try a shorter search."
             elif internet:
                 msg = ("No listings yet. Open Web to create an Internet or join by invitation.\n"
-                       "Public listings appear here as your peers share them.")
+                       "Public listings arrive through connected peers.")
             else:
                 msg = ("Start a discussion in Public chat.\n"
-                       "Your window collects recent posts and replies from connected peers.")
+                       "Posts and replies can travel through several peers.")
             view.insert("end", msg, ("blank",))
         for i, (_, name, meta, info, mention) in enumerate(items, 1):
             title = name if len(name) <= 115 else name[:114].rstrip() + "…"

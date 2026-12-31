@@ -114,7 +114,8 @@ def create(title, color, listed, offline, password):
     token = prefix + encode(pub + box)
     doc = document(dict(GLOBAL, title=title, intro="Welcome to " + text(title, 48) + ".", color=color))
     return {"token": token, "owner": encode(private.private_bytes_raw()), "secret": secret.hex(),
-            "listed": bool(listed and not offline), "doc": doc, "name": title, "host": ""}
+            "listed": bool(listed and not offline), "mesh": bool(listed and not offline),
+            "doc": doc, "name": title, "host": ""}
 
 
 def join(token, password, address, offline, lab=False):
@@ -146,20 +147,28 @@ def verify(pub, kind, body, sig):
         raise Problem("Unverified signature.") from None
 
 
-def listing(record, now, *, wider=False):
+def listing_kind(wider, mesh):
+    require(not (wider and mesh))
+    if mesh:
+        return "listing-mesh-v2"
+    return "listing-neighbors-v1" if wider else "listing-v1"
+
+
+def listing(record, now, *, wider=False, mesh=False):
     require(record["listed"] and not details(record["token"])["offline"])
-    kind = "listing-neighbors-v1" if wider else "listing-v1"
+    require(not mesh or record.get("mesh") is True)
+    kind = listing_kind(wider, mesh)
     return signed(record, kind, [record["token"], record["doc"]["title"], int(now) + 75])
 
 
-def read_listing(payload, now, *, wider=False):
+def read_listing(payload, now, *, wider=False, mesh=False):
     require(len(payload) <= 480)
     body, sig = json.loads(payload)
     token, name, expiry = body
     data = details(token)
     require(type(expiry) is int and now < expiry <= now + 90 and not data["offline"])
     text(name, 48)
-    verify(data["pub"], "listing-neighbors-v1" if wider else "listing-v1", body, sig)
+    verify(data["pub"], listing_kind(wider, mesh), body, sig)
     return data["id"], {"token": token, "name": name, "locked": data["locked"], "expires": expiry}
 
 
@@ -177,6 +186,7 @@ def check_profile(key, record, offline):
     require(re.fullmatch("[0-9a-f]{32}", record["secret"]) and type(record["listed"]) is bool)
     text(record["name"], 48)
     if "owner" in record:
+        require(type(record.get("mesh", False)) is bool)
         require(signing(record).public_key().public_bytes_raw() == data["pub"])
         document(record["doc"])
     else:

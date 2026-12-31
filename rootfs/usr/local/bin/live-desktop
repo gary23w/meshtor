@@ -21,14 +21,18 @@ if "nomodeset" not in Path("/proc/cmdline").read_text().split():
 # adapter names out of the environment and off the browser startup path.
 has_gl, renderer = rendering.session_gl()
 os.environ["MESHTOR_ACCELERATED"] = "1" if has_gl else "0"
+# Batch GTK 3's 2D drawing in the guest. Otherwise even small redraws in
+# Terminal can queue XRender operations behind GL work on the VirGL bridge.
+# WebKit compositing and apps using OpenGL still choose their own renderers.
+if virtio and has_gl:
+    os.environ.setdefault("GDK_RENDERING", "image")
 # Automatic XComposite redirection copies every changing GL window into
 # another pixmap. On VirGL this competes with input and GPU presentation.
 backing = backing_display = None
-os.environ["GTK_THEME"] = "Adwaita:dark"
 subprocess.run(["xset", "-dpms"])
 if Path("/etc/meshtor-installed").exists():
     subprocess.run(["xset", "s", "600"])
-    subprocess.Popen(["xss-lock", "--", "i3lock", "-n", "-c", "0a0607"])
+    subprocess.Popen(["xss-lock", "--", "i3lock", "-n", "-c", appearance.THEMES[appearance.read()].bg[1:]])
 else:
     subprocess.run(["xset", "s", "off"])
 
@@ -61,13 +65,11 @@ while True:
     changed = theme != applied
     if changed:
         palette = appearance.THEMES[theme]
+        os.environ["GTK_THEME"] = palette.system_name + ":dark"
         rc, bar = layout.profile(Path("/"), palette)
         replace_file(config, rc)
         replace_file(panel_config, bar)
-        if palette.variant == "ember":
-            wallpaper.apply(runtime)
-        else:
-            subprocess.run(["xsetroot", "-solid", palette.bg])
+        wallpaper.apply(palette)
         applied = theme
     if wm is None or wm.poll() is not None:
         wm = subprocess.Popen(["openbox", "--config-file", config])

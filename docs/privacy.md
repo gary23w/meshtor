@@ -6,9 +6,9 @@
 
 > **Public chat has an open audience.** The connection to each peer is encrypted. Anyone running a compatible client can become a recipient and save what you send. Keep names, passwords, private room details and sensitive conversations out of public chat.
 >
-> **This release has no independent security audit.** The ISO is unsigned. MeshTor Web uses WebKitGTK and a separate Tor isolation group for each site session. For high-risk browsing, read the [Tor Project's warning about other browsers](https://support.torproject.org/tor-browser/security/using-tor-with-other-browsers/) before relying on this system.
+> **This release has no independent security audit.** The ISO is unsigned. Web uses WebKitGTK and a separate Tor isolation group for each site session. For high-risk browsing, read the [Tor Project's warning about other browsers](https://support.torproject.org/tor-browser/security/using-tor-with-other-browsers/) before relying on this system.
 
-[Browser permissions and privacy](desktop.md#privacy-in-meshtor-web) · [Disk encryption](installation.md#what-disk-encryption-covers)
+[Browser permissions and privacy](desktop.md#privacy-in-web) · [Disk encryption](installation.md#what-disk-encryption-covers)
 
 ## How it connects
 
@@ -16,7 +16,7 @@ In a Tor boot, MeshTor starts separate paths for peer traffic, browsing and name
 
 ```text
 Internet page   Browser → loopback viewer → private MeshTor connection → owner
-Public chat     Chat → local MeshTor → Noise over a Tor onion connection → peer
+Public chat     Chat → local MeshTor → direct peer → additional peers over Tor
 Private room    Chat → isolated network → individual Noise links over Tor → members
 Public website  Browser → local MeshTor SOCKS5 → Tor circuit → exit → HTTPS site
 Onion website   Browser → local MeshTor SOCKS5 → Tor rendezvous → onion site
@@ -28,9 +28,9 @@ A **direct peer** is one MeshTor link away. In the two Tor modes, Tor still carr
 ### Automatic peer discovery
 
 1. The service starts the embedded Arti Tor client. It creates an onion service for this session, generates a MeshTor key pair and opens the local gateway. No remote user has to be online for this step.
-2. Every standard boot uses the same public network label, `official-v1`. It derives two daily onion addresses for introductions. Lookups run independently. In 0.5.0 a participant can start volunteering for one randomly chosen address while a slow first lookup finishes. Each isolated node draws a delay of 35 to 52 seconds. After that delay it can move its volunteer role to the other address once if that lookup fails. No central directory, IP discovery or persistent contact cache is involved.
+2. Every standard boot uses the same public network label, `official-v1`. It derives two daily onion addresses for introductions. Lookups run independently. An isolated participant can volunteer for one randomly chosen address while a slow lookup finishes. The first contact queued for dialing can delay a new volunteer announcement by up to five seconds. An isolated node can switch its volunteer role once after a randomized 10 to 19 second delay and a failed lookup of the other slot. No central directory, IP discovery or persistent contact cache is involved.
 3. An introduction returns **one onion address**. The caller opens a separate onion connection to that address and completes a Noise handshake. The introduction service handles no chat lines, browser requests or private room passwords.
-4. The endpoint with the lower mesh address confirms just one authenticated link if both ends dial at once. A neighbor change can trigger a contact update after 550 milliseconds, with a further update after about 10 seconds when multiple neighbors are present. The usual interval is 45 seconds. A suggested address has to match the identity learned in the new handshake when an expected mesh address is supplied. Each node keeps at most eight direct neighbors. Lost links time out. Discovery retries more often when alone.
+4. The endpoint with the lower mesh address confirms just one authenticated link if both ends dial at once. A neighbor change can trigger a contact update after 250 milliseconds, with a follow-up after about seven seconds when multiple neighbors are present. The usual interval is 45 seconds. A new Global link can retain up to three early suggestions for a single reverse connection attempt per suggestion after 3.8 seconds if the preferred direction has not connected. The existing rate limits apply. A suggested address has to match the identity learned in the new handshake when an expected mesh address is supplied. Each node keeps at most eight direct neighbors. Lost links time out. Discovery retries more often when alone.
 
 There is no permanent MeshTor hub or official operator approving members. There **are** shared starting points, and Tor itself has its own network infrastructure. The discovery keys are deliberately derivable by anyone. A stranger can answer first, supply their own address, crowd out honest peers, record contacts or divide the network into separate groups. Simultaneous volunteers can collide. Daily rotation changes the introduction addresses. It gives no proof of who answered.
 
@@ -56,7 +56,9 @@ The separate private mesh engine can send traffic to a service behind another pe
 
 **What the key proves depends on the mode.** The automatic mesh derives its shared value from public inputs, including an empty password. It distinguishes the network but grants no exclusive membership. You learn that the peer controls a key for this connection. You still don't know the person's identity. The full mesh address derives from the public key and network using BLAKE3. The short label in Chat shows only five bytes of that address. Never use it to verify a person. [Identity code](../vendor/meshtor/src/identity.rs) · [Live network code](../src/live.rs)
 
-**Public Chat** sends a separate encrypted copy of each line to each current neighbor. Every recipient is an endpoint that can decrypt it. The live service accepts chat and directory frames and does not rebroadcast other people's messages. There is no global transcript, offline mailbox, delivery receipt or catch-up when someone joins. Local queues are bounded. Busy or disconnected peers can miss messages. Keep each line within 480 UTF-8 bytes. A direct message uses one of these links and goes only to the chosen peer.
+**Public Chat** sends an encrypted copy to each current neighbor. Peers can read, save and pass public lines to others. Upgraded peers automatically forward short-lived signed posts, replies and owner-approved public listings through a limited selection of other peers, even if Chat is closed. Encryption protects each link. Every relay can see the public content. The temporary signing key lets recipients associate posts during a session. A display name alone tells you nothing about the sender's identity.
+
+There is no global transcript, offline mailbox, delivery receipt or catch-up when someone joins. Busy or disconnected peers can miss messages. Keep each line within 480 UTF-8 bytes. Direct messages go only to the chosen neighbor. MeshTor excludes direct messages and private rooms from public forwarding. A recipient can still copy their contents.
 
 **Classic hosted chatrooms** use a separate ID and password. Host a room with `room` and share the connection details over an authenticated private channel. Use `chat - -` to join via hidden prompts. Password-protected networks derive a 32-byte key with Argon2id, a network-specific salt, 64 MiB of memory, three passes and four lanes. Use strong, unique credentials. The room host processes the messages and other room members can read what is shared. A password limits admission. A room member can still use someone else’s nickname.
 
@@ -66,18 +68,18 @@ The bundled engine distinguishes single-link `Data` frames from forwardable `Rou
 
 A mesh relay removes its outer link protection to route the packet. The inner payload stays encrypted to the destination. The relay can see routing addresses, hop budget, sizes, direction and timing. It can delay or discard packets. The destination can read the delivered content. This protection depends on choosing the right destination address in the first place. Verify sensitive addresses independently. [Endpoint code](../vendor/meshtor/src/endpoint.rs) · [Forwarding code](../vendor/meshtor/src/forward.rs)
 
-This routed mode applies to private mesh traffic. The default desktop chat uses direct neighbors. The default browser uses the local Tor gateway.
+This routed mode applies to private mesh traffic. Public Chat forwards signed messages at the application layer. The default browser uses the local Tor gateway.
 
 ### Browser, proxies and DNS
 
 | Local listener | How to use it | What travels through it |
 | --- | --- | --- |
 | `127.0.0.1:9150` | SOCKS5 with remote names, e.g. `socks5h://127.0.0.1:9150` | Domain-name TCP connections to ports 80 and 443 for APT and other apps. |
-| Temporary loopback port | MeshTor Web | One isolation group per open site session, revoked when its control socket closes. |
+| Temporary loopback port | Web | One isolation group per open site session, revoked when its control socket closes. |
 | `127.0.0.1:8118` | HTTP proxy for HTTPS using `CONNECT` | A tunnel to a named host on port 80 or 443. The application performs TLS. |
 | `127.0.0.1:53` | System DNS over UDP or TCP | A single A or AAAA question. The gateway sends the name through Arti and constructs a local reply. |
 
-The local DNS and web gateway listeners bind only to loopback and trust local clients. Applications on the same desktop can use them. Local proxy requests and local DNS questions can contain plain hostnames. The SOCKS, CONNECT and resolver paths use separate Arti isolation groups. Apps using the same listener can share circuits. MeshTor Web has separate short-lived listeners. Its site sessions can share Tor bootstrap state and guards while using separate circuits. The listeners trust processes on the same machine. Do not run untrusted software alongside sensitive sessions.
+The local DNS and web gateway listeners bind only to loopback and trust local clients. Applications on the same desktop can use them. Local proxy requests and local DNS questions can contain plain hostnames. The SOCKS, CONNECT and resolver paths use separate Arti isolation groups. Apps using the same listener can share circuits. Web has separate short-lived listeners. Its site sessions can share Tor bootstrap state and guards while using separate circuits. The listeners trust processes on the same machine. Do not run untrusted software alongside sensitive sessions.
 
 Use hostnames with the proxies. They reject literal IP destinations and unsupported ports. DNS refuses `.onion` names. Pass the full onion hostname to SOCKS instead. The resolver does not send your original DNS packet or its extensions to the LAN. For public names, a Tor exit and its resolver can learn the name and return an incorrect answer. A DNS result alone does not authenticate a website. [Gateway code](../src/gateway.rs)
 

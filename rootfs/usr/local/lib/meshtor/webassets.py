@@ -91,6 +91,19 @@ def prepare(data):
     return root, expiry, token(root, blobs), blobs
 
 
+def public_lifetime(value):
+    # Servers can reorder directives and add horizontal whitespace.
+    # Keep the same two required directives, each exactly once. No
+    # unrecognized, private, repeated or empty directive is acceptable.
+    if not isinstance(value, str) or len(value) > 80 or not value.isascii():
+        return False
+    parts = [p.strip(" \t").lower() for p in value.split(",")]
+    if len(parts) != 2 or parts.count("public") != 1:
+        return False
+    parts.remove("public")
+    return bool(re.fullmatch(r"max-age=[1-9][0-9]{0,8}", parts[0]))
+
+
 def allowed(pack, uri, status, mime, header):
     # Single-use, public main document only. Fail closed for ambiguous cache
     # instructions, redirects, personalized variants and stale manifests.
@@ -99,7 +112,7 @@ def allowed(pack, uri, status, mime, header):
             mime == "text/html" and header(header_name(expected)) == expected and
             not any(header(name) is not None for name in
                     ("Set-Cookie", "Vary", "WWW-Authenticate", "Content-Range")) and
-            bool(re.fullmatch(r"public, *max-age=[1-9][0-9]{0,8}", header("Cache-Control") or "", re.I)))
+            public_lifetime(header("Cache-Control")))
 
 
 def stylesheet(pack):

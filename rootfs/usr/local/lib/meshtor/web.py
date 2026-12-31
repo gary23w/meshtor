@@ -341,7 +341,7 @@ class Browser:
             self.chrome.css = Gtk.CssProvider()
             Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.chrome.css, 700)
         self.box = box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.window = tabs.window if tabs else Gtk.Window(title="MeshTor Web")
+        self.window = tabs.window if tabs else Gtk.Window(title="Web")
         if not tabs:
             self.window.set_default_size(1000, 660)
             self.window.maximize()
@@ -354,19 +354,19 @@ class Browser:
             self.style(appearance.read())
 
         def button(icon, title, action):
-            b = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.SMALL_TOOLBAR)
+            b = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.SMALL_TOOLBAR) if icon else Gtk.Button(label=title)
             b.get_accessible().set_name(title)
             b.set_tooltip_text(title)
             b.connect("clicked", lambda _: action())
             bar.pack_start(b, False, False, 0)
             return b
 
-        self.back = button("go-previous-symbolic", "Back", self.previous)
-        self.forward = button("go-next-symbolic", "Forward", lambda: self.current().go_forward())
+        self.back = button(None, "Back", self.previous)
+        self.forward = button(None, "Forward", lambda: self.current().go_forward())
         self.loading = False
         self.refresh = button("view-refresh-symbolic", "Reload (Ctrl+R)",
                               lambda: self.stop() if self.loading else self.reload())
-        button("go-home-symbolic", "Internets · close site (Alt+Home)", self.home)
+        button("loom-home-symbolic", "Internets · close site (Alt+Home)", self.home)
         self.entry = Gtk.Entry()
         self.entry.get_accessible().set_name("Address, Ctrl+L")
         self.entry.set_width_chars(12)
@@ -389,7 +389,7 @@ class Browser:
         self.shield.set_tooltip_text("Page settings  ·  F10")
         self.shield.get_accessible().set_name("Page settings, F10")
         chip = Gtk.Box(spacing=6)
-        chip.pack_start(Gtk.Image.new_from_icon_name("preferences-system-symbolic", Gtk.IconSize.MENU), False, False, 0)
+        chip.pack_start(Gtk.Image.new_from_icon_name("loom-settings-symbolic", Gtk.IconSize.MENU), False, False, 0)
         self.mode = Gtk.Label(label="Page")
         chip.pack_start(self.mode, False, False, 0)
         self.shield.add(chip)
@@ -542,19 +542,13 @@ class Browser:
 
     def install_quick(self):
         # No webpage or JavaScript process is needed to start typing.
-        from desktop import mesh
         self.quick_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, name="quick")
         self.views.add(self.quick_panel)
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=13,
                         halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
         self.quick_panel.pack_start(panel, True, True, 0)
-        curve = Gtk.DrawingArea()
-        curve.set_size_request(380, 86)
-        curve.connect("draw", lambda a, cr: mesh(a, cr, self.chrome.accent,
-                                                 self.chrome.palette == "Agent Garrett"))
-        panel.pack_start(curve, False, False, 0)
-        panel.pack_start(Gtk.Label(label="MeshTor Web", name="web-title"), False, False, 0)
-        panel.pack_start(Gtk.Label(label="Ctrl+L  ·  Enter an HTTPS or onion address", name="web-tip"), False, False, 0)
+        panel.pack_start(Gtk.Label(label="Web", name="web-title"), False, False, 0)
+        panel.pack_start(Gtk.Label(label="Press Ctrl+L to enter an HTTPS or onion address", name="web-tip"), False, False, 0)
         if not (self.tabs and self.tabs.managed):
             panel.pack_start(Gtk.Label(label="ONION SHORTCUTS", name="connection"), False, False, 4)
             links = Gtk.Box(spacing=9, homogeneous=True, halign=Gtk.Align.CENTER)
@@ -620,10 +614,9 @@ class Browser:
             return
         self.chrome.palette = theme
         palette = appearance.THEMES[theme]
-        self.window.set_icon_from_file(palette.icon)
+        self.window.set_icon_from_file(palette.app_icon("web"))
         bg, fg, line, panel = palette.bg, palette.accent, palette.edge, palette.panel
-        self.chrome.accent = fg
-        self.chrome.css.load_from_data(f"""
+        self.chrome.css.load_from_data((appearance.gtk_css(palette) + f"""
             #toolbar button, #toolbar entry, #pages tab {{ transition:none; }}
             #pages, #pages header, #pages tabs {{ background:{bg}; color:{palette.text}; border:0; }}
             #pages tab {{ background:{bg}; color:{palette.muted}; padding:3px 10px; border:0; box-shadow:none; }}
@@ -635,10 +628,10 @@ class Browser:
             #control {{ color:{fg};font:bold 12px 'DejaVu Sans'; }}
             #quick {{ background: {bg}; color: {palette.text}; }}
             #web-title {{ font: bold 36px '{palette.heading}'; }}
-            #web-tip {{ font: 15px 'DejaVu Sans'; }}
-            #connection {{ font: bold 14px 'DejaVu Sans'; color:{fg};letter-spacing:2px; }}
+            #web-tip {{ font: 15px 'DejaVu Sans';color:{palette.muted}; }}
+            #connection {{ font: bold 12px 'DejaVu Sans Mono'; color:{fg};letter-spacing:1px; }}
             #open-internets {{ background:{panel};color:{fg};padding:10px 20px;border:1px solid {line}; }}
-            #onion-link {{background:{panel};color:{palette.text};border:1px solid {line};padding:10px 11px;border-radius:8px;}}
+            #onion-link {{background:{panel};color:{palette.text};border:1px solid {line};padding:10px 11px;border-radius:2px;}}
             #onion-link image {{color:{fg};margin-right:5px;}}
             #onion-link:hover, #open-internets:hover {{ border-color:{fg}; }}
             #toolbar {{ padding: 6px 10px; background: {bg}; border-bottom: 1px solid {line}; }}
@@ -646,12 +639,12 @@ class Browser:
             #toolbar button:hover {{ background: {panel}; color: {fg}; }}
             #toolbar button:checked {{ background: {fg}; color: {bg}; }}
             #toolbar button:disabled {{ color: #949494; }}
-            #toolbar entry {{ padding:2px 11px; border-radius:7px; background:{panel};color:{palette.text};border:1px solid {line}; }}
+            #toolbar entry {{ padding:2px 11px; border-radius:2px; background:{panel};color:{palette.text};border:1px solid {line}; }}
             #toolbar entry progress {{ background:transparent;border:0;box-shadow:inset 0 -2px {fg}; }}
             #toolbar entry selection {{ background:{fg}; color:{bg}; }}
             #toolbar entry:focus {{ border-color: {fg}; }}
             #shade {{ background: {bg}; }}
-            #waiting {{ padding: 12px 16px; border-radius: 6px; color: {palette.text}; background: {panel}; border: 1px solid {line}; }}
+            #waiting {{ padding: 12px 16px; border-radius: 2px; color: {palette.text}; background: {panel}; border: 1px solid {line}; }}
             #waiting button {{ background: {bg}; color: {fg}; border: 1px solid {line}; }}
             #waiting button:hover {{ border-color: {fg}; }}
             #toolbar #shield {{ padding:5px 11px; border:0; background:transparent; box-shadow:none; color:{fg}; }}
@@ -667,11 +660,11 @@ class Browser:
             #preferences checkbutton check:checked {{ background:{fg}; color:{bg}; border-color:{fg}; }}
             #preferences #site-title {{ color:{fg}; font:bold 15px 'DejaVu Sans'; }}
             #toolbar spinner {{ color: {fg}; }}
-            #toolbar #route {{ color: {fg}; font: bold 13px 'Rajdhani'; padding:3px 6px; }}
+            #toolbar #route {{ color: {fg}; font: bold 12px 'DejaVu Sans Mono'; padding:3px 6px; }}
             #notice {{padding:6px 12px; background:{panel};color:{palette.text};}}
             #notice button {{padding:4px 9px; background:{bg};color:{fg};border:1px solid {line}; }}
             #notice button:hover {{border-color:{fg};}}
-        """.encode())
+        """).encode())
 
     def size_changed(self, button):
         self.rounded = button.get_active()
@@ -1460,7 +1453,7 @@ class WebTabs:
 
     def __init__(self, initial=None, quick=False, managed=False):
         self.managed = managed
-        self.window = Gtk.Window(title="MeshTor Web  ·  Agent Garrett" if managed else "MeshTor Web")
+        self.window = Gtk.Window(title="Web  ·  Agent Garrett" if managed else "Web")
         self.window.set_default_size(1000, 660)
         self.window.maximize()
         self.window.connect("destroy", self.finish)

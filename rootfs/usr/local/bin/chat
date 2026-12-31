@@ -15,13 +15,16 @@ if len(sys.argv) > 1:
     os.execv("/usr/local/bin/meshtor", ["meshtor", "chat", *sys.argv[1:]])
 if private:
     sys.exit("Global chat is off. Use friends for a private room.")
+sys.path.insert(0, "/usr/local/lib/meshtor")
+from discussions import CREDENTIAL
+
 s = socket.socket(socket.AF_UNIX)
 try:
     s.connect("/run/meshtor/control")
     s.sendall(b"DESK\n")
 except OSError:
     sys.exit("MeshTor is starting or offline. Run status to check.")
-print("MeshTor - Public chat\nEveryone connected receives your lines. Use the desktop for direct messages.", flush=True)
+print("Public chat\nPosts can travel beyond your peers. Use the desktop for direct messages.", flush=True)
 peers = 0
 buffer = b""
 try:
@@ -42,6 +45,8 @@ try:
                     print(f"Queued for {fields[2]} of {fields[3]} peers." if fields[2] != "0" else "Not sent.", flush=True)
                 elif fields[0] == "IN" and fields[2] == "0":
                     print(fields[1][2:12], fields[3], flush=True)
+                elif fields[0] == "IN" and fields[2].startswith("2:"):
+                    print(fields[1][2:12], "via mesh", fields[3], flush=True)
                 elif fields[0] == "BUSY":
                     print("Some messages were missed.", flush=True)
         if sys.stdin in ready:
@@ -52,6 +57,8 @@ try:
                 print("Not sent. No connected peers.")
             elif len(line.encode()) > 481 or not line.strip() or not line.rstrip("\n").isprintable():
                 print("Use one printable line up to 480 bytes.")
+            elif CREDENTIAL.search(line):
+                print("Keep invitations and room codes out of public chat. Use a direct message.")
             else:
                 s.sendall(b"1\t*\t" + line.encode())
 except (KeyboardInterrupt, OSError):

@@ -11,6 +11,11 @@ use tokio::{
 };
 use tokio_util::compat::FuturesAsyncReadCompatExt;
 const LIMIT: Duration = Duration::from_secs(45);
+// Only while establishing the first, explicitly requested stream. The
+// remainder of LIMIT is available to the single sequential recovery.
+const FIRST_ONION: Duration = Duration::from_secs(10);
+const FIRST_HTTPS: Duration = Duration::from_secs(6);
+const PAGE_DOWNLINK: usize = 32 * 1024;
 
 // One local portal owns the zone. Losing its socket revokes every route.
 // Every switch drops in-flight streams and replaces all Arti isolation groups.
@@ -340,7 +345,7 @@ async fn bounded_dial<T, F>(
 where
     F: std::future::Future<Output = std::result::Result<T, arti_client::ErrorKind>>,
 {
-    let first = initial_onion.then_some(Duration::from_secs(12));
+    let first = initial_onion.then_some(FIRST_ONION);
     timed_dial(retry, first, initial_onion, LIMIT, connect).await
 }
 
@@ -395,7 +400,7 @@ async fn first_dial(
     if optimistic {
         // Only the user-submitted first HTTPS stream. Cancel a stalled
         // circuit build before retrying, never duplicate the TLS handshake.
-        timed_dial(&retry, Some(Duration::from_secs(8)), false, LIMIT, connect).await
+        timed_dial(&retry, Some(FIRST_HTTPS), false, LIMIT, connect).await
     } else {
         bounded_dial(&retry, host.ends_with(".onion"), connect).await
     }
@@ -524,7 +529,9 @@ async fn connect(
     .await??;
     ensure!(proxy.permits(&name, port));
     let ticket = first.as_ref();
-    let remote = if let Some(rx) = ticket.and_then(|t| t.take(&name, port)) {
+    let claimed = ticket.and_then(|t| t.take(&name, port));
+    let initial = claimed.is_some();
+    let remote = if let Some(rx) = claimed {
         rx.await.ok().flatten()
     } else if let Some(budget) = ticket.and_then(|t| t.onion_budget(&name, port)) {
         use arti_client::HasKind;
@@ -550,7 +557,16 @@ async fn connect(
         &[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]
     })
     .await?;
-    tokio::io::copy_bidirectional(&mut s, &mut stream.compat()).await?;
+    // A large first response can carry the document and multiplexed
+    // resources. Drain ready data in larger batches, without ever waiting
+    // for a full buffer. One first stream per lease, up to eight leases.
+    // Keep the small default buffers for all ancillary sockets.
+    let mut stream = stream.compat();
+    if initial {
+        tokio::io::copy_bidirectional_with_sizes(&mut s, &mut stream, 8192, PAGE_DOWNLINK).await?;
+    } else {
+        tokio::io::copy_bidirectional(&mut s, &mut stream).await?;
+    }
     Ok(())
 }
 
@@ -853,6 +869,31 @@ mod tests {
             .onion_budget("test.onion", 443)
             .unwrap()
             .load(Ordering::Relaxed));
+    }
+
+    #[tokio::test]
+    async fn initial_copy_delivers_partial_text_before_end_of_stream() {
+        let (mut browser, mut local) = tokio::io::duplex(2048);
+        let (mut server, mut remote) = tokio::io::duplex(2048);
+        let copy = tokio::spawn(async move {
+            tokio::io::copy_bidirectional_with_sizes(&mut local, &mut remote, 8192, PAGE_DOWNLINK)
+                .await
+                .unwrap()
+        });
+        timeout(Duration::from_secs(2), async {
+            server.write_all(b"first").await.unwrap();
+            let mut data = [0; 5];
+            browser.read_exact(&mut data).await.unwrap();
+            assert_eq!(&data, b"first");
+            browser.write_all(b"next!").await.unwrap();
+            server.read_exact(&mut data).await.unwrap();
+            assert_eq!(&data, b"next!");
+            browser.shutdown().await.unwrap();
+            server.shutdown().await.unwrap();
+            assert_eq!(copy.await.unwrap(), (5, 5));
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

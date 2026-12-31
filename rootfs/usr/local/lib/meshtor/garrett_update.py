@@ -205,6 +205,6 @@ def run_window():
 
 if __name__ == "__main__":
     if sys.argv[1:] or os.geteuid() == 0:
-        raise SystemExit("Open Upgrade Agent Garrett from MeshTor Web as your desktop user.")
+        raise SystemExit("Open Upgrade Agent Garrett from Web as your desktop user.")
     os.umask(0o077)
     run_window()

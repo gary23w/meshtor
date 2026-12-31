@@ -2,7 +2,7 @@
 
 [All guides](README.md) · [Download MeshTor OS](../README.md)
 
-MeshTor OS is a Linux desktop for x86-64 PCs. Open **Internets** to explore the Global mesh or create an Internet for your household, friends or devices. Each Internet has its own signed front page and private names. You can publish a directory listing, share a private invitation or connect two computers without an Internet connection. No MeshTor account or subscription is required.
+MeshTor OS is a Linux desktop for x86-64 PCs. Open **Web** to explore the Global mesh or create an Internet for your household, friends or devices. Each Internet has its own signed front page and private names. You can publish a directory listing, share a private invitation or connect two computers without an Internet connection. No MeshTor account or subscription is required.
 
 ## Internets and devices
 
@@ -24,9 +24,11 @@ An Internet is a set of pages hosted by its owner, with its own signing key, mem
 
 ### Find, visit and switch
 
-Global shows signed listings from direct neighbors. An owner can also use Chat to send a listing one link farther. These entries say **Via peer**. If a listing is open, anyone receiving it can join. A locked listing exposes the title, owner key and passphrase-protected invitation. Direct listings refresh while the owner hosts and expire after about 75 seconds without a refresh. The list can be empty when there are no peers or nobody is listing. MeshTor has no central catalog or permanent directory server. Discovery is best effort and can take minutes or time out. You can use an invitation from a trusted host without first finding each other on Global.
+Choose **List on Global** to let peers pass your signed listing across the mesh. Entries marked **Via mesh** came through other peers. Open listings allow anyone with a copy to join. Locked listings expose the title, owner key and a passphrase-protected invitation. Listings expire about 75 seconds after the owner signs them. Refreshes can follow different paths. Each computer shows a limited selection, so two people can see different directories. You can also join with an invitation from a trusted owner.
 
-Use **Join** or **Join by invitation**, then wait for **Owner signature verified**. That message verifies the key in the invitation. A stranger can use any display name, so compare the full owner ID. **My Internets** switches the entire desktop's selected Internet. Switching closes its old page connection, discards the visitor's received pages and replaces the local DNS names and Tor gateway isolation groups. Open Chat windows, independent terminal tools and Global discovery have their own sessions. The gateway revokes the site route on a switch. MeshTor Web closes the view when its route ends or the local page reports a change. Switching cannot erase downloads, clipboard contents, other apps or remote account activity. Close browsers before switching sensitive sessions.
+An older saved listing keeps its direct scope. To allow automatic forwarding, open **Edit front page**, enable **Let peers pass this listing across the mesh** and publish. The older one-time share option in Chat still adds only one link. Turning off listing stops new announcements. It cannot revoke invitations already received.
+
+Use **Join** or **Join by invitation**, then wait for **Owner signature verified**. That message verifies the key in the invitation. A stranger can use any display name, so compare the full owner ID. **My Internets** switches the entire desktop's selected Internet. Switching closes its old page connection, discards the visitor's received pages and replaces the local DNS names and Tor gateway isolation groups. Open Chat windows, independent terminal tools and Global discovery have their own sessions. The gateway revokes the site route on a switch. Web closes the view when its route ends or the local page reports a change. Switching cannot erase downloads, clipboard contents, other apps or remote account activity. Close browsers before switching sensitive sessions.
 
 Use **Settings** to choose a personal name and which page to open first. Use the sliders on Global to change its welcome message and page accent locally. On a visitor's Internet the owner's pages stay signed. A visitor can change their own starting page without changing anyone else's view. Reopen **Internets** or use the browser’s Home button to return to your selected start page. A fresh OS boot starts on its configured base page. Choose a saved Internet to reconnect or resume hosting.
 
@@ -72,26 +74,32 @@ Open **Chat** from Home or run `chat`. Public chat, threads and direct messages 
 
 | Action | How to use it |
 | --- | --- |
-| Post a question | Open **Public chat** with **Alt+1**. Each new post starts a thread. Messages go to your current direct neighbors. |
+| Post a question | Open **Public chat** with **Alt+1**. Each new post starts a thread. Compatible peers can pass public messages on, even with their Chat windows closed. |
 | Find a discussion | Open **Threads** with **Alt+2** or press **Ctrl+F**. Search by author or words in a post or reply. Toggle **Active** and **Newest**. Select a post to read or reply. Replies are public. |
-| Find a person | Press **Ctrl+K**, type a name or part of an address and press **Enter**. You can also select an author in a conversation. Check **My identity** for the full address. |
+| Find a person | Press **Ctrl+K**, type a name or part of a direct address and press **Enter**. Select a direct author to message them. For authors marked **via mesh**, reply in the public thread. |
 | Use a public name | In **My identity**, choose an optional name for new public posts in this window. Anyone can use the same name. It does not identify or authenticate a person. |
 | Return to a conversation | Press **Esc** to clear a search or go back. Drafts stay with each recipient or thread while the window is open, up to 64 recent drafts. |
 
 ### Exchange Internets
 
-1. Open **Chat → Internets** with **Alt+3**. Filter by name or owner ID. **Create or join** opens MeshTor Web. Select a listing to check the full owner ID and enter any passphrase before switching. A switch affects the entire desktop and stops any Internet you were hosting.
+1. Open **Chat → Internets** with **Alt+3**. Filter by name or owner ID. **Create or join** opens Web. Select a listing to check the full owner ID and enter any passphrase before switching. A switch affects the entire desktop and stops any Internet you were hosting.
 2. Choose **Mention in chat** to prepare a public post about a listing. Review it and press **Send**. It contains a public identifier and a title. Readers can open **View listing** if the signed listing is available to them. Mentions cannot grant access on their own.
-3. To reach more people while hosting a listed Internet, choose **Share my public listing one link farther** and confirm. Compatible neighbors can forward a separately signed listing to their neighbors once. It expires after about 75 seconds. Forwarding is rate limited, and there is no guarantee of delivery. Anyone who receives the public invitation can keep a copy. A passphrase can limit who can use it.
+3. While you host a newly listed Internet, MeshTor automatically renews its listing. Each recipient checks the owner's signature. Joining opens a separate connection to the owner over Tor. The intermediary can see the public listing and cannot sign page updates as the owner.
 4. To invite one person, host your Internet in Web, open a direct conversation, choose **Send invite** and check their full address before confirming. They can choose **Review invite** to check the owner ID and decide whether to join. Send a passphrase separately through a trusted channel. A visitor can forward an invitation. Keep private room codes and invitations out of public posts.
 
-The feed collects up to 120 recent topics with the original post and 49 recent replies each. **Active** favors recent replies and gives a small boost to busy threads. No central account, remote history or automatic chat forwarding is involved. A reply can arrive without the original post if you joined later or have different neighbors. Older clients can read the plain text of a reply.
+The feed keeps up to 120 recent topics with the original post and 49 recent replies each. **Active** favors recent replies and gives a small boost to busy threads. A missing original fills in if it arrives later. There is no central history. The fingerprint beside a relayed name identifies a temporary signing key. Anyone can choose the same display name.
+
+### How far a post travels
+
+Your direct peers receive ordinary chat text for compatibility. An upgraded sender also signs a short-lived copy for forwarding. Replies prefer links used by that thread. A peer checks the signature, expiry and duplicates before forwarding. Public chat expires in transit after about a minute. Private messages, private rooms and unlisted invitations stay outside this forwarding path.
+
+Each sender gives a post or reply 48 transmissions and a listing refresh 32, in addition to direct traffic. Each forward spends one and splits the balance between at most two peers. Paths stop at 24 links or earlier when the allowance runs out. Cooperating peers limit forwarding to five envelopes and 4 KiB of payload per second on average, with short bursts. One envelope and 1 KiB per second are reserved for discovery. An overloaded link may skip messages. These limits keep normal traffic per post independent of the size of Global. They also mean there is no guarantee a particular person will receive a post, a reply or a listing.
 
 ### Test two computers
 
 Boot the same release in Global mode on each computer and open **Chat** on both. Wait for a connected peer in the left column. If you see several neighbors, use **My identity** on each machine and compare the full addresses over a trusted channel. A count of one alone cannot prove that the other computer is yours.
 
-- **Public chat** sends a line to every current direct neighbor. The desktop blocks sending while nobody is connected. If the button is disabled, wait for a link and send a fresh line. Old previews can echo an unsent line on screen.
+- **Public chat** can reach people beyond your direct neighbors. The desktop blocks sending while nobody is connected. If the button is disabled, wait for a link and send a fresh line.
 - **Direct messages** go to one selected neighbor. The sidebar shows unread counts and recent contacts. A peer marked **left** is unavailable. A `v1` entry needs a newer image to receive direct messages. A direct message never falls back to a broadcast.
 - **Queued** counts local outgoing queues that accepted the message. The sender has no proof of delivery or reading. There is no offline inbox. Chat retains up to 150 recent entries per conversation in the window, bounded to 64 conversations. Closing a window discards its local view.
 
@@ -104,7 +112,7 @@ Boot the same release in Global mode on each computer and open **Chat** on both.
 
 The default boot keeps the global mesh running alongside private rooms. For a session with **no automatic public participation**, choose **Private networks only** in the boot menu. This starts the web gateway and local room controls without opening a public mesh onion service or looking up public introductions. **Chat** opens the private network chooser. The ordinary global peer count excludes private rooms in every mode.
 
-![Private network controls in a private-only session](private-network.png)
+![Join or create a private network in Friends](loom-friends.png)
 
 For Chat, people on the same home Wi-Fi follow the same steps. Their connections still use Tor. There is no LAN broadcast, automatic access to home devices, or offline Wi-Fi chat. The four private connection slots are shared with Internets. An active owner or visitor uses one slot. Each member can have up to eight direct connections in a room. In a larger or partially connected room, only the sender's direct neighbors receive a group line.
 

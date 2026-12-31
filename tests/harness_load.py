@@ -77,7 +77,7 @@ def main():
     try:
         if args.apps:
             web = app("web")
-            find_window("MeshTor Web", web.pid)
+            find_window("Web", web.pid)
             editor = app("mousepad", "--disable-server")
             find_window("Mousepad", editor.pid)
             print("Background apps ready: Web and Mousepad", flush=True)
@@ -92,11 +92,11 @@ def main():
         wm("-ir", term, "-e", "0,639,284,530,220")
         rain = app("rain", "--minute", "--once", "--target", str(args.target),
                    *(["--timings"] if args.timings else []))
-        find_window("Digital rain", rain.pid)
+        find_window("Rain", rain.pid)
         wm("-ia", desk)
         wm("-ia", term)
         if args.settings:
-            wm("-F", "-a", "MeshTor")
+            wm("-x", "-a", "MeshHome")
         time.sleep(1.5)
         print("HARNESS READY", args.target, flush=True)
         initial = pressure()
@@ -109,7 +109,8 @@ def main():
         switched = False
         while rain.poll() is None:
             if args.mixed and not switched and time.monotonic() - begin >= 37:
-                wm("-F", "-a", "MeshTor")
+                # Match the launcher class even when its title is translated.
+                wm("-x", "-a", "MeshHome")
                 print("SETTINGS READY", flush=True)
                 switched = True
             if any(process.poll() is not None for process in started if process is not rain):

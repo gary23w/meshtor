@@ -34,6 +34,9 @@ const TARGET: usize = 4;
 // unchanged and predict only HTTPS on startup. No host is contacted.
 const GLOBAL_PREEMPTIVE_LIMIT: usize = 12 + MAX;
 const HANDOFF: usize = 3;
+// One chance to try the other direction before the seven-second directory
+// refresh. The normal dial queue still enforces its rate and identity checks.
+const REVERSE_AFTER: Duration = Duration::from_millis(3800);
 const WAIT: Duration = Duration::from_secs(40);
 const GREETING: &[u8] = b"mt-live-1\n";
 const PORT: u16 = 9002;
@@ -42,6 +45,7 @@ struct Peer {
     tx: mpsc::Sender<(bool, String)>,
     modern: bool,
     bulletins: bool,
+    relay: bool,
     degree: usize,
 }
 type Peers = HashMap<Addr, Peer>;
@@ -91,6 +95,20 @@ impl Network {
     }
     fn seeking(&self) -> bool {
         self.count() < if self.private { MAX } else { TARGET }
+    }
+    fn reverse_hints(&self, hints: Vec<(Addr, String)>) {
+        if self.private || !self.seeking() {
+            return;
+        }
+        for (id, name) in hints.into_iter().take(HANDOFF) {
+            if id != self.id.addr()
+                && name != self.onion
+                && onion(&name)
+                && !self.redundant_dial(Some(id), &name)
+            {
+                let _ = self.hints.try_send((Some(id), name));
+            }
+        }
     }
     // Only a Noise-authenticated Global link can receive this shortlist.
     // Never give a public discovery slot a neighbor list or a room address.
@@ -192,6 +210,7 @@ impl Network {
                     tx,
                     modern: self.private,
                     bulletins: false,
+                    relay: false,
                     degree: TARGET,
                 },
             );
@@ -212,7 +231,7 @@ impl Network {
             if !me.private {
                 // Legacy clients silently ignore unknown control prefixes.
                 // Never send a larger frame before the other end opts in.
-                for capability in [&b"\x002"[..], b"\x00G2"] {
+                for capability in [&b"\x002"[..], b"\x00M2", b"\x00G2"] {
                     let mut body = vec![packet::CHAT];
                     body.extend(capability);
                     let hello = packet::build_ipv6(me.id.addr(), peer, &body);
@@ -271,23 +290,50 @@ impl Network {
         };
         let reader = async {
             let joined = std::time::Instant::now();
+            let reverse_at = tokio::time::Instant::now() + REVERSE_AFTER;
+            let mut reverse = Vec::new();
+            let mut tried_reverse = false;
             let burst = if self.private { 128 } else { 16 };
             let mut budget = burst;
             let mut bulk = social::BULK_BURST;
+            let mut relays = social::RELAY_BURST;
             let mut since = std::time::Instant::now();
             loop {
-                let Ok(Ok((t, b))) = timeout(Duration::from_secs(115), read.recv()).await else {
+                // Preserve a partially read frame across the timer. A cancelled
+                // recv could otherwise lose part of the encrypted stream.
+                let incoming = timeout(Duration::from_secs(115), read.recv());
+                tokio::pin!(incoming);
+                let frame = tokio::select! {
+                    biased;
+                    _ = tokio::time::sleep_until(reverse_at), if !reverse.is_empty() => {
+                        tried_reverse = true;
+                        self.reverse_hints(std::mem::take(&mut reverse));
+                        incoming.await
+                    }
+                    frame = &mut incoming => frame,
+                };
+                let Ok(Ok((t, b))) = frame else {
                     break;
                 };
                 if since.elapsed() >= Duration::from_secs(5) {
                     budget = burst;
                     bulk = social::BULK_BURST;
+                    relays = social::RELAY_BURST;
                     since = std::time::Instant::now();
                 }
                 let bulletin = !self.private
                     && t == FrameType::Data
                     && (b.get(41..44) == Some(b"\x00G[") || b.get(41..43) == Some(b"\x00P"));
-                let remaining = if bulletin { &mut bulk } else { &mut budget };
+                // A busy file transfer must not spend the public feed's
+                // allowance, or vice versa. The hub applies tighter limits.
+                let relay = bulletin && b[43..].starts_with(social::RELAY_PREFIX);
+                let remaining = if relay {
+                    &mut relays
+                } else if bulletin {
+                    &mut bulk
+                } else {
+                    &mut budget
+                };
                 if *remaining == 0 {
                     break;
                 }
@@ -309,11 +355,18 @@ impl Network {
                                 && a != self.id.addr()
                                 && o != self.onion
                                 && a != peer
-                                && (self.id.addr() < a
-                                    || joined.elapsed() >= Duration::from_secs(6))
                                 && !self.peers.lock().unwrap().contains_key(&a)
                             {
-                                let _ = self.hints.try_send((Some(a), o));
+                                if self.id.addr() < a || joined.elapsed() >= Duration::from_secs(6)
+                                {
+                                    let _ = self.hints.try_send((Some(a), o));
+                                } else if !self.private
+                                    && !tried_reverse
+                                    && reverse.len() < HANDOFF
+                                    && !reverse.iter().any(|(id, name)| *id == a || *name == o)
+                                {
+                                    reverse.push((a, o));
+                                }
                             }
                         }
                     }
@@ -342,6 +395,12 @@ impl Network {
                             }
                             continue;
                         }
+                        if !self.private && &b[41..] == b"\x00M2" {
+                            if let Some(p) = self.peers.lock().unwrap().get_mut(&peer) {
+                                p.relay = true;
+                            }
+                            continue;
+                        }
                         if !self.private && &b[41..] == b"\x00G2" {
                             if let Some(p) = self.peers.lock().unwrap().get_mut(&peer) {
                                 p.bulletins = true;
@@ -354,7 +413,7 @@ impl Network {
                                 .lock()
                                 .unwrap()
                                 .get(&peer)
-                                .is_some_and(|p| p.bulletins)
+                                .is_some_and(|p| p.bulletins && (!relay || p.relay))
                             {
                                 continue;
                             }
@@ -504,9 +563,7 @@ async fn control(n: Arc<Network>, socket: &str) -> Result<()> {
                     if b == b'\n' {
                         if let Ok(s) = std::str::from_utf8(&line) {
                             if clean(s) {
-                                for peer in n.peers.lock().unwrap().values() {
-                                    let _ = peer.tx.try_send((false, s.to_string()));
-                                }
+                                social::deliver(&n, "*", s, false);
                             }
                         }
                         line.clear();
@@ -522,7 +579,11 @@ async fn control(n: Arc<Network>, socket: &str) -> Result<()> {
                     if direct {
                         continue;
                     }
-                    let line = format!("{}  {}\n", short(addr), body);
+                    let line = if body.starts_with("\0R") {
+                        format!("{} via mesh  {}\n", short(addr), &body[18..])
+                    } else {
+                        format!("{}  {}\n", short(addr), body)
+                    };
                     if output.write_all(line.as_bytes()).await.is_err() {
                         break;
                     }
@@ -649,6 +710,18 @@ fn lookup_budget(alternate: bool, peers: usize, rounds: u8) -> Duration {
 struct Volunteer {
     task: Option<tokio::task::JoinHandle<()>>,
     alternate: bool,
+    first_contact: Option<tokio::time::Instant>,
+}
+impl Volunteer {
+    // A late joiner can hear from the other slot while its first slot is
+    // still loading. Give that dial a short chance before publishing a
+    // competing descriptor. An untrusted hint cannot renew this grace.
+    fn waiting_for_link(&self, now: tokio::time::Instant) -> bool {
+        self.task.is_none()
+            && self
+                .first_contact
+                .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(5))
+    }
 }
 
 impl Drop for Volunteer {
@@ -673,7 +746,7 @@ async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &
     let Some(client) = &n.c else { return };
     let target = slot_target(alternate);
     let mut changes = n.changes.subscribe();
-    let fallback = Duration::from_secs(14 + u64::from(OsRng.next_u32() % 16));
+    let fallback = Duration::from_secs(10 + u64::from(OsRng.next_u32() % 10));
     let mut alone_since = tokio::time::Instant::now();
     let mut rounds = 0u8;
     sleep(Duration::from_millis(50 + OsRng.next_u32() as u64 % 450)).await;
@@ -704,6 +777,9 @@ async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &
         tokio::pin!(lookup);
         let publish = |switch: bool| {
             let mut host = role.lock().unwrap();
+            if host.waiting_for_link(tokio::time::Instant::now()) {
+                return;
+            }
             if host.alternate != alternate {
                 if !switch || !alternate || n.count() != 0 {
                     return;
@@ -742,7 +818,12 @@ async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &
                 && n.seeking()
                 && !n.peers.lock().unwrap().values().any(|p| p.onion == o)
             {
-                let _ = n.hints.try_send((None, o));
+                if n.hints.try_send((None, o)).is_ok() && n.count() == 0 {
+                    role.lock()
+                        .unwrap()
+                        .first_contact
+                        .get_or_insert_with(tokio::time::Instant::now);
+                }
             }
         } else if n.count() < 2 {
             publish(alone_since.elapsed() >= fallback);
@@ -785,6 +866,7 @@ async fn discover(n: Arc<Network>, label: &str) {
     let role = Mutex::new(Volunteer {
         task: None,
         alternate: false,
+        first_contact: None,
     });
     tokio::join!(
         discover_slot(n.clone(), seeds[first], false, &role),
@@ -890,6 +972,54 @@ mod discovery_tests {
     use super::*;
 
     #[test]
+    fn late_joiner_grace_is_bounded() {
+        let now = tokio::time::Instant::now();
+        let mut role = Volunteer {
+            task: None,
+            alternate: false,
+            first_contact: None,
+        };
+        assert!(!role.waiting_for_link(now));
+        role.first_contact.get_or_insert(now);
+        assert!(role.waiting_for_link(now + Duration::from_secs(4)));
+        role.first_contact
+            .get_or_insert(now + Duration::from_secs(4));
+        assert!(!role.waiting_for_link(now + Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn reverse_pass_is_bounded_and_global_only() {
+        let mut n = local::network(Identity::generate());
+        let (tx, mut rx) = mpsc::channel(12);
+        let node = Arc::get_mut(&mut n).unwrap();
+        node.hints = tx;
+        let make = || {
+            (1..=6)
+                .map(|i| {
+                    (
+                        [i; 16],
+                        format!("{}.onion", ((b'a' + i) as char).to_string().repeat(56)),
+                    )
+                })
+                .collect()
+        };
+        node.private = true;
+        node.reverse_hints(make());
+        assert!(rx.try_recv().is_err());
+        node.private = false;
+        node.reverse_hints(vec![
+            (node.id.addr(), format!("{}.onion", "a".repeat(56))),
+            ([7; 16], "localhost".into()),
+        ]);
+        assert!(rx.try_recv().is_err());
+        node.reverse_hints(make());
+        for i in 1..=HANDOFF {
+            assert_eq!(rx.try_recv().unwrap().0, Some([i as u8; 16]));
+        }
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
     fn spare_routes_and_lookup_policy_are_bounded() {
         global_config().unwrap();
         assert_eq!(GLOBAL_PREEMPTIVE_LIMIT, 20);
@@ -965,6 +1095,7 @@ mod discovery_tests {
                     tx,
                     modern: true,
                     bulletins: true,
+                    relay: true,
                     degree: 1,
                 },
             );
@@ -993,6 +1124,7 @@ mod discovery_tests {
                     tx,
                     modern: true,
                     bulletins: false,
+                    relay: false,
                     degree: i + 1,
                 },
             );

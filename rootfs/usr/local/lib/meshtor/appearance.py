@@ -15,27 +15,61 @@ class Theme(NamedTuple):
     accent: str
     text: str
     muted: str
+    secondary: str
+    caution: str
+    danger: str
+    thread: str
     heading: str = "DejaVu Sans"
 
     @property
+    def system_name(self):
+        return {"standard": "MeshTor", "ember": "MeshTorEmber", "garrett": "MeshTorGarrett"}[self.variant]
+
+    def app_icon(self, name):
+        return f"/usr/share/pixmaps/{name}-{self.variant}.png"
+
+    @property
     def icon(self):
-        suffix = "" if self.variant == "ember" else "-" + self.variant
-        return f"/usr/share/pixmaps/meshtor{suffix}.png"
+        return f"/usr/share/pixmaps/meshtor-{self.variant}.png"
 
 
-# Keep the original preference IDs so installed desktops retain their choice.
+# Preference keys are stable, including installations that saved Standard.
 DEFAULT = "Standard"
 THEMES = {
-    DEFAULT: Theme("Peaceful", "standard", "#09141e", "#10212f", "#162f3e",
-                   "#254250", "#72edc2", "#f1faff", "#aec9dc"),
-    "Agent Garrett": Theme("Agent Garrett", "garrett", "#000000", "#0d0d0d", "#202020",
-                           "#494949", "#ffffff", "#ffffff", "#bdbdbd"),
+    DEFAULT: Theme("Loom", "standard", "#0c1011", "#13191b", "#1d2929",
+                   "#30403f", "#59f2ad", "#edf5f0", "#acbdb9",
+                   "#bc9dff", "#ffd086", "#ff9288", "#223735"),
+    "Agent Garrett": Theme("Agent Garrett", "garrett", "#000000", "#0c0c0c", "#202020",
+                           "#494949", "#ffffff", "#ffffff", "#bdbdbd",
+                           "#cdcdcd", "#ffffff", "#ffffff", "#202020"),
     "0rcus": Theme("0rcus", "ember", "#100d10", "#1b1518", "#2c1c1d",
-                   "#3c2929", "#ff8039", "#fff1e3", "#c9b7b1", "Chakra Petch"),
+                   "#4a3333", "#ff914c", "#fff1e3", "#c9b7b1",
+                   "#ffcf8f", "#ffbb6b", "#ff9984", "#42231a", "Chakra Petch"),
 }
 CHOICES = {key: theme.label for key, theme in THEMES.items()}
 _SAVED = {(key + "\n").encode("ascii"): key for key in THEMES}
 _LIMIT = max(map(len, _SAVED)) + 1
+
+
+def gtk_css(p):
+    """Shared GTK chrome. Leave site content and native control sizing alone."""
+    return f"""
+        window, viewport, dialog {{background:{p.bg};color:{p.text};}}
+        entry, button, menu, popover, tooltip, check, radio {{
+            background:{p.panel}; color:{p.text}; border:1px solid {p.edge};
+            border-radius:2px; box-shadow:none; text-shadow:none; transition:none;
+        }}
+        button:hover, menuitem:hover {{background:{p.raised}; color:{p.accent};}}
+        entry:focus, button:hover {{border-color:{p.accent};}}
+        entry selection, check:checked, radio:checked {{
+            background:{p.accent}; color:{p.bg}; border-color:{p.accent};
+        }}
+        button:focus, checkbutton:focus {{outline:2px solid {p.accent};outline-offset:-3px;}}
+        button:disabled, menuitem:disabled {{color:{p.muted};}}
+        scrollbar trough {{background:{p.bg};}}
+        scrollbar slider {{background:{p.edge};border:0;border-radius:1px;}}
+        scrollbar slider:hover {{background:{p.muted};}}
+    """
 
 
 def path():

@@ -13,7 +13,7 @@ ROOT = HERE.parent
 sys.path[:0] = [str(HERE), str(ROOT / "rootfs/usr/local/lib/meshtor"), str(ROOT / "tools")]
 from bulletins import Board
 from test_bulletins import Channel, PNG, publish
-from site_images import build, write_outputs
+from site_images import build, sites, write_outputs
 import webassets
 
 ORIGIN = "https://example.org"
@@ -29,6 +29,46 @@ class SiteBuild(unittest.TestCase):
         self.colors = self.folder / "colors.css"
         self.colors.write_text(".mt-name{color:#108010}", encoding="ascii")
         self.paths = [self.cover, self.colors]
+
+    def test_mirrors_reuse_bytes_but_require_live_approval_for_each_origin(self):
+        mirror = "http://5ekxbftvqg26oir5wle3p27ax3wksbxcecnm6oemju7bjra2pn26s3qd.onion"
+        generated = sites(ORIGIN, self.paths, "/art/", [mirror, "https://cdn.example.org/"])
+        main = next(generated)
+        self.cover.unlink()
+        onion, other = generated
+        self.assertEqual([row[0] for row in (main, onion, other)], [".", "mirror-1", "mirror-2"])
+        packs = []
+        for folder, root, data in (main, onion, other):
+            bundle = json.loads(data["site.mtpack"])
+            self.assertEqual(bundle["origin"], root)
+            self.assertEqual(data["meshtor.css"], main[2]["meshtor.css"])
+            write_outputs(self.folder / folder, data, False)
+            write_outputs(self.folder / folder, data, True)
+            packs.append(webassets.prepare(dict(bundle, expires=int(time.time())+60)))
+        self.assertEqual(len({p[2] for p in packs}), 3)
+        for pack in packs:
+            self.assertEqual(pack[3], packs[0][3])
+            for response in packs:
+                headers = {"MeshTor-Assets": response[2], "Cache-Control":"max-age=60, public"}
+                permitted = webassets.allowed(pack, response[0]+"/", 200, "text/html", headers.get)
+                self.assertEqual(permitted, pack[0] == response[0])
+                if pack != response:
+                    self.assertFalse(webassets.allowed(pack, pack[0]+"/", 200, "text/html", headers.get))
+
+    def test_mirrors_require_distinct_safe_roots(self):
+        for invalid in [[ORIGIN+"/"], ["http://a.example.org"], ["https://cdn.example.org/path"],
+                        ["https://a.example.org"]*9, ["https://localhost"], ["http://wrong.onion"]]:
+            with self.assertRaises(ValueError):
+                list(sites(ORIGIN, self.paths, "/", invalid))
+
+    def test_public_cache_directives_are_exact_and_order_independent(self):
+        for cache in ("public,max-age=3", "MAX-AGE=12, PUBLIC", " public\t,\tmax-age=600 "):
+            self.assertTrue(webassets.public_lifetime(cache))
+        for cache in (None, "public", "max-age=3", "public,public", "public,max-age=1,max-age=1",
+                      "max-age=300, public, private", "public, max-age=0", "private, max-age=3",
+                      "no-store,public,max-age=1", "public,max-age=1,", "public,\nmax-age=1",
+                      "public,max-age=0002", "public, max-age=3, no-cache"):
+            self.assertFalse(webassets.public_lifetime(cache))
 
     def test_outputs_round_trip_and_detect_change(self):
         artifacts = build(ORIGIN, self.paths, "/public/img/")

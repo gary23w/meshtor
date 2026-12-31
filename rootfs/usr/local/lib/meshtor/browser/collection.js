@@ -50,7 +50,7 @@ function bookOpen(name, focus=true) {
   if (file.kind === "png") view.append(bookImage(file));
   else if (file.kind === "deb") {
     view.append(tag("h4","Verify before installing"),
-      tag("p","Open Software → Shared apps, or run apps --shared in Terminal. Choose " + file.package + ". The owner must approve and Debian must list exactly these bytes."),
+      tag("p","Open Shared apps in Software, or run apps --shared in Terminal. Choose " + file.package + ". The owner must approve and Debian must list exactly these bytes."),
       tag("p","Installing software can change the system. A shared copy by itself does not grant installation rights."));
   } else if (file.kind === "html") {
     view.append(tag("small","Reader view · External links, scripts, forms and site styling disabled"));

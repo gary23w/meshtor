@@ -16,6 +16,10 @@ async function test() {
     await page.goto(pathToFileURL(ui).href);
     page.setDefaultTimeout(2500);
     await page.waitForSelector(".site");
+    assert.equal(await page.locator("#home img").evaluate(async img => {
+      await img.decode();
+      return img.naturalWidth;
+    }), 256);
     assert.equal(await page.locator("body").getAttribute("data-theme"),"Standard");
     for (const [width,height] of [[1280,800],[800,540],[360,740],[320,568]]) {
       await page.setViewportSize({width,height});
@@ -50,7 +54,7 @@ async function test() {
     }),["0px","0px","0px","2px","rgba(0, 0, 0, 0)"]);
     await page.click("#settings");
     const picker = page.locator("#desktopTheme");
-    assert.deepEqual(await picker.locator("option").allTextContents(),["Peaceful","Agent Garrett","0rcus"]);
+    assert.deepEqual(await picker.locator("option").allTextContents(),["Loom","Agent Garrett","0rcus"]);
     assert.equal(await picker.inputValue(),"Standard");
     await page.fill('[name="alias"]',"Unsaved name");
     for (const theme of ["Agent Garrett","0rcus","Standard"]) {

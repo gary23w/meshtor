@@ -4,6 +4,9 @@ from hashlib import sha3_256
 import http.client
 import json
 from pathlib import Path
+import re
+import shutil
+import struct
 import sys
 import tempfile
 import threading
@@ -15,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LIB = ROOT / "rootfs/usr/local/lib/meshtor"
 sys.path.insert(0, str(LIB))
 import appearance
+import identity
 import portal
 from hub import Hub
 
@@ -23,7 +27,7 @@ class Desktop(unittest.TestCase):
     def test_startup_and_saved_themes(self):
         with tempfile.TemporaryDirectory() as home, patch("appearance.path", return_value=Path(home) / "appearance"):
             self.assertEqual(appearance.read(), "Standard")
-            self.assertEqual(appearance.CHOICES[appearance.read()], "Peaceful")
+            self.assertEqual(appearance.CHOICES[appearance.read()], "Loom")
             self.assertFalse(appearance.path().exists())
             for key in ("0rcus", "Agent Garrett", "Standard"):
                 appearance.write(key)
@@ -34,6 +38,50 @@ class Desktop(unittest.TestCase):
                 self.assertEqual(appearance.read(), "Standard")
             garrett = appearance.THEMES["Agent Garrett"]
             self.assertEqual((garrett.bg, garrett.text, garrett.accent), ("#000000", "#ffffff", "#ffffff"))
+
+    def test_browser_and_desktop_use_the_same_palette(self):
+        css = (portal.STATIC / "theme.css").read_text()
+        for key, theme in appearance.THEMES.items():
+            selector = ":root" if key == appearance.DEFAULT else f'body[data-theme="{key}"]'
+            block = css.split(selector + "{", 1)[1].split("}", 1)[0]
+            colors = dict(re.findall(r"--([a-z]+):(#[0-9a-f]{6})", block))
+            with self.subTest(key=key):
+                self.assertEqual(colors, dict(bg=theme.bg, panel=theme.panel, line=theme.edge,
+                                              ink=theme.text, mut=theme.muted, accent=theme.accent,
+                                              secondary=theme.secondary, raised=theme.raised,
+                                              danger=theme.danger))
+
+    def test_launcher_names(self):
+        apps = ROOT / "rootfs/usr/share/applications"
+        for filename, label in (("meshtor", "Home"), ("meshtor-home", "Home"), ("meshtor-web", "Web")):
+            entry = (apps / (filename + ".desktop")).read_text().splitlines()
+            self.assertIn("Name=" + label, entry)
+
+    @unittest.skipUnless(shutil.which("rsvg-convert"), "needs the ISO's SVG renderer")
+    def test_desktop_icons_come_from_the_bundled_mark(self):
+        def check_png(file, size):
+            data = file.read_bytes()
+            self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(struct.unpack(">II", data[16:24]), (size, size))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            identity.install(root)
+            icons = root / "usr/share/icons/hicolor"
+            master = portal.STATIC / "mark.png"
+            check_png(master, 256)
+            self.assertIn(base64.b64encode(master.read_bytes()),
+                          (icons / "scalable/apps/meshtor.svg").read_bytes())
+            for size in (16, 24, 32, 48, 64, 128, 256):
+                check_png(icons / f"{size}x{size}/apps/meshtor.png", size)
+            variants = set()
+            for theme in appearance.THEMES.values():
+                mark = root / theme.icon.lstrip("/")
+                check_png(mark, 128)
+                variants.add(mark.read_bytes())
+                for name in ("web", "chat", "games", "friends", "files", "tools", "editor", "terminal"):
+                    check_png(root / theme.app_icon(name).lstrip("/"), 64)
+            self.assertEqual(len(variants), len(appearance.THEMES))
 
     def test_published_onion_addresses(self):
         data = json.loads((portal.STATIC / "sites.json").read_text())
@@ -96,6 +144,9 @@ class Desktop(unittest.TestCase):
         page = (portal.STATIC / "index.html").read_text()
         self.assertNotRegex(page, r'(?:src|href)="(?:https?:)?//')
         self.assertNotIn("preview.js",page)
+        self.assertEqual(portal.FILES["/mark.png"], ("mark.png", "image/png"))
+        self.assertIn('src="/mark.png"', page)
+        self.assertIn('href="/mark.png"', page)
         self.assertNotIn("mtlab=", (ROOT / "grub.cfg").read_text())
         self.assertNotIn("vm_probe", (ROOT / "assemble.sh").read_text())
         self.assertFalse((LIB / "vm_probe.py").exists())

@@ -20,8 +20,8 @@ FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascrip
          "/bulletins.css": ("bulletins.css", "text/css"),
          "/display.ttf": ("../../../share/fonts/meshtor/ChakraPetch-Bold.ttf", "font/ttf"),
          "/labels.ttf": ("../../../share/fonts/meshtor/Rajdhani-SemiBold.ttf", "font/ttf"),
-         "/globe.js": ("globe.js", "text/javascript"), "/sites.json": ("sites.json", "application/json"),
-         "/theme.css": ("theme.css", "text/css"), "/mark.svg": ("mark.svg", "image/svg+xml")}
+         "/sites.json": ("sites.json", "application/json"),
+         "/theme.css": ("theme.css", "text/css"), "/mark.png": ("mark.png", "image/png")}
 
 
 def addresses():

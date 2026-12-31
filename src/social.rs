@@ -12,9 +12,12 @@ use zeroize::Zeroizing;
 pub(super) const MAX_LINE: usize = 48 * 1024;
 pub(super) const BULK_LINE: usize = 22 * 1024;
 pub(super) const BULK_BURST: usize = 112;
+pub(super) const RELAY_BURST: usize = 64;
+pub(super) const RELAY_PREFIX: &[u8] = b"[\"global1\",\"mesh2\",";
 
 pub(super) fn bulletin_line(line: &str) -> bool {
     line.len() <= BULK_LINE
+        && (!line.as_bytes().starts_with(RELAY_PREFIX) || line.len() <= 2048)
         && line.starts_with("[\"global1\",")
         && line.bytes().all(|c| (32..127).contains(&c))
 }
@@ -153,10 +156,29 @@ pub(super) async fn connections(
     }
 }
 
-fn deliver(n: &Network, to: &str, body: &str, ads: bool) -> (usize, usize) {
+pub(super) fn deliver(n: &Network, to: &str, body: &str, ads: bool) -> (usize, usize) {
+    // Local FIND -> DESK delivery from the signature verifier. No network
+    // frame can set the NUL marker or turn this label into a DM address.
+    if ads && !n.private && to.starts_with('~') {
+        let Some((label, topic)) = to[1..].split_once(':') else {
+            return (0, 0);
+        };
+        let mut author = [0; 16];
+        if label.len() != 32
+            || HEXLOWER.decode_mut(label.as_bytes(), &mut author).is_err()
+            || topic.len() != 16
+            || HEXLOWER.decode(topic.as_bytes()).is_err()
+            || !clean(body)
+        {
+            return (0, 0);
+        }
+        let _ = n.inbox.send((author, false, format!("\0R{topic}{body}")));
+        return (1, 1);
+    }
     // On FIND, broadcasts are still small directory listings. A public
     // file message goes to exactly one negotiated Global neighbor.
     let bulletin = ads && to != "*";
+    let relay = bulletin && body.as_bytes().starts_with(RELAY_PREFIX);
     if (ads && (n.private || (!bulletin && bulletin_line(body))))
         || if bulletin {
             !bulletin_line(body)
@@ -170,7 +192,12 @@ fn deliver(n: &Network, to: &str, body: &str, ads: bool) -> (usize, usize) {
     let mut eligible = 0;
     let mut sent = 0;
     for (id, p) in peers.iter() {
-        if to != "*" && (addr(id) != to || if bulletin { !p.bulletins } else { !p.modern }) {
+        let supported = if bulletin {
+            p.bulletins && (!relay || p.relay)
+        } else {
+            p.modern
+        };
+        if to != "*" && (addr(id) != to || !supported) {
             continue;
         }
         eligible += 1;
@@ -192,6 +219,11 @@ fn deliver(n: &Network, to: &str, body: &str, ads: bool) -> (usize, usize) {
         {
             sent += 1;
         }
+    }
+    // Only locally sent Global broadcasts can originate a public relay.
+    // Plain lines from old neighbors, DMs, and room traffic stay local.
+    if sent > 0 && !ads && to == "*" && !n.private {
+        let _ = n.directory.send((n.id.addr(), true, body.to_owned()));
     }
     (sent, eligible)
 }
@@ -221,8 +253,10 @@ pub(super) async fn desktop(
         let response = tokio::select! {
             _=tick.tick()=>{
                 let mut peers=n.peers.lock().unwrap().iter().map(|(id,p)|{
-                    let capable = if ads { p.bulletins } else { p.modern };
-                    format!("{}:{}",addr(id),capable as u8)
+                    let flag = if !ads { p.modern as u8 }
+                        else if p.bulletins && p.relay { 2 }
+                        else { p.bulletins as u8 };
+                    format!("{}:{}",addr(id),flag)
                 }).collect::<Vec<_>>();
                 peers.sort();
                 if last.as_ref()==Some(&peers){continue}
@@ -231,6 +265,10 @@ pub(super) async fn desktop(
                 out
             }
             data=inbox.recv()=>match data{
+                Ok((id,true,body)) if ads && id==n.id.addr() =>
+                    format!("IN\t{}\t2\t{}\n",addr(&id),body),
+                Ok((id,false,body)) if !ads && !n.private && body.starts_with("\0R") =>
+                    format!("IN\t{}\t2:{}\t{}\n",addr(&id),&body[2..18],&body[18..]),
                 Ok((id,dm,body))=>format!("IN\t{}\t{}\t{}\n",addr(&id),dm as u8,body),
                 Err(broadcast::error::RecvError::Lagged(_))=>"BUSY\n".into(),
                 Err(_)=>return Ok(()),
@@ -454,6 +492,7 @@ mod tests {
                 tx,
                 modern: true,
                 bulletins: false,
+                relay: false,
                 degree: 1,
             },
         );
@@ -465,6 +504,11 @@ mod tests {
         n.private = false;
         assert_eq!(deliver(n, &to, &data, true), (0, 0)); // legacy
         n.peers.lock().unwrap().get_mut(&id).unwrap().bulletins = true;
+        let envelope = "[\"global1\",\"mesh2\",1,0,[]]";
+        assert_eq!(deliver(n, &to, envelope, true), (0, 0));
+        n.peers.lock().unwrap().get_mut(&id).unwrap().relay = true;
+        assert_eq!(deliver(n, &to, envelope, true), (1, 1));
+        assert_eq!(rx.try_recv().unwrap(), (false, format!("\0G{envelope}")));
         assert_eq!(deliver(n, "*", &data, true), (0, 0));
         assert_eq!(deliver(n, "*", "[\"global1\",\"have\"]", true), (0, 0));
         assert_eq!(deliver(n, &to, &data, false), (0, 0)); // chat
@@ -473,6 +517,49 @@ mod tests {
         assert_eq!(rx.try_recv().unwrap(), (false, format!("\0G{data}")));
         assert_eq!(deliver(n, "*", "listing", true), (1, 1));
         assert_eq!(rx.try_recv().unwrap(), (false, "\0Wlisting".into()));
+    }
+    #[test]
+    fn public_relay_stays_separate_from_direct_and_room_traffic() {
+        let mut node = local::network(Identity::generate());
+        let n = Arc::get_mut(&mut node).unwrap();
+        let id = [7; 16];
+        let (tx, mut rx) = mpsc::channel(24);
+        n.peers.lock().unwrap().insert(
+            id,
+            Peer {
+                onion: String::new(),
+                tx,
+                modern: true,
+                bulletins: true,
+                relay: true,
+                degree: 1,
+            },
+        );
+        let mut events = n.directory.subscribe();
+        let mut local = n.inbox.subscribe();
+        let dest = format!("~{}:0123456789abcdef", addr(&id));
+        assert_eq!(deliver(n, "*", "room", false), (1, 1));
+        assert_eq!(deliver(n, &dest, "room", true), (0, 0));
+        assert_eq!(rx.try_recv().unwrap(), (false, "room".into()));
+        n.private = false;
+        assert_eq!(deliver(n, &addr(&id), "invite", false), (1, 1));
+        assert_eq!(rx.try_recv().unwrap(), (true, "invite".into()));
+        assert!(events.try_recv().is_err());
+        assert_eq!(deliver(n, "*", "public", false), (1, 1));
+        assert_eq!(rx.try_recv().unwrap(), (false, "public".into()));
+        assert_eq!(
+            events.try_recv().unwrap(),
+            (n.id.addr(), true, "public".into())
+        );
+        assert_eq!(deliver(n, &dest, "from mesh", false), (0, 0));
+        assert_eq!(deliver(n, "~bad:00", "x", true), (0, 0));
+        assert_eq!(deliver(n, &dest, "x\ny", true), (0, 0));
+        assert!(local.try_recv().is_err());
+        assert_eq!(deliver(n, &dest, "from mesh", true), (1, 1));
+        let (who, dm, body) = local.try_recv().unwrap();
+        assert_eq!(who, id);
+        assert!(!dm && !valid(&body, false));
+        assert!(rx.try_recv().is_err() && events.try_recv().is_err());
     }
     #[test]
     fn ui_fields_are_bounded() {

@@ -1,4 +1,4 @@
-"""Opt-in access to the same local Internet directory used by MeshTor Web."""
+"""Opt-in access to the same local Internet directory used by Web."""
 import http.client
 import json
 import queue
@@ -61,7 +61,7 @@ class Internets:
         flag = "loading" if refresh else "busy"
         if getattr(self, flag):
             if not refresh:
-                self.chat.status("Waiting for MeshTor Web…", GOLD)
+                self.chat.status("Waiting for Web…", GOLD)
             return
         setattr(self, flag, True)
         results = queue.SimpleQueue()
@@ -125,7 +125,7 @@ class Internets:
         def confirm(state):
             active = next((r for r in state["records"] if r["id"] == state["active"] and r["owner"]), None)
             if not active:
-                self.chat.status("Open an Internet you own in MeshTor Web first.", GOLD)
+                self.chat.status("Open an Internet you own in Web first.", GOLD)
                 return
             if self.chat.current != peer or self.chat.link != link:
                 return
@@ -163,7 +163,7 @@ class Internets:
             elif listing:
                 row, action, args = listing, "join", dict(id=key)
             else:
-                self.chat.status("Listing unavailable on this link. Ask the host for a direct invitation.", GOLD)
+                self.chat.status("Listing unavailable. Wait for a refresh or ask the host for an invitation.", GOLD)
                 return
             self.confirm_join(row, state["generation"], action, args, sender)
 
