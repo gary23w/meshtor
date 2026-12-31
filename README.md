@@ -2,7 +2,9 @@
 
 # <img src="docs/meshtor.png" width="48" height="48" align="absmiddle" alt=""> MeshTor OS
 
-[![Join the Agent Garrett Discord](https://img.shields.io/badge/Discord-Join%20Agent%20Garrett-5865F2?logo=discord&logoColor=white)](https://discord.gg/des74fqaz) · MeshTor OS is brought to you by the [Fuck Data Brokers community](https://agent.garrettstimpson.ca/discord).
+[![Join the Agent Garrett Discord](https://img.shields.io/badge/Discord-Join%20Agent%20Garrett-5865F2?logo=discord&logoColor=white)](https://discord.gg/des74fqaz)
+
+MeshTor OS is brought to you by the [Fuck Data Brokers community](https://agent.garrettstimpson.ca/discord).
 
 **Boot a USB drive and host your own Internet.** MeshTor OS is a Linux desktop that connects people peer to peer over Tor. Open **Web → Create Internet**, name your network and send a friend an invitation. They can open your signed front page, read a sensor at `garden.mesh` or get files from you. You need no MeshTor account, rented server, public domain or router setup.
 
