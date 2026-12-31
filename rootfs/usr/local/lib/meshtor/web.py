@@ -97,7 +97,7 @@ blockquote { border-inline-start: .25rem solid #ff8039; margin: 1rem 0; padding-
 """
 
 
-def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=False, *, account=None, simple=False):
+def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=False, *, account=None):
     if not local and not proxy_uri:
         raise RuntimeError("No private site route")
     # Never share the portal's loopback exception, renderer or script bridge.
@@ -153,7 +153,7 @@ def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=F
                 settings.set_feature_enabled(feature, False)
         view = WK.WebView(web_context=context, settings=settings,
                           default_content_security_policy=site_policy(scripts, reading, third_party,
-                                                                      account=account, simple=simple))
+                                                                      account=account))
         if reading:
             sheet = WK.UserStyleSheet.new(READ_CSS, WK.UserContentInjectedFrames.TOP_FRAME,
                                           WK.UserStyleLevel.USER, None, None)

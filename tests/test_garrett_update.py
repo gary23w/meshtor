@@ -128,11 +128,17 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(run.call_args.args[0][-1], "--build-version")
         self.assertFalse((self.store / "current").exists())
 
+    def test_legacy_setup_cannot_ship_the_new_browser_without_its_account_window(self):
+        archive = self.home / "setup.zip"
+        with self.assertRaisesRegex(SystemExit, "c07d38b"):
+            setup.build(archive)
+        self.assertFalse(archive.exists())
+
     def test_setup_rejects_customized_files_before_installing(self):
         archive = self.home / "setup.zip"
-        setup.build(archive)
-        with ZipFile(archive) as package:
-            self.assertEqual(set(package.namelist()), {"__main__.py", *setup.FILES})
+        with ZipFile(archive, "w") as package:
+            for name in setup.FILES:
+                package.writestr(name, b"fixture")
         (self.bundled / "web.py").write_text("my browser")
         (self.bundled / "garrett_host.py").write_text("my launcher")
         with self.assertRaises(SystemExit):

@@ -18,6 +18,11 @@ FILES = ("agent-garrett.sources", "garrett_update.py", *STOCK)
 def build(output):
     source = Path(__file__).resolve()
     lib = source.parents[1] / "rootfs" / LIB.relative_to("/")
+    # The 0.6.0 account window still calls make_view(simple=...). A 0.6.1
+    # browser by itself would break sign-in on the original installation.
+    if sha256((lib / "web.py").read_bytes()).hexdigest() != (
+            "48e9364dfc899b13345b6c7c4bc999083e6e9b289775673adde9ea5fb23fa6dc"):
+        raise SystemExit("Build the original 0.6.0 setup package from commit c07d38b.")
     with ZipFile(output, "w") as archive:
         for name in ("__main__.py", *FILES):
             data = (source if name == "__main__.py" else lib / name).read_bytes()

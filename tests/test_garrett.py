@@ -70,7 +70,6 @@ class Profile(unittest.TestCase):
                     scope="mcp:use")
         base = account.ORIGIN + account.AUTHORIZE + "?"
         state = account.consent(base + urlencode(opts))
-        self.assertIsNone(account.consent(account.JOIN))
         self.assertEqual(state, opts["state"])
         suffix = "?state=" + state + "&code=example-value"
         issued = suffix + "&" + urlencode({"iss": account.ISSUER})
@@ -126,17 +125,20 @@ class Profile(unittest.TestCase):
         self.assertNotIn(".value", account.PAGE_STATE)
         self.assertNotIn("cookie", account.PAGE_STATE)
 
-    def test_simple_account_view_only_restricts_styles(self):
-        def policy(host, simple):
-            return dict(rule.strip().split(" ", 1) for rule in
-                        site_policy(True, third_party=False, account=host, simple=simple).split(";"))
-        full, simple = policy(account.HOST, False), policy(account.HOST, True)
-        self.assertIn("'self'", full.pop("style-src"))
-        self.assertEqual(simple.pop("style-src"), "https://challenges.cloudflare.com 'unsafe-inline'")
-        self.assertEqual(full, simple)
-        for host in (account.DASH, None, "example.org"):
-            with self.assertRaises(ValueError):
-                policy(host, True)
+    def test_create_account_uses_default_login(self):
+        self.assertEqual(account.JOIN, "https://agent.garrettstimpson.ca/login")
+        self.assertIsNone(account.consent(account.JOIN))
+
+    def test_account_view_accepts_provider_styles_only_with_isolated_settings(self):
+        for host in (account.HOST, account.DASH):
+            rules = dict(rule.strip().split(" ", 1) for rule in
+                         site_policy(True, third_party=False, account=host).split(";"))
+            self.assertEqual(rules["style-src"], "'self' https://challenges.cloudflare.com 'unsafe-inline'")
+            for scripts, reading, third_party in ((False, False, False), (True, True, False), (True, False, True)):
+                with self.assertRaises(ValueError):
+                    site_policy(scripts, reading, third_party, account=host)
+        with self.assertRaises(ValueError):
+            site_policy(True, third_party=False, account="example.org")
 
     def test_account_routes_and_frames(self):
         generation = "a" * 24

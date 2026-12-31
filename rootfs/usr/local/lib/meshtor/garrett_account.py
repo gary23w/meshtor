@@ -21,7 +21,7 @@ CF_AUTHORIZE = "https://" + DASH + "/oauth2/auth"
 CF_CLIENT = "80bc327e23e901c0f92273853011e007"
 RETURN = RETURNS[HOST]
 PATH = urlsplit(RETURN).path
-JOIN = ORIGIN + "/login?" + urlencode({"return_to": "/dashboard?welcome=1&plan=agent&goal=desktop"})
+JOIN = ORIGIN + "/login"
 
 
 def account_page(url, host=HOST):
@@ -112,48 +112,6 @@ def complete(path):
         conn.close()
 
 
-# Only the dedicated Garrett view uses these local styles. The
-# provider still owns every document, form, cookie and submission.
-SIMPLE_CSS = """
-body { margin: 1.5rem auto; padding: 0 1rem; max-width: 40rem; background:#141114;
-       color:#faf4ef; font: 16px/1.5 sans-serif; overflow-wrap:anywhere; }
-a { color:#ffad78; }
-input:not([type=hidden]), button, .button { box-sizing:border-box; display:block; width:100%;
-       padding:.75rem; margin:.65rem 0; border-radius:.4rem; border:1px solid #9d8478;
-       font:inherit; background:#261e21; color:#faf4ef; }
-input[type=checkbox], input[type=radio] { width:auto; display:inline; }
-button[type=submit] {
-    appearance:none !important; -webkit-appearance:none !important;
-    background:#ff873f !important; color:#110f13 !important;
-    border-color:#ff873f; cursor:pointer;
-}
-button[type=submit]:enabled:hover { background:#ffb582 !important; }
-button[type=submit]:disabled { cursor:default; }
-html { background:#141114; color-scheme:dark; }
-.consumer-signin .social-signin, .consumer-signin .auth-header { display:none !important; }
-.auth-skip:not(:focus) { position:absolute; left:-9999px; }
-.invite-main { margin:2rem auto; }
-h1 { line-height:1.15; font-size:1.7rem; }
-.eyebrow { color:#ff9857; font-size:.85rem; }
-.signin-form { margin:1rem 0; background:#20191b; padding:1.1rem; border-radius:.6rem; }
-.signin-form input[type=email], .signin-form input[autocomplete=one-time-code] {
-    appearance:none !important; -webkit-appearance:none !important;
-    background:#100d10 !important; color:#faf4ef !important; caret-color:#ff9857;
-}
-.signin-form input:focus, .signin-form button:focus {
-    outline:2px solid #76f2c7 !important; outline-offset:2px;
-}
-details,summary { padding:.35rem 0; }
-.auth-footer a { margin-right:1rem; }
-.signin-error { border-left:3px solid #ff9857; padding-left:1rem; }
-button:disabled { opacity:.7; }
-:focus { outline:3px solid #76f2c7; outline-offset:2px; }
-svg, img { max-width:100%; max-height:40px; }
-[hidden], html:not([data-passkey-signin]) #passkey-signin { display:none !important; }
-header,footer,aside { margin:1rem 0; }
-"""
-
-
 # Evaluate in an isolated world. Return only a category, never page text,
 # URLs, field contents, cookie values or the provider's verification data.
 PAGE_STATE = r"""(() => {
@@ -195,16 +153,12 @@ def page_message(host, status, kind):
     return "Review this page to continue."
 
 
-def launch(url, *, simple=None):
+def launch(url):
     import threading
     from web import Gtk, GLib, WK, make_view
     state = consent(url)
     host = urlsplit(url).hostname
-    if simple is None:
-        simple = host == HOST
     provider = "Cloudflare" if host == DASH else "Agent Garrett"
-    if simple and host != HOST:
-        raise ValueError()
     window = Gtk.Window(title=provider + " · Sign in")
     window.set_default_size(1010, 710)
     window.maximize()
@@ -217,10 +171,6 @@ def launch(url, *, simple=None):
     bar.pack_start(spinner, False, False, 0)
     info = Gtk.Label(label="Checking the current Internet…", xalign=0, wrap=True)
     bar.pack_start(info, True, True, 0)
-    switch = Gtk.Button(label="Full page" if simple else "Simple view")
-    switch.set_tooltip_text("Restart Garrett sign-in with different styling. Entered details will clear.")
-    if host == HOST:
-        bar.pack_start(switch, False, False, 0)
     again = Gtk.Button(label="Restart sign-in")
     again.set_tooltip_text("Start a fresh session. Entered details will clear. No form will be resent.")
     bar.pack_start(again, False, False, 0)
@@ -237,18 +187,17 @@ def launch(url, *, simple=None):
     heading = Gtk.Label(xalign=0, wrap=True)
     heading.set_markup("<b>Having trouble signing in?</b>")
     recovery.pack_start(heading, False, False, 0)
-    recovery.pack_start(Gtk.Label(xalign=0, wrap=True, label=(
-        ("Full page uses Garrett’s original layout. Simple view uses local styling. "
-         if host == HOST else "Local models can run without a Cloudflare login. ") +
-        "Restarting clears this window. It won’t resend a form or request another code.")), False, False, 0)
+    hint = "Restarting clears this window. It won’t resend a form or request another code."
+    if host == DASH:
+        hint = "Local models can run without a Cloudflare login. " + hint
+    recovery.pack_start(Gtk.Label(xalign=0, wrap=True, label=hint), False, False, 0)
     for row in recovery.get_children():
         row.show()
     session = {"owner": None, "view": None, "watch": None, "done": False,
-               "generation": None, "simple": simple, "failed": False, "committed": None, "status": 0}
+               "generation": None, "failed": False, "committed": None, "status": 0}
 
     def controls(enabled, *, busy=False):
         again.set_sensitive(enabled)
-        switch.set_sensitive(enabled)
         if busy:
             spinner.start()
         else:
@@ -426,16 +375,8 @@ def launch(url, *, simple=None):
         session.update(owner=owner, generation=generation)
         session["watch"] = GLib.io_add_watch(owner.fileno(), GLib.PRIORITY_DEFAULT,
             GLib.IO_IN | GLib.IO_ERR | GLib.IO_HUP, revoked)
-        view = make_view(False, proxy, True, account=host, simple=session["simple"])
+        view = make_view(False, proxy, True, account=host)
         session["view"] = view
-        if session["simple"]:
-            from web import Gdk
-            color = Gdk.RGBA()
-            color.parse("#141114")
-            view.set_background_color(color)
-            sheet = WK.UserStyleSheet.new(SIMPLE_CSS, WK.UserContentInjectedFrames.TOP_FRAME,
-                                          WK.UserStyleLevel.USER, [ORIGIN + "/*"], None)
-            view.get_user_content_manager().add_style_sheet(sheet)
         view.connect("decide-policy", decide)
         view.connect("load-changed", changed)
         view.connect("notify::estimated-load-progress", advanced)
@@ -462,18 +403,14 @@ def launch(url, *, simple=None):
             pass
         GLib.idle_add(present, result, generation)
 
-    def restart(button=None):
+    def restart(*_):
         if session["done"] or session.get("finishing"):
             return
-        if button == switch and host == HOST:
-            session["simple"] = not session["simple"]
-            switch.set_label("Full page" if session["simple"] else "Simple view")
         controls(False, busy=True)
         release()
         info.set_text("Opening " + host + "…")
         threading.Thread(target=connect, daemon=True).start()
 
-    switch.connect("clicked", restart)
     again.connect("clicked", restart)
     window.connect("destroy", closed)
     window.show_all()

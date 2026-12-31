@@ -72,6 +72,11 @@ def probe(provider, url):
                          new URL(field.form.action).origin !== location.origin ||
                          new URL(field.form.action).pathname !== '/auth/email' ||
                          !field.form.querySelector('button[type=submit]:enabled'))) return 'waiting';
+                    // Confirm that Garrett's own stylesheet loaded, without reporting its URL or page contents.
+                    if (location.hostname === 'agent.garrettstimpson.ca' &&
+                        !Array.from(document.styleSheets).some(sheet =>
+                            sheet.href && !sheet.disabled && new URL(sheet.href).origin === location.origin))
+                        return 'waiting';
                     const b = field.getBoundingClientRect();
                     if (field.disabled || b.width < 10 || b.height < 10 ||
                         (field.checkVisibility && !field.checkVisibility({opacityProperty:true,visibilityProperty:true}))) return 'hidden';
@@ -121,9 +126,8 @@ def probe(provider, url):
     account.page_message = observe
     try:
         web.GLib.timeout_add(500, stop)
-        full = provider == "garrett" and Path("/sys/class/dmi/id/product_name").read_text().strip().endswith("-2")
-        mark("full" if full else "default")
-        account.launch(url, simple=False if full else None)
+        mark("default")
+        account.launch(url)
     finally:
         web.make_view = real
         account.page_message = original_message

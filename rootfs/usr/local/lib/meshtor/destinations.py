@@ -89,9 +89,7 @@ def verification_frame(uri):
         return False
 
 
-def site_policy(scripts, reading=False, third_party=True, *, account=None, simple=False):
-    if simple and account != GARRETT:
-        raise ValueError("Simple view is limited to Garrett sign-in")
+def site_policy(scripts, reading=False, third_party=True, *, account=None):
     if account is not None and (account not in (GARRETT, DASH) or not scripts or third_party or reading):
         raise ValueError("Invalid account policy")
     if reading:
@@ -110,9 +108,6 @@ def site_policy(scripts, reading=False, third_party=True, *, account=None, simpl
         forms += " " + RETURNS[account]
     if account is not None or (scripts and third_party):
         frames = WIDGET
-    # In the lightweight account view, omit the provider's render-blocking
-    # stylesheets. Scripts, verification frames and forms keep the same rules.
-    styles = WIDGET if simple else sources
     script = sources + " 'unsafe-inline'" if scripts else "'none'"
     media = sources + " blob:" if scripts else "'none'"
     connect = sources if scripts else "'none'"
@@ -121,7 +116,7 @@ def site_policy(scripts, reading=False, third_party=True, *, account=None, simpl
     return (
         f"default-src 'none'; base-uri 'self'; form-action {forms}; "
         f"frame-src {frames}; worker-src 'none'; object-src 'none'; font-src 'none'; "
-        f"img-src {sources} data:; style-src {styles} 'unsafe-inline'; "
+        f"img-src {sources} data:; style-src {sources} 'unsafe-inline'; "
         f"script-src {script}; media-src {media}; connect-src {connect}"
     )
 
