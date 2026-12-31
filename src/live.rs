@@ -29,6 +29,10 @@ type Client = Arc<TorClient<tor_rtcompat::PreferredRuntime>>;
 const MAX: usize = 8;
 // Stop seeking more Global neighbors early. Keep room for inbound joins.
 const TARGET: usize = 4;
+// Arti 0.44 stops maintaining spare exit circuits at 12 open tunnels.
+// Allow room for the bounded Global neighborhood. Keep Arti's minimum
+// unchanged and predict only HTTPS on startup. No host is contacted.
+const GLOBAL_PREEMPTIVE_LIMIT: usize = 12 + MAX;
 const HANDOFF: usize = 3;
 const WAIT: Duration = Duration::from_secs(40);
 const GREETING: &[u8] = b"mt-live-1\n";
@@ -392,27 +396,42 @@ impl Network {
         self.changes.send_replace(peers.len());
         Ok(())
     }
+    fn redundant_dial(&self, expected: Option<Addr>, name: &str) -> bool {
+        let peers = self.peers.lock().unwrap();
+        peers.len() >= TARGET
+            || expected.is_some_and(|id| peers.contains_key(&id))
+            || peers.values().any(|peer| peer.onion == name)
+    }
+
     async fn dial(self: Arc<Self>, expected: Option<Addr>, o: String) -> Result<()> {
         ensure!(onion(&o) && o != self.onion && self.count() < MAX);
         if let Some(a) = expected {
             ensure!(!self.peers.lock().unwrap().contains_key(&a));
         }
         let permit = self.permits.clone().try_acquire_owned()?;
-        let stream = timeout(
-            WAIT,
-            self.c
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("offline"))?
-                .connect((o.as_str(), MESH_PORT)),
-        )
-        .await??;
+        let mut changes = self.changes.subscribe();
+        let client = self.c.as_ref().ok_or_else(|| anyhow::anyhow!("offline"))?;
+        let connect = timeout(WAIT, client.connect((o.as_str(), MESH_PORT)));
+        tokio::pin!(connect);
+        // A connection arriving from the other direction can finish while
+        // this circuit is still building. Cancel only unclaimed Global
+        // dials. Never interrupt a handshake or an established link.
+        let stream = loop {
+            if !self.private && self.redundant_dial(expected, &o) {
+                return Ok(());
+            }
+            tokio::select! {
+                _ = changes.changed(), if !self.private => continue,
+                stream = &mut connect => break stream??,
+            }
+        };
         let link = timeout(
             WAIT,
             AsyncLink::handshake(stream, &self.id, true, self.id.network()),
         )
         .await??;
         let _permit = permit;
-        self.attach(link, expected, true).await
+        self.clone().attach(link, expected, true).await
     }
 }
 async fn control(n: Arc<Network>, socket: &str) -> Result<()> {
@@ -640,8 +659,19 @@ impl Drop for Volunteer {
     }
 }
 
+fn slot_target(alternate: bool) -> usize {
+    // Two direct links can exchange fresh directories. Keep the primary
+    // lookup available for partitions, but retire the redundant rendezvous.
+    if alternate {
+        2
+    } else {
+        TARGET
+    }
+}
+
 async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &Mutex<Volunteer>) {
     let Some(client) = &n.c else { return };
+    let target = slot_target(alternate);
     let mut changes = n.changes.subscribe();
     let fallback = Duration::from_secs(14 + u64::from(OsRng.next_u32() % 16));
     let mut alone_since = tokio::time::Instant::now();
@@ -650,7 +680,7 @@ async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &
     loop {
         // A healthy mesh needs no recurring public lookups. Retain any
         // existing volunteer until it expires and wake on membership loss.
-        while *changes.borrow_and_update() >= TARGET {
+        while *changes.borrow_and_update() >= target {
             if changes.changed().await.is_err() {
                 return;
             }
@@ -659,10 +689,18 @@ async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &
         let name = rotate::epoch_address(&seed, epoch);
         // Bound an unanswered discovery slot without cutting the budget
         // for an authenticated peer connection or a user's web request.
-        let lookup = timeout(
-            lookup_budget(alternate, n.count(), rounds),
-            hint(client, &name),
-        );
+        // Cancel a redundant lookup as soon as introductions succeed.
+        // Use an independent receiver so the retry loop sees membership
+        // loss too. The lookup schedule never depends on browser activity.
+        let mut joined = changes.clone();
+        let budget = lookup_budget(alternate, n.count(), rounds);
+        let lookup = async {
+            tokio::select! {
+                biased;
+                _ = joined.wait_for(|count| *count >= target) => None,
+                result = timeout(budget, hint(client, &name)) => Some(result)
+            }
+        };
         tokio::pin!(lookup);
         let publish = |switch: bool| {
             let mut host = role.lock().unwrap();
@@ -694,6 +732,11 @@ async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &
                     lookup.await
                 }
         };
+        let Some(result) = result else {
+            rounds = 0;
+            alone_since = tokio::time::Instant::now();
+            continue;
+        };
         if let Ok(Ok(o)) = result {
             if o != n.onion
                 && n.seeking()
@@ -705,7 +748,7 @@ async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &
             publish(alone_since.elapsed() >= fallback);
         }
         let peers = *changes.borrow_and_update();
-        if peers >= TARGET {
+        if peers >= target {
             rounds = 0;
             continue;
         }
@@ -721,7 +764,7 @@ async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &
                 _=&mut wake => break,
                 _=changes.changed() => {
                     let now = *changes.borrow_and_update();
-                    if now >= TARGET { break; }
+                    if now >= target { break; }
                     if now < peers && now < 2 {
                         alone_since=tokio::time::Instant::now();
                         rounds = 0;
@@ -748,6 +791,24 @@ async fn discover(n: Arc<Network>, label: &str) {
         discover_slot(n, seeds[1 - first], true, &role)
     );
 }
+fn global_config() -> Result<arti_client::TorClientConfig> {
+    let mut cfg = arti_client::TorClientConfig::builder();
+    cfg.preemptive_circuits()
+        .disable_at_threshold(GLOBAL_PREEMPTIVE_LIMIT)
+        .set_initial_predicted_ports(vec![443]);
+    Ok(cfg.build()?)
+}
+
+async fn global_transport() -> Result<Client> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let config = global_config()?;
+    Ok(timeout(
+        Duration::from_secs(180),
+        TorClient::create_bootstrapped(config),
+    )
+    .await??)
+}
+
 async fn serve() -> Result<()> {
     let lab = std::env::var("MT_LAB").ok();
     let label = lab.as_deref().unwrap_or("official-v1");
@@ -766,7 +827,6 @@ async fn serve() -> Result<()> {
         gateway::run(false, dns, socks, http).await?;
         return control(local::network(Identity::generate()), &path).await;
     }
-    let c = tor_transport::bootstrap(Duration::from_secs(180)).await?;
     let cfg = tor_hsservice::config::OnionServiceConfigBuilder::default()
         .nickname("live".parse()?)
         .build()?;
@@ -775,6 +835,11 @@ async fn serve() -> Result<()> {
         .split_ascii_whitespace()
         .any(|arg| arg == "meshtor.private")
         || std::env::var_os("MT_PRIVATE_ONLY").is_some();
+    let c = if private_only {
+        tor_transport::bootstrap(Duration::from_secs(180)).await?
+    } else {
+        global_transport().await?
+    };
     let global = if private_only {
         None
     } else {
@@ -823,6 +888,15 @@ async fn serve() -> Result<()> {
 #[cfg(test)]
 mod discovery_tests {
     use super::*;
+
+    #[test]
+    fn spare_routes_and_lookup_policy_are_bounded() {
+        global_config().unwrap();
+        assert_eq!(GLOBAL_PREEMPTIVE_LIMIT, 20);
+        assert_eq!(slot_target(false), TARGET);
+        assert_eq!(slot_target(true), 2);
+        assert!(slot_target(true) < slot_target(false));
+    }
 
     #[tokio::test]
     async fn crossing_dials_keep_one_link_and_first_chat_lines() {
@@ -876,6 +950,30 @@ mod discovery_tests {
         })
         .await
         .unwrap();
+    }
+
+    #[test]
+    fn completed_introductions_retire_only_unneeded_dials() {
+        let n = local::network(Identity::generate());
+        assert!(!n.redundant_dial(Some([1; 16]), "new.onion"));
+        for i in 1..=TARGET {
+            let (tx, _) = mpsc::channel(1);
+            n.peers.lock().unwrap().insert(
+                [i as u8; 16],
+                Peer {
+                    onion: format!("{i}.onion"),
+                    tx,
+                    modern: true,
+                    bulletins: true,
+                    degree: 1,
+                },
+            );
+            assert!(n.redundant_dial(Some([1; 16]), "other.onion"));
+            assert!(n.redundant_dial(None, "1.onion"));
+            assert_eq!(n.redundant_dial(None, "new.onion"), i == TARGET);
+        }
+        n.peers.lock().unwrap().remove(&[1; 16]);
+        assert!(!n.redundant_dial(Some([1; 16]), "1.onion"));
     }
 
     #[test]

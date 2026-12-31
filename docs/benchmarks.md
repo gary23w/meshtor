@@ -2,6 +2,42 @@
 
 [All guides](README.md) · [Released image and earlier tests](testing.md)
 
+## MeshTor OS 0.6.4
+
+### Graphics and input on the 0.6.4 candidate
+
+**The GPU did not sustain 120 FPS.** Rain hit a median of 120 completed frames per second in every trial. The slowest one-second interval had just 47. The GPU typing run and the CPU run passed the [Rain scoring rules](graphics.md). All three mixed runs missed the target.
+
+| Workload and raw intervals | Guest FPS | p95 | p99 | Longest | Frames over 12.5 ms | Slowest second | Key echoes on time |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [GPU, typing](rain-0.6.4/typing1.csv) | 119.5 | 9.9 ms | 12.0 ms | 24.4 ms | 53 / 7,171 | 103 | 331 / 331 |
+| [GPU, typing and Settings 1](rain-0.6.4/mixed1.csv) | 119.0 | 9.8 ms | 11.9 ms | 245.0 ms | 47 / 7,139 | 74 | 250 / 252 |
+| [GPU, typing and Settings 2](rain-0.6.4/mixed2.csv) | 115.7 | 10.0 ms | 15.1 ms | 262.7 ms | 105 / 6,942 | 47 | 247 / 253 |
+| [GPU, typing and Settings 3](rain-0.6.4/mixed3.csv) | 117.7 | 9.9 ms | 12.3 ms | 170.4 ms | 64 / 7,060 | 76 | 250 / 253 |
+| [CPU, apps open](rain-0.6.4/software.csv) | 120.0 | 8.5 ms | 9.2 ms | 10.8 ms | 0 / 7,200 | 119 | No input |
+
+The first candidate had SHA-256 `de1e1a84c4dc03de9e82394bdc1525b5ec4aa20ea3576428bfcbc51768fcdd30`. The final ISO adds a fallback for devices where the renderer name is unavailable at startup. It keeps a successful result when the user changes tabs while the driver is responding. The Rain workload and scoring are unchanged.
+
+We ran a single diskless QEMU/KVM guest on WSL for each 60-second test. Each had four virtual CPUs, 1,024 MiB of RAM, a 1280 × 800 desktop and no network adapter. Rain drew at 1220 × 591 with Web, Mousepad, Terminal and the signed Agent Garrett 1.1.79 open in local mode. No AI model ran. Garrett pauses its animation in the background. GPU trials used [patched QEMU](graphics.md#optional-qemu-experiment), VirGL and D3D12 on a GeForce RTX 5070. The CPU trial used VirtIO 2D and Mesa software rendering. The host probe did not recognize the 2D window title, so it sent no keystrokes. The CPU result cannot establish which renderer is faster while typing.
+
+Rain counted guest OpenGL swaps, including the final wait for pending work. The host looked for a change in the terminal before the next key, about 125 ms later. Late keys may still have appeared. In the typing run, the host observed 112.2 Rain updates per second. The median key response was 13.2 ms and the 95th percentile was 16.7 ms. The physical monitor ran at 60 Hz. Host clock corrections affected observed rates. In the third mixed run the host measured 109.9 updates per second using its normal clock and 115.9 on the raw clock. The guest clocks agreed to within a millisecond over that run.
+
+In each mixed run the probe typed for 32 seconds, then tested Settings. All 90 tab changes and 30 resolution menu opens succeeded. The first run included screenshots, the other two did not. In the third run all 22 frames over 25 ms occurred before Settings opened. The guest had at least 112 MiB available across all the runs. Available Windows memory fell to about 0.5 GiB after the second mixed run. That can affect timing, though these samples do not isolate a single cause.
+
+A separate instrumented run on an earlier development build found that 49 of 50 intervals longer than 25 ms overlapped repeated OpenGL probes. On the 0.6.4 candidate, ten visits to Graphics started no new probes. This diagnostic run averaged 119.94 FPS, with 115 frames in its slowest second. Bringing Home to the front still took a 35.4 ms frame. The earlier build also had a different Garrett renderer, so the two runs are not a controlled speed comparison.
+
+Recalculate the table with the [frame analysis tool](../tests/cadence.py). It counts completions in every full one-second window, including intervals that cross two fixed seconds. The CSV files round each duration to the nearest microsecond. Rain scores the original measurements.
+
+```sh
+python3 tests/cadence.py docs/rain-0.6.4/*.csv
+```
+
+### Tor and peer transfers
+
+All 48 ordinary visits over Tor loaded across the two builds. With the updated code the median wait for readable HTTPS text moved from 1.384 to 1.377 seconds. The median for onion text went from 3.705 to 3.483 seconds. Performance varied with the connection. With one direct neighbor, both waits were longer on the updated build.
+
+All nine measured transfers of a 400,775-byte pack completed on the updated reader. The median with three providers improved from 2.707 to 2.343 seconds. The previous build was quicker with one and two providers. A separate relay setup timed out and succeeded on retry. [Test conditions, data and limitations](ordinary-first-live.md)
+
 ## Graphics on the 0.6.3 ISO
 
 On December 31, 2026, two diskless BIOS guests ran one at a time under QEMU/KVM on WSL. Each had 1 GiB of RAM, four virtual CPUs, a 1280 × 800 desktop and no network adapter. We opened the bundled Agent Garrett 1.1.79 in local mode, MeshTor Web and Terminal, then ran `rain --minute --once`. The animation measured 1220 × 591 pixels. No model ran during either sample.

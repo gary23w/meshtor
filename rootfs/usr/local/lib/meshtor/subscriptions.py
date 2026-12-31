@@ -128,6 +128,7 @@ class Subscriptions:
         feed = self.feeds[self.active]
         w.listings = board.listings.copy()
         w.spent = board.spent
+        w.turnaround = board.turnaround
         w.tick(room, now)
         board.spent = w.spent
         if w.complete and w.image_token:

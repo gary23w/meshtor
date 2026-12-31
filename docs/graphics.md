@@ -59,3 +59,28 @@ Guest frame times exclude the display bridge and physical monitor. In the isolat
 For the application itself, start `garrett --local` without a model request. Switch to the dark palette and open **Settings → Models**. Leave the pointer still for at least ten seconds, then open a terminal over part of the window and type. The separately packaged Garrett binary determines that app's frame rate. With the local high-refresh preview, the exposed margin keeps moving while another window has focus. Minimized windows and chat do not require continuous rain rendering. Normal image builds still use the verified Garrett distribution.
 
 The same private display test accepts `--disposable --garrett-rain` on a fresh, offline guest. It checks the active tab colors before it measures changes in the left margin of the Models page. Use `--disposable --garrett-work` to measure the same margin while typing in a second window. Keep the default text size, window geometry and initial light theme for that test.
+
+## Recording frame times
+
+Use `rain --minute --once --timings` to print the chronological frame intervals in microseconds at the end of a run. The timing line includes every scored interval. It contains no adapter identifiers. The final frame includes the wait for pending GPU work. The animation, pixel size and scoring thresholds are the same with or without logging.
+
+When Linux exposes `CLOCK_MONOTONIC_RAW`, the host input probe also reports the visible update rate and longest gap using that clock. Compare the two elapsed times to spot clock corrections. The guest workload prints both elapsed times with `--timings`. Its interval starts when the apps are ready and ends when Rain exits. It can differ slightly from the scored minute. Neither clock check changes Rain's score.
+
+In a VirtIO session, Home receives the renderer name from the initial graphics check through a private pipe. Other apps do not inherit the name in their environment. Returning to a device tab reuses controls if the detected state is unchanged. Explicit refreshes, device writes and mode trials still check the devices.
+
+To examine a run, save the output of `rain --minute --once --timings` to `rain.log`. From the checkout run `python3 tests/cadence.py rain.log` with one complete run per file. For the 200 FPS stress test pass `--hz 200`. The report includes the fewest completed frames in any one-second window. A pause can span two fixed seconds, so check `rolling_min` alongside `aligned_min`.
+
+## Reproducing the Settings delay
+
+Use a single diskless, offline guest on the private display described above. Run `tests/harness_load.py --disposable --apps --settings` inside it. After `HARNESS READY`, run `python3 tests/display_input.py --disposable --settings` on the private host display. This switches between Graphics, Sound and Display 30 times, opens Resolution 10 times and checks that the selected size changes while the active mode stays the same. It never presses Apply. For a separate functional check, try 800 × 600 and Revert, then 640 × 480 and let the timer restore the original size.
+
+The signed Garrett 1.1.79 application pauses its animation outside the focused window. Use `--signed-harness` with the host probe to measure the visible Rain updates and terminal echo separately. For a combined run start `tests/harness_load.py --disposable --apps --mixed --timings` in the test guest. When it reports `HARNESS READY`, start `tests/display_input.py --disposable --mixed` on the isolated host. When it reports `SETTINGS READY`, run the host probe with `--disposable --settings`. Keep the entire minute, including time spent changing tabs.
+
+## Optional QEMU experiment
+
+The two patches in [tools/qemu](../tools/qemu) apply to Ubuntu's QEMU source version `1:8.2.2+ds-0ubuntu1.20`. Apply them with `patch -p1` in a separate source tree and rebuild the x86-64 system emulator with KVM, VirGL, OpenGL and GTK support. Keep the matching firmware and data files available. The standard launcher works without the patches.
+
+* [Early fences](../tools/qemu/early-fences.patch) adds the VirGL device property `early-fences=on`. Use `--early-fences` with `--virgl` or `--auto-graphics` in the patched launcher environment only. A renderer with a poll descriptor can notify the main loop of completion. Without a descriptor, pending work gets a 1 ms retry. Check the QEMU log for the active path.
+* [Scanout merging](../tools/qemu/merge.patch) lets GTK on X11 present the latest shared texture once per host time slot when updates arrive close together. Set `MESHTOR_SCANOUT_HZ=120` for the 120 Hz experiment. Unset it to compare unmerged updates. It accepts 60–240 and leaves direct DMA buffer handling alone. This setting does not change the physical panel or guest refresh rate.
+
+Use the same workload and geometry for each comparison. Check for other QEMU processes before boot and throughout measurement. Compare the number of visible updates, keyboard response deadlines and the slowest frames alongside the guest's average FPS.

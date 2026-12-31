@@ -18,9 +18,10 @@ class DeviceControls(unittest.TestCase):
         import desktop
         import devices_ui as ui
         self.ui = ui
-        self.desk = MagicMock(content=desktop.column())
+        self.desk = MagicMock(content=desktop.column(), device_reads={}, renderer_info=None,
+                              session_renderer=None, compact=False)
         self.desk.later.side_effect = lambda task, ready: ready(task())
-        self.addCleanup(self.desk.content.destroy)
+        self.addCleanup(lambda: self.desk.content.destroy())
 
     def get(self, title):
         def visit(widget):
@@ -43,7 +44,7 @@ class DeviceControls(unittest.TestCase):
             panel = self.ui.DevicePanel(self.desk, "Display")
             size = self.get("Resolution")
             rate = self.get("Refresh rate")
-            self.assertEqual(len(size.get_model()), 2)
+            self.assertEqual(len(size.model), 2)
             self.assertEqual(rate.get_active_text(), "120 Hz")
             self.assertFalse(self.get("Apply display").get_sensitive())
             size.set_active(1)
@@ -57,6 +58,140 @@ class DeviceControls(unittest.TestCase):
                 panel.load_display()
                 for title in ["Resolution", "Refresh rate", "Preferred mode", "Apply display"]:
                     self.assertFalse(self.get(title).get_sensitive())
+
+    def test_repeated_tabs_share_pending_read_and_refresh_reprobes(self):
+        import desktop
+        modes = self.ui.modes
+        screens = modes.displays("Virtual-1 connected 1280x800+0+0\n"
+                                 "  800x600 60.32\n  640x480 60.00\n  1280x800_120 120.00*\n")
+        queued = []
+        self.desk.later.side_effect = lambda job, ready: queued.append((job, ready))
+        with patch.object(modes, "query", return_value=screens) as query, \
+                patch.object(modes, "saved", return_value={}), patch.object(modes, "apply") as apply:
+            for _ in range(12):
+                self.desk.content.destroy()
+                self.desk.content = desktop.column()
+                self.ui.DevicePanel(self.desk, "Display")
+            self.assertEqual(len(queued), 1)
+            job, done = queued.pop()
+            done(job())
+            query.assert_called_once_with(current=True)
+            self.assertFalse(self.desk.device_reads)
+            size = self.get("Resolution")
+            self.assertEqual([r[0] for r in size.model], ["1280 × 800", "800 × 600", "640 × 480"])
+            size.clicked()
+            self.assertEqual(size.stack.get_visible_child_name(), "choices")
+            size.view.cancel_choice()
+            self.assertEqual(size.get_label(), "1280 × 800")
+            size.clicked()
+            size.view.row_activated(self.ui.Gtk.TreePath.new_from_indices([2]), size.view.get_column(0))
+            self.assertEqual(size.get_label(), "640 × 480")
+            self.assertEqual(size.stack.get_visible_child_name(), "controls")
+            for index in [1, 2, 0] * 10:
+                size.set_active(index)
+            self.get("Refresh displays").clicked()
+            job, done = queued.pop()
+            done(job())
+            query.assert_called_with(current=False)
+            apply.assert_not_called()
+
+    def test_background_renderer_result_survives_tab_switch(self):
+        ui = self.ui
+        work = []
+        self.desk.later.side_effect = lambda job, ready: work.append((job, ready))
+        result = MagicMock(returncode=0, stdout="OpenGL renderer string: virgl\n")
+        with patch.object(ui.subprocess, "run", return_value=result) as probe, \
+                patch.object(ui.rendering, "preferences", return_value=ui.rendering.Preferences()):
+            panel = ui.DevicePanel(self.desk, "Graphics")
+            job, done = work.pop()
+            panel.show_page("Sound")
+            done(job())
+            self.assertEqual(self.desk.renderer_info[1], "virgl")
+            self.assertEqual(panel.page, "Sound")
+            panel.show_page("Graphics")
+            self.assertNotIn("graphics", self.desk.device_reads)
+            probe.assert_called_once()
+
+    def test_failed_renderer_probe_can_retry(self):
+        ui = self.ui
+        result = MagicMock(returncode=1, stdout="OpenGL renderer string: incomplete\n")
+        with patch.object(ui.subprocess, "run", return_value=result) as probe, \
+                patch.object(ui.rendering, "preferences", return_value=ui.rendering.Preferences()):
+            panel = ui.DevicePanel(self.desk, "Graphics")
+            self.assertIsNone(self.desk.renderer_info)
+            with patch.object(ui.sound, "read", return_value=None):
+                panel.show_page("Sound")
+            result.returncode = 0
+            result.stdout = "OpenGL renderer string: virgl\n"
+            panel.show_page("Graphics")
+            self.assertEqual(self.desk.renderer_info[1], "virgl")
+            self.assertEqual(probe.call_count, 2)
+
+    def test_renderer_probe_shared_and_expires(self):
+        import desktop
+        result = MagicMock(returncode=0, stdout="OpenGL renderer string: virtio\n")
+        with patch.object(self.ui.subprocess, "run", return_value=result) as probe, \
+                patch.object(self.ui.rendering, "preferences", return_value=self.ui.rendering.Preferences()):
+            for _ in range(3):
+                self.desk.content.destroy()
+                self.desk.content = desktop.column()
+                self.ui.DevicePanel(self.desk, "Graphics")
+            self.assertEqual(probe.call_count, 1)
+            self.desk.renderer_info = (self.ui.time.monotonic() - 31, "old")
+            self.ui.DevicePanel(self.desk, "Graphics")
+            self.assertEqual(probe.call_count, 2)
+
+    def test_virtual_session_reuses_controls_but_checks_current_devices(self):
+        ui = self.ui
+        self.desk.session_renderer = "virgl (test)"
+        original = ui.modes.displays("Virtual-1 connected 1280x800+0+0\n  1280x800 120.00*\n")
+        changed = ui.modes.displays("Virtual-1 connected 800x600+0+0\n  800x600 60.00*\n")
+        devices = {ui.sound.OUTPUT: ([], None), ui.sound.INPUT: ([], None)}
+        with patch.object(ui.modes, "query", return_value=original) as query, \
+                patch.object(ui.modes, "saved", return_value={}), \
+                patch.object(ui.sound, "read", return_value=devices) as read, \
+                patch.object(ui.subprocess, "run") as glx:
+            panel = ui.DevicePanel(self.desk, "Display")
+            size = self.get("Resolution")
+            panel.show_page("Graphics")
+            gpu = self.get("Hardware acceleration")
+            panel.show_page("Sound")
+            mixer = self.get("Advanced mixer")
+            for _ in range(3):
+                for page in ("Display", "Graphics", "Sound"):
+                    panel.show_page(page)
+            self.assertIs(size, self.get("Resolution"))
+            self.assertIs(gpu, self.get("Hardware acceleration"))
+            self.assertIs(mixer, self.get("Advanced mixer"))
+            glx.assert_not_called()
+            self.assertEqual(query.call_count, 4)
+            self.assertEqual(read.call_count, 4)
+            query.return_value = changed
+            panel.show_page("Display")
+            self.assertIsNot(size, self.get("Resolution"))
+            self.assertEqual(self.get("Resolution").get_label(), "800 × 600")
+
+    def test_tabs_keep_focus_and_ignore_a_late_read_from_a_different_page(self):
+        modes = self.ui.modes
+        screens = modes.displays("Virtual-1 connected 1280x800+0+0\n"
+                                 "  800x600 60.32\n  1280x800_120 120.00*\n")
+        queued = []
+        self.desk.later.side_effect = lambda job, ready: queued.append(ready)
+        with patch.object(modes, "saved", return_value={}):
+            panel = self.ui.DevicePanel(self.desk, "Display")
+            display = panel.tabs["Display"]
+            panel.tabs["Sound"].clicked()
+            display.clicked()
+            self.assertEqual(len(queued), 2)
+            queued[0](screens)
+            queued[1](None)
+            resolution = self.get("Resolution")
+            resolution.set_active(1)
+            display.clicked()
+            self.assertIs(self.get("Resolution"), resolution)
+            self.assertEqual(resolution.get_label(), "800 × 600")
+            self.assertIsNone(self.get("Advanced mixer"))
+            self.desk.go.assert_not_called()
 
     def test_enter_prefers_the_requested_settings_page_over_a_mixer(self):
         import desktop

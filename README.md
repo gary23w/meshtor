@@ -2,7 +2,7 @@
 
 A Linux desktop for browsing through Tor, chatting and sharing files. No account required.
 
-**[Download MeshTor OS 0.6.3 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.6.3/meshtor-os-0.6.3-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.6.3)
+**[Download MeshTor OS 0.6.4 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.6.4/meshtor-os-0.6.4-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.6.4)
 
 ## Try it without installing
 
@@ -20,13 +20,13 @@ Boot the ISO, choose **Install MeshTor OS - Encrypted disk** and [follow the ins
 
 ## Benchmarks
 
-On a busy host, the 0.6.3 ISO ran Rain for a minute in a 1 GiB VM with four virtual CPUs, Web, Garrett and Terminal open. Both runs missed the 120 FPS target. The P2P tests used pre-release builds.
+Rain ran for one minute in a 1 GiB VM with four virtual CPUs, Web, Mousepad, Garrett and Terminal open. These release-candidate tests used different workloads. The GPU runs still had occasional stalls.
 
 | Test | Result |
 | --- | --- |
-| GPU · VirGL on RTX 5070 | 115.5 FPS average, longest frame 342 ms |
-| CPU · Mesa software rendering | 117.8 FPS average, longest frame 1.10 s |
-| P2P · 3 readers downloading the same 459 KB page over Tor | Median transfer time fell 77.9%, from 11.94 s with one provider to 2.64 s with two |
-| P2P · 511 KB site pack over Tor | Median setup took 2.97 s with one provider, 2.49 s with two and 2.55 s with three |
+| GPU · VirGL on RTX 5070 | 119.5 FPS while typing. Three runs with Settings averaged 115.7–119.0 FPS. The longest frame took 263 ms. |
+| CPU · Mesa software rendering | 120.0 FPS with background apps and no typing, longest frame 10.8 ms. |
+| HTTPS over Tor · 12 visits per build | Median page load fell from 9.58 s to 7.34 s. First text took about 1.38 s on both builds. |
+| P2P · 401 KB asset pack over Tor | Median transfer took 3.20 s with one provider, 2.83 s with two and 2.34 s with three. |
 
 [Benchmark details](docs/benchmarks.md) · [All guides](docs/README.md) · [Updates](docs/installation.md#updating-a-system) · [License](LICENSE)

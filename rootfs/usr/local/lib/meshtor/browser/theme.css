@@ -1,8 +1,8 @@
 @font-face{font-family:Chakra;src:url("/display.ttf") format("truetype");font-weight:700;font-display:swap}
 @font-face{font-family:Rajdhani;src:url("/labels.ttf") format("truetype");font-weight:600;font-display:swap}
 :root{
- color-scheme:dark;--bg:#0a141f;--bg2:#0d1c29;--panel:#112331;--line:#274352;--ink:#eff7fc;--mut:#acbfcd;
- --ember:#76f2c7;--hot:#43cbad;--light:#a4ffe2;--halo:#103441;--heading:"Liberation Sans",sans-serif;--label:var(--heading);
+ color-scheme:dark;--bg:#09141e;--bg2:#0d1c29;--panel:#10212f;--line:#254250;--ink:#f1faff;--mut:#aec9dc;
+ --ember:#72edc2;--hot:#43cbad;--light:#a4ffe2;--halo:#162f3e;--heading:"DejaVu Sans",sans-serif;--label:var(--heading);
  --globe-ink:#6de4c0;--globe-light:#dbfff6;--globe-core:#071920;--globe-deep:#103945;--globe-rim:#195658
 }
 body[data-theme="Agent Garrett"]{
@@ -11,8 +11,8 @@ body[data-theme="Agent Garrett"]{
  --globe-ink:#e0e0e0;--globe-light:#ffffff;--globe-core:#000000;--globe-deep:#202020;--globe-rim:#505050
 }
 body[data-theme="0rcus"]{
- --bg:#0a0607;--bg2:#140a0d;--panel:#170d10;--line:#392329;--ink:#ece4da;--mut:#b2a49c;
- --ember:#ff6a1f;--hot:#ff491b;--light:#ffb35c;--halo:#36150d;--heading:Chakra,"Liberation Sans",sans-serif;--label:Rajdhani,"Liberation Sans",sans-serif;
+ --bg:#100d10;--bg2:#140a0d;--panel:#1b1518;--line:#3c2929;--ink:#fff1e3;--mut:#c9b7b1;
+ --ember:#ff8039;--hot:#ff491b;--light:#ffb35c;--halo:#2c1c1d;--heading:Chakra,"DejaVu Sans",sans-serif;--label:Rajdhani,"DejaVu Sans",sans-serif;
  --globe-ink:#ff6a1f;--globe-light:#ffd699;--globe-core:#10090a;--globe-deep:#49170c;--globe-rim:#832907
 }
 *{box-sizing:border-box}
@@ -20,7 +20,7 @@ body[data-theme="0rcus"]{
 body[data-color="mint"]{--page:#76f2c7}
 body[data-color="sky"]{--page:#96caff}
 body[data-color="lilac"]{--page:#cbb1fc}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Liberation Sans",Arial,sans-serif;overflow-wrap:anywhere}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "DejaVu Sans",sans-serif;overflow-wrap:anywhere}
 body:not([data-theme="0rcus"]) #home img{filter:hue-rotate(142deg)}
 body[data-theme="Agent Garrett"] #home img{filter:grayscale(1) brightness(2)}
 .wrap{max-width:1160px;padding:0 clamp(18px,5vw,52px);margin:auto}
@@ -61,8 +61,9 @@ body:not([data-page="home"]) h1,body[data-long] h1{font-size:clamp(28px,4vw,48px
 h1::after{content:".";color:var(--page,var(--ember))}
 h2{font-size:clamp(23px,2.6vw,30px);line-height:1.15;letter-spacing:.02em}
 button,a,input,textarea,select{font:inherit;color:inherit}
-button,a{cursor:pointer;text-decoration:none;transition:background .16s,color .16s,border .16s,box-shadow .16s,transform .16s}
-button,input,textarea,select{background:var(--panel);border:1px solid var(--line);padding:9px 14px;min-height:40px}
+button,a{cursor:pointer;text-decoration:none}
+button,input,textarea,select{background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:9px 14px;min-height:40px}
+::selection{background:var(--ember);color:var(--bg)}
 button:hover,a:hover{color:var(--light);border-color:var(--ember)}
 button:disabled{opacity:.48;cursor:default}
 :focus-visible{outline:2px solid var(--light);outline-offset:4px}
@@ -96,7 +97,8 @@ body[data-page="device"] .copy{width:100%}
 .actions,#tools{gap:12px;flex-wrap:wrap}
 .actions{margin-top:25px}
 .actions button,.primary{padding:12px 20px;border:1px solid var(--ember);background:var(--bg);color:var(--light);text-transform:uppercase}
-button.primary{background:linear-gradient(120deg,var(--ember),var(--hot));color:#000;font-weight:700}
+button.primary{background:var(--ember);border-color:var(--ember);color:var(--bg);font-weight:700}
+button.primary:hover:not(:disabled){background:var(--ink);border-color:var(--ink)}
 .actions button:hover,button.primary:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 0 24px color-mix(in srgb,var(--ember) 25%, transparent)}
 .strip{font-size:14px;letter-spacing:.055em;background:var(--bg2);border-bottom:1px solid var(--line)}
 .connections{gap:10px 26px;min-height:52px;padding-block:6px;color:var(--mut);flex-wrap:wrap}

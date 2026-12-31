@@ -654,9 +654,10 @@ class Browser:
             #waiting {{ padding: 12px 16px; border-radius: 6px; color: {palette.text}; background: {panel}; border: 1px solid {line}; }}
             #waiting button {{ background: {bg}; color: {fg}; border: 1px solid {line}; }}
             #waiting button:hover {{ border-color: {fg}; }}
-            #toolbar #shield {{ padding:5px 11px; border:0; border-radius:7px; background:{panel}; color:{fg}; }}
-            #toolbar #shield:hover {{ background:{palette.raised}; }}
-            #toolbar #shield:active, #toolbar #shield:checked {{ background:{fg}; color:{bg}; }}
+            #toolbar #shield {{ padding:5px 11px; border:0; background:transparent; box-shadow:none; color:{fg}; }}
+            #toolbar #shield:hover, #toolbar #shield:active, #toolbar #shield:checked {{
+                background:transparent; color:{palette.text};
+            }}
             #web-options {{ background:{panel}; color:{palette.text}; border:1px solid {line}; }}
             #preferences button {{ background:{bg}; color:{fg}; padding:7px; border:1px solid {line}; }}
             #preferences button:disabled {{ color:#949494; }}

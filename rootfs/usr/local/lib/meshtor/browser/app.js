@@ -353,7 +353,7 @@ function render() {
   $("count").textContent = s.directory.length + " listed";
   $("list").replaceChildren();
   for (const item of s.directory) {
-    $("list").append(row("◈",item.name,(item.locked ? "Passphrase" : "Open") + " · " + item.id.slice(0,12),
+    $("list").append(row("◈",item.name,(item.locked ? "Passphrase" : "Open") + (item.via ? " · Via peer" : "") + " · " + item.id.slice(0,12),
       button("Join",() => join(item))));
   }
   if (!s.directory.length) {
@@ -363,7 +363,7 @@ function render() {
   $("hint").textContent = s.warning || (base ? (offline ?
     "Both devices need offline boot and a local link. No Tor connection is made." :
     s.mode === "private" ? "This boot has no Global directory." :
-    "Listings come from direct peers. Verify the owner ID before joining.") :
+    "Owners can share a listing one link farther from Chat. Verify the owner ID before joining.") :
     "Owner ID  " + s.active + (s.owner ? "  ·  Hosting stops when you leave. Closing this tab keeps it running." : ""));
 }
 async function refresh() {

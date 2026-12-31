@@ -39,8 +39,77 @@ def picker(box, title, options=(), index=0):
     return field(box, title, control)
 
 
+class ResolutionButton(Gtk.Button):
+    """Choose a size inside Home, without a full-height X11 popup or pointer grab."""
+    def __init__(self, section, compact):
+        super().__init__()
+        self.set_always_show_image(True)
+        self.set_image_position(Gtk.PositionType.RIGHT)
+        self.arrow = Gtk.Image.new_from_icon_name("pan-down-symbolic", Gtk.IconSize.BUTTON)
+        self.set_image(self.arrow)
+        field(section, "Resolution", self)
+        self.stack = pack(section, Gtk.Stack(homogeneous=False))
+        self.controls = column(10)
+        self.stack.add_named(self.controls, "controls")
+        scroll = Gtk.ScrolledWindow(min_content_height=94 if compact else 188)
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.stack.add_named(scroll, "choices")
+        self.model = Gtk.ListStore(str)
+        self.view = Gtk.TreeView(model=self.model, headers_visible=False, enable_search=False,
+                                 activate_on_single_click=True)
+        self.view.get_accessible().set_name("Available resolutions")
+        self.view.append_column(Gtk.TreeViewColumn("Size", Gtk.CellRendererText(ypad=6, xpad=12), text=0))
+        self.view.connect("row-activated", self.choose)
+        self.view.cancel_choice = self.close_choices
+        scroll.add(self.view)
+        self.connect("clicked", self.toggle_choices)
+        self.index = -1
+
+    def toggle_choices(self, *_):
+        if self.stack.get_visible_child_name() == "choices":
+            self.close_choices()
+        elif self.index >= 0:
+            self.stack.set_visible_child_name("choices")
+            self.arrow.set_from_icon_name("pan-up-symbolic", Gtk.IconSize.BUTTON)
+            path = Gtk.TreePath.new_from_indices([self.index])
+            self.view.set_cursor(path)
+            self.view.scroll_to_cell(path, None, True, .5, 0)
+            self.view.grab_focus()
+
+    def close_choices(self):
+        self.stack.set_visible_child_name("controls")
+        self.arrow.set_from_icon_name("pan-down-symbolic", Gtk.IconSize.BUTTON)
+        self.grab_focus()
+
+    def choose(self, view, path, column):
+        self.close_choices()
+        self.set_active(path.get_indices()[0])
+
+    def set_sizes(self, options):
+        self.stack.set_visible_child_name("controls")
+        self.arrow.set_from_icon_name("pan-down-symbolic", Gtk.IconSize.BUTTON)
+        self.index = -1
+        self.model.clear()
+        for option in options:
+            self.model.append([option])
+
+    def set_active(self, index):
+        if index != self.index:
+            self.index = index
+            self.set_label(self.model[index][0])
+            self.get_accessible().set_description(self.get_label())
+            self.on_change()
+
+
 def dimensions(mode):
     return re.match(r"\d+x\d+", mode[0])[0].replace("x", " × ")
+
+
+def sizes(screen):
+    # Some drivers move the current mode to the top after a trial. Keep the
+    # menu stable even when a refresh or rollback changes the reported order.
+    return sorted({dimensions(m) for m in screen.modes}, reverse=True,
+                  key=lambda size: tuple(map(int, size.split(" × "))))
 
 
 def timing(mode):
@@ -59,42 +128,117 @@ class DevicePanel:
         self.desk = desk
         self.box = style(desk.content, "devices")
         self.revision = 0
+        self.page = None
+        self.tabs = {}
         tabs = [button("Back", lambda: desk.go("Settings"), "go-previous-symbolic")]
         tabs[0].set_tooltip_text("All settings")
         for name, icon, _ in DEVICES:
-            tabs.append(button(name, lambda t=name: desk.go("Settings", device=t), icon,
-                               "primary" if page == name else "action"))
+            tab = button(name, lambda t=name: self.show_page(t), icon)
+            self.tabs[name] = tab
+            tabs.append(tab)
+        icons_pending = False
+
+        def update_icons(bar):
+            nonlocal icons_pending
+            icons_pending = False
+            if self.box == self.desk.content:
+                visible = bar.get_allocated_width() >= 530
+                for tab in tabs:
+                    tab.glyph.set_visible(visible)
+
         def fit_tabs(bar, rect):
+            nonlocal icons_pending
             visible = rect.width >= 530
-            for tab in tabs:
-                if tab.glyph.get_visible() != visible:
-                    GLib.idle_add(tab.glyph.set_visible, visible)
+            if not icons_pending and tabs[0].glyph.get_visible() != visible:
+                icons_pending = True
+                GLib.idle_add(update_icons, bar)
         grid(self.box, 4, tabs).connect("size-allocate", fit_tabs)
-        self.body = pack(self.box, column(12))
+        # Keep at most three sets of controls, scoped to this Settings visit.
+        # Switching tabs should not tear down the widget tree or flash a blank
+        # page before the next device read finishes.
+        self.stack = pack(self.box, Gtk.Stack(homogeneous=False))
+        self.pages = {}
+        self.display_data = self.sound_data = self.graphics_data = None
         self.notice = pack(self.box, label("", "muted", True))
+        self.show_page(page)
+
+    def show_page(self, page):
+        # Retain the tab bar and focus while moving between device pages.
+        # A second click on the selected tab must not discard a pending mode.
+        if page == self.page:
+            return
+        if self.page is not None:
+            old = self.tabs[self.page].get_style_context()
+            old.remove_class("primary")
+            old.add_class("action")
+            self.desk.scroll.get_vadjustment().set_value(0)
+        self.page = page
+        self.revision += 1
+        if page not in self.pages:
+            body = self.pages[page] = column(12)
+            self.stack.add_named(body, page)
+            body.show()
+        self.body = self.pages[page]
+        self.stack.set_visible_child(self.body)
+        active = self.tabs[page].get_style_context()
+        active.remove_class("action")
+        active.add_class("primary")
         if page == "Display":
             self.load_display()
         elif page == "Graphics":
-            self.graphics()
+            self.notice.set_text("")
+            prefs = rendering.preferences()
+            if not self.desk.session_renderer or prefs != self.graphics_data:
+                self.clear()
+                self.graphics(prefs)
+                self.graphics_data = prefs
+                self.body.show_all()
         else:
             self.load_sound()
 
-    def later(self, job, ready):
+    def later(self, job, ready, *, read=None):
         revision = self.revision
         def complete(data):
             if self.box == self.desk.content and self.revision == revision:
                 ready(data)
-        self.desk.later(lambda: run(job), complete)
+        if read is None:
+            self.desk.later(lambda: run(job), complete)
+            return
+        # Switching tabs while a driver is slow must not fill Home's two
+        # worker threads with duplicate queries. Only the newest page needs
+        # the reply. Never merge writes, previews or explicit refreshes.
+        pending = self.desk.device_reads
+        waiting = read in pending
+        pending[read] = complete
+        if not waiting:
+            def deliver(data):
+                # A tab can disappear while glxinfo creates a context.
+                # Keep its successful result even when the label is stale.
+                if read == "graphics" and data:
+                    self.desk.renderer_info = (time.monotonic(), data)
+                pending.pop(read)(data)
+            self.desk.later(lambda: run(job), deliver)
 
     def clear(self):
         self.revision += 1
         for child in self.body.get_children():
             child.destroy()
 
-    def load_display(self, message=""):
-        self.clear()
-        self.notice.set_text(message or "Checking connected displays…")
-        self.later(modes.query, lambda screens: self.display(screens, message))
+    def load_display(self, message="", *, refresh=False):
+        self.revision += 1
+        if refresh or message:
+            self.display_data = None
+        self.notice.set_text(message or ("" if self.display_data else "Checking connected displays…"))
+
+        def received(screens):
+            state = (screens, "nomodeset" in BOOT, self.desk.compact)
+            if screens and state == self.display_data:
+                return
+            self.clear()
+            self.display_data = state if screens else None
+            self.display(screens, message)
+        self.later(lambda: modes.query(current=not refresh), received,
+                   read=None if refresh else "display")
 
     def display(self, screens, message):
         self.notice.set_text(message)
@@ -104,9 +248,9 @@ class DevicePanel:
             section = card(self.body, "Screen mode")
             output = picker(section, "Display", [s.name for s in active])
             current = pack(section, label(""))
-            resolution = picker(section, "Resolution")
-            refresh = picker(section, "Refresh rate")
-            actions = grid(section, 2, [
+            resolution = ResolutionButton(section, self.desk.compact)
+            refresh = picker(resolution.controls, "Refresh rate")
+            actions = grid(resolution.controls, 2, [
                 button("Preferred mode", lambda: select(screen().preferred)),
                 button("Apply display", lambda: self.preview(screen().name, choice()), "object-select-symbolic", "primary")])
             preferred, apply = actions.get_child_at(0, 0), actions.get_child_at(1, 0)
@@ -119,36 +263,31 @@ class DevicePanel:
                 return rates[refresh.get_active()]
 
             def changed(*_):
-                if refresh.get_active() >= 0:
-                    apply.set_sensitive(not safe and choice() != screen().current)
+                valid = 0 <= refresh.get_active() < len(rates)
+                apply.set_sensitive(not safe and valid and choice() != screen().current)
 
-            def speed(*_):
-                if resolution.get_active() < 0:
-                    return
-                rates[:] = sorted([m for m in screen().modes if dimensions(m) == resolution.get_active_text()],
-                                  key=lambda m: -float(m[1]))
+            def speed():
                 refresh.remove_all()
+                rates[:] = sorted([m for m in screen().modes if dimensions(m) == resolution.get_label()],
+                                  key=lambda m: -float(m[1]))
                 for mode in rates:
                     refresh.append_text(timing(mode))
                 best = min(rates, key=lambda m: abs(float(m[1]) - float(screen().current[1])))
                 refresh.set_active(rates.index(screen().preferred if screen().preferred in rates else best))
 
             def select(mode):
-                sizes = list(dict.fromkeys(dimensions(m) for m in screen().modes))
-                resolution.set_active(sizes.index(dimensions(mode)))
+                resolution.set_active(sizes(screen()).index(dimensions(mode)))
                 refresh.set_active(rates.index(mode))
 
             def selected(*_):
                 item = screen()
                 current.set_text(f"Current   {dimensions(item.current)}  ·  {timing(item.current)}")
                 preferred.set_sensitive(not safe and bool(item.preferred))
-                resolution.remove_all()
-                for name in dict.fromkeys(dimensions(m) for m in item.modes):
-                    resolution.append_text(name)
+                resolution.set_sizes(sizes(item))
                 select(item.current)
 
             output.connect("changed", selected)
-            resolution.connect("changed", speed)
+            resolution.on_change = speed
             refresh.connect("changed", changed)
             selected()
             resolution.set_sensitive(not safe)
@@ -159,7 +298,7 @@ class DevicePanel:
         else:
             pack(self.body, label("No active screen reported a usable mode. Check the display and refresh.", "muted", True))
         actions = grid(self.body, 2, [
-            button("Refresh displays", self.load_display, "view-refresh-symbolic"),
+            button("Refresh displays", lambda: self.load_display(refresh=True), "view-refresh-symbolic"),
             button("Forget saved modes", self.reset_modes, "edit-undo-symbolic")])
         actions.get_child_at(1, 0).set_sensitive(bool(modes.saved()))
         self.body.show_all()
@@ -236,20 +375,29 @@ class DevicePanel:
             GLib.source_remove(clock)
             dialog.destroy()
 
-    def graphics(self):
+    def graphics(self, prefs):
         section = card(self.body, "Graphics processor")
         adapter = pack(section, label("Checking OpenGL…"))
         def identify():
             result = subprocess.run(["glxinfo", "-B"], env={**os.environ, "LC_ALL": "C"},
                                     timeout=3, capture_output=True, text=True)
+            if result.returncode:
+                return None
             return next((line.partition(":")[2].strip() for line in result.stdout.splitlines()
                          if line.startswith("OpenGL renderer string:")), None)
 
         def found(name):
             adapter.set_text(name or "OpenGL renderer unavailable")
             adapter.set_tooltip_text(name)
-        self.later(identify, found)
-        prefs = rendering.preferences()
+        # glxinfo creates a GL context. Reuse a successful reading briefly
+        # in this process, without exposing adapter names to child apps.
+        cached = self.desk.renderer_info
+        if self.desk.session_renderer:
+            found(self.desk.session_renderer)
+        elif cached and time.monotonic() - cached[0] < 30:
+            found(cached[1])
+        else:
+            self.later(identify, found, read="graphics")
         hardware = field(section, "Hardware acceleration", Gtk.Switch(active=prefs.hardware))
         hardware.set_sensitive(os.getenv("MESHTOR_SOFTWARE_RENDERING") != "1")
         web = field(section, "GPU compositing in Web", Gtk.Switch(active=prefs.web))
@@ -291,10 +439,23 @@ class DevicePanel:
         pack(self.body, label("The benchmark target leaves the display refresh rate unchanged.", "fine", True))
         pack(self.body, button("Full graphics report", lambda: self.desk.term("mesh-graphics"), "utilities-terminal-symbolic"))
 
-    def load_sound(self, message=""):
-        self.clear()
-        self.notice.set_text(message or "Checking sound devices…")
-        self.later(sound.read, lambda groups: self.audio(groups, message))
+    def load_sound(self, message="", *, refresh=False):
+        self.revision += 1
+        if refresh:
+            self.sound_data = None
+        cached = self.sound_data
+        if not cached:
+            self.clear()
+        self.notice.set_text(message or ("" if cached else "Checking sound devices…"))
+
+        def received(groups):
+            # A slider may have started a write during this read.
+            if cached is not self.sound_data or (groups and groups == cached):
+                return
+            self.clear()
+            self.sound_data = groups
+            self.audio(groups, message)
+        self.later(sound.read, received, read=None if refresh else "sound")
 
     def audio(self, groups, message):
         self.notice.set_text(message)
@@ -310,7 +471,7 @@ class DevicePanel:
                 else:
                     pack(self.body, label("No output device. Connect speakers or enable audio in the VM launcher."
                                           if kind == sound.OUTPUT else "No microphone detected.", "muted", True))
-        grid(self.body, 2, [button("Refresh devices", self.load_sound, "view-refresh-symbolic"),
+        grid(self.body, 2, [button("Refresh devices", lambda: self.load_sound(refresh=True), "view-refresh-symbolic"),
                             button("Advanced mixer", lambda: self.desk.run("pavucontrol"), "audio-card-symbolic")])
         self.body.show_all()
 
@@ -365,6 +526,7 @@ class SoundControl:
     def send(self, action, value=None):
         if self.updating:
             return
+        self.panel.sound_data = None
         self.pending[action] = value
         if self.busy:
             return
@@ -384,9 +546,9 @@ class SoundControl:
 
         def done(level):
             if level is None:
-                self.panel.load_sound("Could not update this device. Check its connection and mixer settings.")
+                self.panel.load_sound("Could not update this device. Check its connection and mixer settings.", refresh=True)
             elif action == "default":
-                self.panel.load_sound()
+                self.panel.load_sound(refresh=True)
             elif self.pending:
                 self.apply()
             else:

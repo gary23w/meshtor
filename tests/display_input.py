@@ -6,9 +6,13 @@ guest clipboard, credentials or persistent profile are involved. Add --rain
 to sample visible motion, then type in a terminal over the same scene.
 Use --rain-minute for a second, minute-long run with 42 seconds of typing.
 Use --harness after harness_load.py has reported HARNESS READY.
+Use --signed-harness for the official Garrett build, which pauses its
+own animation when unfocused. Use --mixed for 32 seconds of typing,
+then --settings when the guest reports SETTINGS READY.
 Use --garrett-rain on a fresh diskless, offline guest to measure the app,
 or --garrett-work to type into the unsaved local endpoint field and a terminal.
 Use --apps for launch, Web scrolling and navigation on an offline guest.
+Use --settings on a fresh desktop to exercise tabs and the resolution menu without applying.
 Use --web with the offline web_interaction.py fixture already in front.
 """
 import ctypes as c
@@ -39,7 +43,9 @@ def run():
     if (os.environ.get("DISPLAY") != ":187" or
             sys.argv[1:] not in (["--disposable"], ["--disposable", "--rain"], ["--disposable", "--rain-minute"],
                                  ["--disposable", "--apps"], ["--disposable", "--web"], ["--disposable", "--harness"],
-                                 ["--disposable", "--garrett-rain"], ["--disposable", "--garrett-work"]) or
+                                 ["--disposable", "--signed-harness"], ["--disposable", "--mixed"],
+                                 ["--disposable", "--garrett-rain"], ["--disposable", "--garrett-work"],
+                                 ["--disposable", "--settings"]) or
             not re.fullmatch(r"/run/meshtor-pair\.[a-zA-Z0-9]{8}/display", str(Path.cwd())) or
             os.environ.get("XAUTHORITY") != str(Path.cwd() / "auth") or not Path("peer1.sock").is_socket()):
         raise SystemExit("Use a disposable display.")
@@ -114,6 +120,50 @@ def run():
             time.sleep(.095)
         summary(name, times)
 
+    if sys.argv[-1] == "--settings":
+        # Fresh 1280x800 launcher, default theme. Do not touch Apply. Confirm
+        # each selection changes the field while the active mode stays put.
+        def tap(xx, yy):
+            move(xx, yy)
+            click()
+            time.sleep(.35)
+
+        try:
+            tap(200, 456)
+            tap(445, 279)
+            current = (345, 290, 230, 26)
+            selection = (986, 333, 99, 23)
+            before = pixels(*current)
+            initial = pixels(*selection)
+            if len(set(before)) < 10 or len(set(initial)) < 10:
+                raise RuntimeError("Display settings did not open")
+            tabs, menus = [], []
+            for i in range(10):
+                for xx in (812, 1020, 611):
+                    move(xx, 155)
+                    tabs.append(measure((340, 200, 480, 95), click))
+                    time.sleep(.10)
+                move(1095, 347)
+                menus.append(measure((997, 400, 98, 225), click))
+                time.sleep(.08)
+                key("End")
+                time.sleep(.08)
+                if i % 2:
+                    key("Up")
+                    time.sleep(.06)
+                key("Return")
+                time.sleep(.15)
+                move(870, 330)
+                if pixels(*current) != before or pixels(*selection) == initial:
+                    raise RuntimeError("Display changed or selection failed before Apply")
+            summary("Settings tabs", tabs)
+            summary("Resolution menu", menus)
+            if -1 in tabs or -1 in menus:
+                raise RuntimeError("Settings did not respond")
+        finally:
+            bind(x, "XCloseDisplay", n, ptr)(d)
+        return
+
     if sys.argv[-1] in ("--apps", "--web"):
         from app_latency import exercise, web_interaction
         try:
@@ -128,7 +178,8 @@ def run():
         # The sampled QEMU region excludes the terminal and pointer and is
         # independent of guest swap or paint measurements.
         time.sleep(2.5)
-        if "--harness" not in sys.argv:
+        harness = sys.argv[-1] in ("--harness", "--signed-harness", "--mixed")
+        if not harness:
             move(157, 151)
             click()
             time.sleep(.45)
@@ -136,6 +187,12 @@ def run():
         def motion_sample(name, seconds, terminal=None, rect=(1120, 300, 104, 96), second=None):
             last_pixels = pixels(*rect)
             other = pixels(*second) if second else None
+            # A VM host may be slewing its clock. Observe the same frames
+            # with an independent time base without changing key deadlines.
+            raw_clock = getattr(time, "CLOCK_MONOTONIC_RAW", None)
+            raw_times = []
+            if raw_clock is not None:
+                raw_start = raw_previous = time.clock_gettime(raw_clock)
             start = previous = next_key = time.perf_counter()
             prior = start
             gaps = []
@@ -154,6 +211,10 @@ def run():
                 current = pixels(*rect)
                 if current != last_pixels:
                     now = time.perf_counter()
+                    if raw_clock is not None:
+                        raw_now = time.clock_gettime(raw_clock)
+                        raw_times.append((raw_now - raw_previous) * 1000)
+                        raw_previous = raw_now
                     times.append((now - previous) * 1000)
                     previous, last_pixels = now, current
                 if second:
@@ -169,6 +230,12 @@ def run():
                         waiting = None
                 time.sleep(.002)
             elapsed = time.perf_counter() - start
+            if raw_clock is not None:
+                raw_end = time.clock_gettime(raw_clock)
+                raw_elapsed = raw_end - raw_start
+                print(name, "CLOCK_MONOTONIC_RAW updates/s", round(len(raw_times) / raw_elapsed, 1),
+                      "worst gap ms", round(max(max(raw_times, default=0), (raw_end - raw_previous) * 1000), 1),
+                      "raw s", round(raw_elapsed, 4), "monotonic s", round(elapsed, 4), flush=True)
             print(name, "visible updates/s", round(len(times) / elapsed, 1),
                   "p95 ms", round(sorted(times)[int(.95 * len(times))], 1) if times else "frozen",
                   "worst gap ms", round(max(max(times, default=0), (start + elapsed - previous) * 1000), 1),
@@ -177,18 +244,18 @@ def run():
                 print("Garrett visible updates/s", round(len(gaps) / elapsed, 1),
                       "worst gap ms", round(max(max(gaps, default=0), (start + elapsed - prior) * 1000), 1),
                       flush=True)
-                if not gaps:
-                    raise RuntimeError("No visible Garrett updates")
             if terminal:
                 if waiting is not None:
                     responses.append(-1)
                 summary("terminal under load", responses)
                 if not responses or -1 in responses:
                     raise RuntimeError("Incomplete terminal response")
+            if second and not gaps and sys.argv[-1] == "--harness":
+                raise RuntimeError("No visible Garrett updates")
             if not times:
                 raise RuntimeError("No visible rain in the guest")
 
-        if "--harness" in sys.argv:
+        if harness:
             def check_desktop():
                 # A blank output can still report high in-guest swap rates.
                 if len(set(pixels(20, 50, 1220, 18))) < 10:
@@ -200,7 +267,7 @@ def run():
                 key("m")
                 time.sleep(.2)
                 # The load terminal runs cat, so the echo starts at column one.
-                motion_sample("Rain beside Garrett", 42, (640, 325, 116, 70),
+                motion_sample("Rain beside Garrett", 32 if "--mixed" in sys.argv else 42, (640, 325, 116, 70),
                               (98, 255, 90, 120), (398, 131, 85, 87))
                 check_desktop()
             finally:

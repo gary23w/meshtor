@@ -15,6 +15,20 @@ import vm_clipboard
 
 
 class Rendering(unittest.TestCase):
+    @patch.dict(os.environ, {}, clear=True)
+    @patch("rendering.os.access", return_value=True)
+    @patch("rendering.subprocess.run")
+    def test_renderer_reaches_home_without_environment_or_extra_probe(self, run, access):
+        run.return_value = subprocess.CompletedProcess([], 0, stdout=(
+            b"direct rendering: Yes\n    Accelerated: yes\nOpenGL renderer string: virgl (adapter)\n"))
+        self.assertEqual(rendering.session_gl(), (True, "virgl (adapter)"))
+        run.assert_called_once()
+        with patch("rendering.subprocess.Popen", side_effect=lambda args, stdin: stdin.read()) as launch:
+            self.assertEqual(rendering.launch_home("virgl (adapter)"), b"virgl (adapter)\n")
+            self.assertNotIn("adapter", str(launch.call_args))
+        run.return_value.stdout = b"OpenGL renderer string: " + b"x" * 257
+        self.assertEqual(rendering.session_gl(), (False, None))
+
     @patch.dict(os.environ, {"DISPLAY": ":13"}, clear=True)
     @patch("live_pair.shutil.which", return_value="/usr/bin/glxinfo")
     @patch("live_pair.Path.is_file", return_value=True)
@@ -66,6 +80,28 @@ class Rendering(unittest.TestCase):
         self.assertTrue(live_pair.accelerated(direct + b"integrated graphics"))
         self.assertFalse(live_pair.accelerated(b""))
         self.assertFalse(live_pair.accelerated(b"direct rendering: yes\n"))
+
+    @patch.dict(os.environ, {"DISPLAY": ":13"}, clear=True)
+    @patch("live_pair.Path.is_file", return_value=True)
+    @patch("live_pair.os.access", return_value=True)
+    @patch("live_pair.renderer")
+    def test_auto_does_not_recreate_a_probed_context(self, renderer, access, library):
+        hardware = b"direct rendering: yes\naccelerated: yes\nd3d12"
+        renderer.side_effect = [b"llvmpipe", hardware]
+        env, enabled = live_pair.display_backend(False, True)
+        self.assertTrue(enabled)
+        self.assertEqual(env["GALLIUM_DRIVER"], "d3d12")
+        self.assertEqual(renderer.call_count, 2)
+        renderer.reset_mock()
+        renderer.side_effect = [b""]
+        self.assertFalse(live_pair.display_backend(False, True)[1])
+        self.assertEqual(renderer.call_count, 1)
+        with patch.dict(os.environ, {"DRI_PRIME": "1"}):
+            renderer.side_effect = [hardware]
+            self.assertTrue(live_pair.display_backend(False, True)[1])
+            self.assertTrue(live_pair.display_backend(True, False)[1])
+            self.assertFalse(live_pair.display_backend(False, False)[1])
+            self.assertEqual(renderer.call_count, 2)
 
     def test_vm_does_not_exceed_available_cpus(self):
         for count, expected in ((None, 1), (1, 1), (2, 2), (4, 3), (8, 4)):
@@ -149,6 +185,13 @@ class Rendering(unittest.TestCase):
             self.assertEqual(cmd[cmd.index("-vga")+1], "none" if hardware else "virtio")
             self.assertIn("gl=on" if hardware else "gl=off", cmd[cmd.index("-display")+1])
         self.assertNotIn("virtio-vga-gl", live_pair.command("sample.iso", 2))
+
+    def test_event_fences_require_an_opted_in_virgl_host(self):
+        option = "virtio-vga-gl,early-fences=on"
+        for virgl in (True, False):
+            for enabled in (True, False):
+                cmd = live_pair.command("test.iso", 1, single=True, virgl=virgl, early_fences=enabled)
+                self.assertEqual(option in cmd, enabled and virgl)
 
     def test_one_gib_guest(self):
         with patch("live_pair.os.cpu_count", return_value=8):

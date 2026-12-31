@@ -62,6 +62,11 @@ def main():
             rounds += 1
             jobs = [["web_launch.py", "--disposable", "--quick", "--meter", "--global-scale",
                      "--first-" + target] for target in [*order, "tor"]]
+        elif "--built-pack" in sys.argv or "--source-images" in sys.argv:
+            if op not in (4, 5, 6, 7):
+                return 1
+            mode = "--built-pack" if "--built-pack" in sys.argv else "--source-images"
+            jobs = [["assets_visit.py", "--disposable", str(op), mode]]
         else:
             jobs = [["assets_visit.py", "--disposable", str(op), "--speed"]]
         status = 0

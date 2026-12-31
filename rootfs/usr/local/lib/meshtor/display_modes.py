@@ -59,8 +59,10 @@ def xrandr(*args):
                           env={**os.environ, "LC_ALL": "C"}, timeout=3, check=True).stdout
 
 
-def query():
-    return displays(xrandr("--query"))
+def query(*, current=False):
+    # Browsing Settings only needs the server's existing RandR snapshot.
+    # Refresh, startup, the trial guard and rollback still probe the outputs.
+    return displays(xrandr("--current" if current else "--query"))
 
 
 def path():

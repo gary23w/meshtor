@@ -146,19 +146,20 @@ def verify(pub, kind, body, sig):
         raise Problem("Unverified signature.") from None
 
 
-def listing(record, now):
+def listing(record, now, *, wider=False):
     require(record["listed"] and not details(record["token"])["offline"])
-    return signed(record, "listing-v1", [record["token"], record["doc"]["title"], int(now) + 75])
+    kind = "listing-neighbors-v1" if wider else "listing-v1"
+    return signed(record, kind, [record["token"], record["doc"]["title"], int(now) + 75])
 
 
-def read_listing(payload, now):
+def read_listing(payload, now, *, wider=False):
     require(len(payload) <= 480)
     body, sig = json.loads(payload)
     token, name, expiry = body
     data = details(token)
     require(type(expiry) is int and now < expiry <= now + 90 and not data["offline"])
     text(name, 48)
-    verify(data["pub"], "listing-v1", body, sig)
+    verify(data["pub"], "listing-neighbors-v1" if wider else "listing-v1", body, sig)
     return data["id"], {"token": token, "name": name, "locked": data["locked"], "expires": expiry}
 
 

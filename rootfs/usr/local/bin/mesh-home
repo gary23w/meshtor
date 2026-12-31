@@ -14,4 +14,7 @@ if local_paint:
 import desktop
 if local_paint:
     del os.environ["GDK_RENDERING"]
-desktop.main()
+renderer = None
+if sys.argv[1:] == ["--session-renderer"]:
+    renderer = sys.stdin.buffer.readline(257).decode("utf-8", "replace").strip()
+desktop.main(renderer)

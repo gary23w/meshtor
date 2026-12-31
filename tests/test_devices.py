@@ -43,6 +43,13 @@ class Preferences(unittest.TestCase):
 
 
 class Display(Preferences):
+    @patch("display_modes.xrandr", return_value=BEFORE)
+    def test_passive_listing_does_not_probe_hardware(self, xrandr):
+        current = display.query(current=True)
+        xrandr.assert_called_once_with("--current")
+        self.assertEqual(display.query(), current)
+        xrandr.assert_called_with("--query")
+
     def test_disabled_screens_and_virtual_rate(self):
         screens = display.displays(BEFORE + SECOND)
         self.assertEqual(list(screens), [PORT, "HDMI-1"])

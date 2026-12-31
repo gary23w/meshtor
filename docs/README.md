@@ -1,6 +1,6 @@
 # MeshTor OS guides
 
-[Download MeshTor OS](../README.md) · [Release notes for 0.6.3](release-0.6.3.md)
+[Download MeshTor OS](../README.md) · [Release notes for 0.6.4](release-0.6.4.md) · [Previous release](release-0.6.3.md)
 
 ## Get started
 
@@ -14,7 +14,7 @@
 ## Connect and share
 
 - [Create an Internet, connect devices and use private names](networks.md)
-- [Chat, start a private room and share files](networks.md#chat-and-private-networks)
+- [Find people, follow threads and share Internets in Chat](networks.md#chat-and-private-networks)
 - [Share Global pages](global-pages.md) or [use assets from participating sites](site-images.md)
 - [Choose a network mode and see who can access your data](privacy.md)
 - [Review browser permissions and privacy limits](desktop.md#privacy-in-meshtor-web)
@@ -22,5 +22,6 @@
 ## Reference
 
 - [Install apps and manage owner access](desktop.md#owner-access-and-apps) · [Terminal commands](desktop.md#commands)
+- [Live Tor tests and provider comparisons](ordinary-first-live.md) · [Graphics tests](graphics.md)
 - [Benchmarks](benchmarks.md) · [Release tests and earlier page timings](testing.md)
 - [Build and test an ISO](build.md) · [Source archives and licenses](build.md#license)

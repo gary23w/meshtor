@@ -28,6 +28,27 @@ Only distribute public material you own or have permission to share. Strip perso
 4. Open **Share site assets** in Global. Enter the exact origin and choose the same files in the same order. Confirm permission and compare **Publisher header** with the deployed value. To issue signed revisions, check **Offer updates** on each publication. Clear the previous pack, publish for the same origin and check that option again. A different origin, a one-off publication, a network change or expiry of the one-hour publishing key ends the series. Relays keep the original signature.
 5. Any change to origin, file order or bytes requires a new header. Withdrawing the header prevents new approvals even if someone still has an older copy.
 
+### Build the pack alongside your website
+
+Run these commands on your **public build output** after optimizing the files. Use a separate directory for MeshTor outputs. Keep the order and public filenames stable.
+
+```sh
+python3 -IB tools/site_images.py https://www.example.org public/logo.png public/hero.webp public/colors.css \
+  --public-path /assets/ --output build/meshtor
+python3 -IB tools/site_images.py https://www.example.org public/logo.png public/hero.webp public/colors.css \
+  --public-path /assets/ --output build/meshtor --check
+```
+
+The first command writes or replaces three files locally. The second checks all three byte for byte and exits with an error for missing or stale output. Run the check against the artifacts you intend to deploy. Neither command contacts a website, starts a subscription or publishes to the mesh.
+
+| File | How to use it |
+|---|---|
+| `meshtor.headers` | Configure this response header on the public root HTML only. Review caching and security policy separately. |
+| `meshtor.css` | Adapt the sample tile selectors to your layout. Serve the image fallbacks under the specified directory. Keep ordinary styles and accessible labels usable without a pack. |
+| `site.mtpack` | In **Share site assets**, enter the exact origin and choose this single local file. Check the title and consent options yourself. Compare **Publisher header** with the deployed header. |
+
+The pack contains the origin, ordered public bytes and token. It has no signing key. Import verifies the origin, formats and token before publication. A matching token alone cannot establish ownership. The live server must still approve the pack at the time of use. Regenerate all three outputs when the inputs change.
+
 ### Accepted files
 
 - Static PNG, JPEG, WebP and a restricted single-image AVIF layout, with declared dimensions up to 2,048 by 2,048. The container checks are conservative. Unusual layouts may be rejected. WebKit handles pixel decoding in its sandbox. These checks do not guarantee a valid image or remove metadata.
@@ -39,4 +60,4 @@ PNG-only packs keep `MeshTor-Images: v1=…`. Mixed or non-PNG packs use `MeshTo
 
 Only a fresh top-level GET to the exact HTTPS or onion root can opt in. The browser checks the HTML status, token, expiry, positive public max-age and absence of Set-Cookie, Vary, authentication challenges and partial content. Redirects, reloads, managed tabs, accounts, text mode and images-off mode cannot reuse an approval. Global peers receive no browser history, private cookies, form bodies, URL queries or WebKit cache entries through this feature. Public offers reveal the origin and requesting them can identify interests.
 
-See [first-visit results](first-visit-live.md), [earlier PNG measurements](site-images-live.md), [Global controls](global-pages.md) and [the validation code](../rootfs/usr/local/lib/meshtor/asset_formats.py).
+See [ordinary first visits and provider scaling](ordinary-first-live.md), [participating-site results](first-visit-live.md), [earlier PNG measurements](site-images-live.md), [Global controls](global-pages.md) and [the validation code](../rootfs/usr/local/lib/meshtor/asset_formats.py).

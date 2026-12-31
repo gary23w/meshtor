@@ -40,6 +40,9 @@ def manifest(data, signer=None, revision=None):
         require("body" not in data and "image" not in data)
         root = webassets.origin(data["origin"])
         blobs = webassets.decode(data["files"])
+        if "expectedToken" in data:
+            require(data["expectedToken"] == webassets.token(root, blobs),
+                    "Site pack does not match its publisher header.")
         assets = dict(origin=root, sizes=list(map(len, blobs)))
         if revision is not None:
             assets["revision"] = revision
@@ -102,6 +105,9 @@ class Board(Edition):
         self.window, self.quota, self.limit = 4, 16, 24
         self.epoch, self.sent = 0, 0
         self.spent = {}
+        # Smoothed verified block turnaround for the current neighbors only.
+        # No pack identifiers, browsing inputs, persistent state or wire fields.
+        self.turnaround = {}
         self.publisher = self.account = None
         self.subscriptions = Subscriptions()
         super().__init__()
@@ -285,6 +291,19 @@ class Board(Edition):
                 self.cancel(peer, float("inf"))
                 return
         super().piece(peer, tag, i, payload, now)
+        if i in self.blocks and peer in self.speeds:
+            sample = self.speeds[peer]
+            old = self.estimate(peer, now, sample)
+            self.turnaround[peer] = (old * .75 + sample * .25, now)
+
+    def estimate(self, peer, now, fallback=1.5):
+        sample = self.turnaround.get(peer)
+        if sample and 0 <= now - sample[1] < 90:
+            return sample[0]
+        return fallback
+
+    def seconds(self, peer, now):
+        return self.speeds.get(peer, self.estimate(peer, now))
 
     def schedule(self, available, missing, now):
         # Prefer a responsive neighbor for the first screen. Share larger
@@ -294,7 +313,16 @@ class Board(Edition):
             if peer in busy:
                 busy[peer] += 1
         ready = [p for p in available if self.spent.get(p, (0, 0))[1] < self.quota - 4]
-        ready.sort(key=lambda p: self.speeds.get(p, 1.5) * (1 + busy[p]))
+        # Estimate queue drain time. An empty queue on a very slow source
+        # should not win the final batch over a responsive neighbor.
+        ready.sort(key=lambda p: self.seconds(p, now) * (1 + busy[p]))
+        proven = [p for p in ready if p in self.response]
+        if proven and len(missing) <= self.window:
+            best = min(self.seconds(p, now) for p in proven)
+            cutoff = max(.25, 1.75 * best)
+            ready = [p for p in ready if self.seconds(p, now) <= cutoff]
+            if not ready:
+                return []
         limit = 2 if self.window < 8 else 3
         if len(self.meta["hashes"]) <= 4:
             limit = 1
@@ -315,6 +343,14 @@ class Board(Edition):
         count = max(0, min(requested, self.quota - 4 - sent))
         if len(self.offers) > 1 and len(self.meta["hashes"]) > 4:
             count = min(count, 2 if peer not in self.response else 4)
+            # Use a small probe for slower suppliers. Keep a fallback when
+            # the best peer runs out of quota, leaves, or stops responding.
+            others = [self.seconds(p, now) for p in self.offers if p != peer and
+                      p in self.response and self.failed.get(p, 0) <= now and
+                      self.spent.get(p, (0, 0))[1] < self.quota - 4]
+            if others and self.seconds(peer, now) > max(.25, 2 * min(others)):
+                busy = sum(job[0] == peer for job in self.pending.values())
+                count = min(count, max(0, 1-busy))
         if self.account:
             # Reserve a full block for each request, including retries,
             # before sending it. Partial final blocks round up.
@@ -328,6 +364,9 @@ class Board(Edition):
         if self.publisher and now >= self.publisher[3]:
             self.publisher = None
         capable = room.capable
+        for peer, (_, seen) in list(self.turnaround.items()):
+            if peer not in capable or now - seen >= 90:
+                del self.turnaround[peer]
         for table in (self.checked, self.listings, self.announced, self.spent, self.budget):
             for peer in table.keys() - capable:
                 del table[peer]

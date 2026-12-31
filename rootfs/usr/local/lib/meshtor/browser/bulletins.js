@@ -11,22 +11,42 @@ async function fileBytes(file) {
   return btoa(binary);
 }
 
+// An offline build artifact is data only. Never forward arbitrary JSON
+// keys into the portal action, follow paths, or set consent from a file.
+async function siteFiles(files, origin) {
+  if (files.length === 1 && /\.mtpack$/i.test(files[0].name)) {
+    if (files[0].size > 1400000) throw new Error("The site pack is too large.");
+    let pack;
+    try { pack = JSON.parse(await files[0].text()); }
+    catch { throw new Error("Select a valid MeshTor site pack."); }
+    if (pack?.format !== "meshtor-site-1" || !Array.isArray(pack.files) ||
+        pack.files.length < 1 || pack.files.length > 8 ||
+        !pack.files.every(file => typeof file === "string") ||
+        typeof pack.token !== "string" || !/^v[12]=[a-f0-9]{64}$/.test(pack.token))
+      throw new Error("Select a valid MeshTor site pack.");
+    if (pack.origin !== origin.replace(/\/$/, ""))
+      throw new Error("The origin must match the site pack exactly.");
+    return {files:pack.files, expectedToken:pack.token};
+  }
+  if (!files.length || files.length > 8 || files.reduce((n,f) => n + f.size,0) > 1048576)
+    throw new Error("Choose one site pack or up to eight files totaling at most 1 MiB.");
+  return {files:await Promise.all(files.map(fileBytes))};
+}
+
 function publishAssets() {
   const file = tag("input");
   modal("Share public site assets","Publish for one hour",async data => {
     const generation = editGeneration, files = Array.from(file.files);
-    if (!files.length || files.length > 8 || files.reduce((n,f) => n + f.size,0) > 1048576)
-      throw new Error("Choose one to eight files totaling at most 1 MiB.");
-    data.files = await Promise.all(files.map(fileBytes));
+    Object.assign(data,await siteFiles(files,data.origin));
     await change("global-publish",data,generation);
     $("publicReader").scrollIntoView({block:"nearest"});
   });
   note("For site publishers. The origin, title and files are public. Remove metadata first. Anyone can keep a copy.");
   field("Title","title","text","",80).required = true;
   field("Website origin","origin","text","",270).required = true;
-  const label = tag("label","PNG, JPEG, WebP, static AVIF or restricted .mt- styles · 1 MiB total");
+  const label = tag("label","Site pack (.mtpack) or up to 1 MiB of PNG, JPEG, WebP, static AVIF and .mt- styles");
   file.type = "file";
-  file.accept = "image/png,image/webp,image/jpeg,image/avif,text/css,.css";
+  file.accept = ".mtpack,image/png,image/webp,image/jpeg,image/avif,text/css,.css";
   file.multiple = file.required = true;
   label.append(file);
   $("fields").append(label);

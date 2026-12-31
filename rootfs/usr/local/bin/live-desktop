@@ -19,7 +19,7 @@ if "nomodeset" not in Path("/proc/cmdline").read_text().split():
     display_modes.configure(virtio)
 # Check the session once, before spawning the panel, WM or launcher. Keep
 # adapter names out of the environment and off the browser startup path.
-has_gl = rendering.detect()
+has_gl, renderer = rendering.session_gl()
 os.environ["MESHTOR_ACCELERATED"] = "1" if has_gl else "0"
 # Automatic XComposite redirection copies every changing GL window into
 # another pixmap. On VirGL this competes with input and GPU presentation.
@@ -81,5 +81,5 @@ while True:
     elif changed:
         panel.send_signal(signal.SIGUSR1)
     if launcher is None or launcher.poll() is not None:
-        launcher = subprocess.Popen(["/usr/local/bin/mesh-home"])
+        launcher = rendering.launch_home(renderer if virtio else None)
     time.sleep(0.5)

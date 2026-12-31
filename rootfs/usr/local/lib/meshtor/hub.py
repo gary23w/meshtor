@@ -83,6 +83,8 @@ class Hub:
         self.records.setdefault("global", {})
         self.active = "global"
         self.ads = {}
+        self.forwarded = {}
+        self.next_forward = self.next_share = 0
         self.zone = self.public = self.room = self.current_zone = self.view = None
         self.last_ad = self.last_ask = self.retry = self.received = 0
         self.generation = secrets.token_hex(12)
@@ -156,10 +158,29 @@ class Hub:
         self.retry = self.last_ad = 0
         self.routes()
 
+    def receive_listing(self, payload, wall, now):
+        # Only an owner-signed opt-in may ride one more link. The normal
+        # listing signature is never valid in this domain, even if rewrapped.
+        wider = payload.startswith(("share1 ", "via1 "))
+        raw = payload.split(" ", 1)[1] if wider else payload
+        key, ad = pages.read_listing(raw, wall, wider=wider)
+        if key in self.records or (key not in self.ads and len(self.ads) >= 96):
+            return
+        via = payload.startswith("via1 ")
+        old = self.ads.get(key)
+        if not old or (not via, ad["expires"]) > (not old.get("via"), old["expires"]):
+            self.ads[key] = dict(ad, via=via)
+        if (payload.startswith("share1 ") and len(self.public.peers) > 1
+                and now >= self.next_forward and key not in self.forwarded and len(self.forwarded) < 32):
+            self.next_forward = now + 2
+            self.forwarded[key] = ad["expires"]
+            self.public.post("*", "via1 " + raw)
+
     def directory_tick(self, now):
-        # Listings are direct to peers and expire without a directory server.
+        # Only the owner can renew a listing's signed expiration.
         wall = time.time()
         self.ads = {k: v for k, v in self.ads.items() if wall < v["expires"] <= wall + 90}
+        self.forwarded = {k: end for k, end in self.forwarded.items() if wall < end <= wall + 90}
         if self.mode != "global":
             return
         if not self.public:
@@ -172,9 +193,7 @@ class Hub:
                     self.board.receive_public(self.public, peer, payload, now)
             elif direct == "0":
                 with suppress(*BAD_DATA):
-                    key, ad = pages.read_listing(payload, wall)
-                    if (key in self.ads or len(self.ads) < 96) and key not in self.records:
-                        self.ads[key] = ad
+                    self.receive_listing(payload, wall, now)
         if enabled:
             self.board.tick(self.public, now)
         if self.owner and self.record["listed"] and self.room and self.room.ready and self.public.peers:
@@ -288,10 +307,9 @@ class Hub:
             return dict(connected=ready, web=ready and self.web(), local=self.offline,
                         private=self.active != "global", peers=len(group.peers) if group else 0)
 
-    def state(self):
+    def chat_directory(self):
+        """Small local snapshot for Chat. No keys, page contents or public files."""
         with self.lock:
-            doc = self.effective_doc()
-            start = self.record.get("start", pages.HOME)
             owned = []
             for k, r in self.records.items():
                 if k == "global":
@@ -299,8 +317,17 @@ class Hub:
                 data = pages.details(r["token"])
                 owned.append(dict(id=k, name=r.get("alias") or r["name"], owner="owner" in r,
                                   locked=data["locked"], saved=k in self.saved))
-            listings = [dict(id=k, name=a["name"], locked=a["locked"]) for k, a in self.ads.items()
+            listings = [dict(id=k, name=a["name"], locked=a["locked"], via=a.get("via", False))
+                        for k, a in self.ads.items()
                         if k not in self.records and a["expires"] > time.time()]
+            return dict(mode=self.mode, active=self.active, generation=self.generation,
+                        listed=self.record.get("listed", False), records=owned, directory=listings)
+
+    def state(self):
+        with self.lock:
+            doc = self.effective_doc()
+            start = self.record.get("start", pages.HOME)
+            directory = self.chat_directory()
             return dict(mode=self.mode, base=self.base["title"], active=self.active, owner=self.owner,
                         title=self.record.get("alias") or self.record.get("name") or self.base["title"],
                         alias=self.record.get("alias", ""), saved=self.active in self.saved,
@@ -311,7 +338,7 @@ class Hub:
                         connected=bool(self.zone), ready=bool(self.room and self.room.ready),
                         peers=len(self.room.peers) if self.room else 0,
                         globalPeers=len(self.public.peers) if self.public else 0,
-                        records=owned, directory=listings, edition=self.edition.status(),
+                        records=directory["records"], directory=directory["directory"], edition=self.edition.status(),
                         board=self.board.status() if self.active == self.mode == "global" and self.web() else None,
                         collection=self.collection.status())
 
@@ -328,6 +355,19 @@ class Hub:
             require(data.get("generation") == self.generation, "Another window switched Internets. Refresh first.")
             key = self.active
             record = self.record.copy()
+            if action == "share-listing":
+                require(self.mode == "global" and self.owner and record.get("listed")
+                        and data.get("id") == key, "Host a listed Global Internet first.")
+                require(self.public and self.public.peers and self.room and self.room.ready,
+                        "Wait for hosting and a Global peer to connect.")
+                now = time.monotonic()
+                require(now >= self.next_share, "Wait 75 seconds between wider listings.")
+                try:
+                    self.public.post("*", "share1 " + pages.listing(record, time.time(), wider=True))
+                except OSError:
+                    raise Problem("Listing unavailable. Wait for Global to reconnect.") from None
+                self.next_share = now + 75
+                return {}
             if isinstance(action, str) and action.startswith("global-"):
                 require(key == self.mode == "global" and self.web() and self.public and self.public.ready,
                         "Wait for Global or enable web access.")

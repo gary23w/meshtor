@@ -1,0 +1,122 @@
+--- a/include/ui/gtk.h
++++ b/include/ui/gtk.h
+@@ -48,6 +48,9 @@
+     EGLContext ectx;
+     EGLSurface esurface;
+     int glupdates;
++    guint present_source;
++    gint64 present_period_us;
++    gint64 present_due_us;
+     int x, y, w, h;
+     egl_fb guest_fb;
+     egl_fb win_fb;
+--- a/ui/gtk-egl.c
++++ b/ui/gtk-egl.c
+@@ -24,6 +24,33 @@
+
+ #include "sysemu/sysemu.h"
+
++/* Coalesce updates to one scanout. This never owns the guest texture or
++ * holds the GPU queue blocked while the host waits for a display slot. */
++static void gd_cancel_present(VirtualConsole *vc)
++{
++    if (vc->gfx.present_source) {
++        g_source_remove(vc->gfx.present_source);
++        vc->gfx.present_source = 0;
++    }
++    vc->gfx.present_due_us = 0;
++}
++
++static void gd_unmap_present(GtkWidget *widget, gpointer opaque)
++{
++    gd_cancel_present(opaque);
++}
++
++static gboolean gd_present_pending(gpointer opaque)
++{
++    VirtualConsole *vc = opaque;
++    vc->gfx.present_source = 0;
++    if (gtk_widget_get_mapped(vc->gfx.drawing_area) &&
++        vc->gfx.scanout_mode && !vc->gfx.guest_fb.dmabuf) {
++        gd_egl_scanout_flush(&vc->gfx.dcl, 0, 0, vc->gfx.w, vc->gfx.h);
++    }
++    return G_SOURCE_REMOVE;
++}
++
+ static void gtk_egl_set_scanout_mode(VirtualConsole *vc, bool scanout)
+ {
+     if (vc->gfx.scanout_mode == scanout) {
+@@ -32,6 +59,7 @@
+
+     vc->gfx.scanout_mode = scanout;
+     if (!vc->gfx.scanout_mode) {
++        gd_cancel_present(vc);
+         eglMakeCurrent(qemu_egl_display, vc->gfx.esurface,
+                        vc->gfx.esurface, vc->gfx.ectx);
+         egl_fb_destroy(&vc->gfx.guest_fb);
+@@ -61,6 +89,17 @@
+         (vc->gfx.ectx, (EGLNativeWindowType)x11_window);
+
+     assert(vc->gfx.esurface);
++    const char *hz = g_getenv("MESHTOR_SCANOUT_HZ");
++    if (hz && !vc->gfx.present_period_us) {
++        char *end;
++        unsigned long rate = strtoul(hz, &end, 10);
++        if (!*end && rate >= 60 && rate <= 240) {
++            vc->gfx.present_period_us = (G_USEC_PER_SEC + rate / 2) / rate;
++            g_signal_connect(vc->gfx.drawing_area, "unmap",
++                             G_CALLBACK(gd_unmap_present), vc);
++            info_report("EGL scanout merge at %lu Hz", rate);
++        }
++    }
+ }
+
+ void gd_egl_draw(VirtualConsole *vc)
+@@ -238,6 +277,7 @@
+ {
+     VirtualConsole *vc = container_of(dcl, VirtualConsole, gfx.dcl);
+
++    gd_cancel_present(vc);
+     vc->gfx.x = x;
+     vc->gfx.y = y;
+     vc->gfx.w = w;
+@@ -328,6 +368,16 @@
+     if (!vc->gfx.guest_fb.framebuffer) {
+         return;
+     }
++    if (vc->gfx.present_period_us && !vc->gfx.guest_fb.dmabuf) {
++        gint64 now = g_get_monotonic_time();
++        gint64 due = vc->gfx.present_due_us;
++        gd_cancel_present(vc);
++        /* Keep a stable clock under load, re-anchor after idle or expose. */
++        if (now < due || now - due > vc->gfx.present_period_us / 2) {
++            due = now;
++        }
++        vc->gfx.present_due_us = due + vc->gfx.present_period_us;
++    }
+
+     eglMakeCurrent(qemu_egl_display, vc->gfx.esurface,
+                    vc->gfx.esurface, vc->gfx.ectx);
+@@ -370,8 +420,22 @@
+         gtk_widget_queue_draw_area(area, x, y, w, h);
+         return;
+     }
+
++    if (vc->gfx.present_period_us && vc->gfx.scanout_mode &&
++        !vc->gfx.guest_fb.dmabuf && gtk_widget_get_mapped(area)) {
++        if (vc->gfx.present_source) {
++            return;
++        }
++        if (g_get_monotonic_time() < vc->gfx.present_due_us) {
++            GSource *source = g_timeout_source_new(0);
++            g_source_set_callback(source, gd_present_pending, vc, NULL);
++            g_source_set_ready_time(source, vc->gfx.present_due_us);
++            vc->gfx.present_source = g_source_attach(source, NULL);
++            g_source_unref(source);
++            return;
++        }
++    }
+     gd_egl_scanout_flush(&vc->gfx.dcl, x, y, w, h);
+ }
+
+ void gtk_egl_init(DisplayGLMode mode)

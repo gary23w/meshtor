@@ -27,13 +27,23 @@ def init(root, title, width, height):
     root.option_add("*Font", "{DejaVu Sans} 10")
     root.option_add("*selectBackground", LINE)
     root.option_add("*selectForeground", TEXT)
-    text_menus(root)
+    root.option_add("*Scrollbar.background", TILE)
+    root.option_add("*Scrollbar.activeBackground", MINT)
+    root.option_add("*Scrollbar.troughColor", BG)
+    root.option_add("*Scrollbar.borderWidth", 0)
+    root.option_add("*Scrollbar.highlightThickness", 0)
+    root.option_add("*Scrollbar.width", 11)
+    if isinstance(root, tk.Tk):
+        text_menus(root)
 
 
 def text_menus(root):
     """Provide the same edit menu on chat history and input fields."""
+    if getattr(root, "_edit_menu", None):
+        return
     menu = tk.Menu(root, tearoff=False, bg=PANEL, fg=TEXT,
                    activebackground=MINT, activeforeground=BG)
+    root._edit_menu = menu
 
     def popup(event):
         widget = event.widget
@@ -76,9 +86,10 @@ def button(parent, title, action, accent=False, **kw):
     return tk.Button(parent, text=title, command=action, relief="flat", bd=0,
                      font=(FONT, 10, "bold" if accent else "normal"),
                      cursor="hand2", padx=12, pady=8, bg=MINT if accent else TILE,
-                     fg=BG if accent else TEXT, disabledforeground="#777777",
+                     fg=BG if accent else TEXT, disabledforeground=LINE if accent else DIM,
                      highlightthickness=1, highlightbackground=LINE, highlightcolor=BLUE,
-                     activebackground=BLUE, activeforeground=BG, **kw)
+                     activebackground=BLUE if accent else LINE,
+                     activeforeground=BG if accent else MINT, **kw)
 
 
 def field(parent, **kw):

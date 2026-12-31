@@ -6,6 +6,23 @@ See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer test
 
 ## What we tested
 
+### Release 0.6.4 checks
+
+- All 381 Rust tests and 254 Python tests passed. Browser interactions passed at 1280 × 800, 800 × 540, 360 × 740 and 320 × 568. The shader coverage check passed at all 17 offsets.
+- We rebuilt the MeshTor binaries and updated the desktop on the verified 0.6.3 filesystem. The image kept the same 775 installed packages. The filesystem, kernel and initial RAM disk matched the build outputs. The boot catalog contained both BIOS and UEFI entries.
+- The first candidate booted in BIOS and UEFI guests. In private mode under UEFI, the firewall, MeshTor and page services were active. The Tor check returned true with public discovery off. We opened an HTTPS page, copied and pasted its address, opened the Page menu with F10 and checked the private Chat screen.
+- We installed the first candidate offline to a blank 13 GiB virtual disk, removed the ISO, unlocked the disk and signed in. The installed desktop reported 0.6.4 with its root filesystem on `/dev/mapper/meshroot`. The installed Chat, Rain and device settings files matched the first candidate’s sources.
+
+The final image changes one desktop file, `devices_ui.py`. It keeps successful renderer readings if the user switches tabs before the check finishes and retries failed checks. Two tests cover those cases. The final ISO booted in a 1 GiB, four-vCPU guest with KVM and VirGL. MeshTor Web reported **TOR CONNECTED** on Global. We also booted the final ISO under UEFI in private mode and matched the Settings file to the release source. All three services were active. The external Tor check had not returned when this guest shut down.
+
+The [Chat integration test](../tests/chat_tor_vm.py) ran on three disposable guests over live Tor using an isolated discovery group and a test-only limit on the two end guests' direct connections. It exercised the Chat preview with the release's Chat changes. The end guests could reach each other only through the middle guest for Global discovery. The final ISO omits the test hooks and connection limits.
+
+- Replies from both end guests appeared under the same post on the middle guest.
+- A listing appeared one connection farther only after the owner allowed it. The recipient joined and verified two signed page revisions.
+- A private invitation could be cancelled. An incorrect passphrase failed and the correct one worked. The intended pair exchanged private messages. The third guest received neither the invitation nor the room code.
+
+[Graphics results](benchmarks.md) · [Tor measurements](ordinary-first-live.md) · [Download and verification](release-0.6.4.md)
+
 ### Release 0.6.3 checks
 
 [Download and release notes](release-0.6.3.md) · [Graphics and peer transfer results](benchmarks.md)

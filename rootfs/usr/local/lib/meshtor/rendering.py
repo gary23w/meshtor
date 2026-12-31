@@ -107,22 +107,44 @@ def retain_windows(virtio, has_gl):
     return not (virtio and has_gl)
 
 
-def detect():
+def session_gl():
+    """Read the renderer with the capability check, without a second GL context."""
     if os.getenv("MESHTOR_SOFTWARE_RENDERING") == "1":
-        return False
+        return False, None
     if not any(os.access(f"/dev/dri/renderD{n}", os.R_OK | os.W_OK) for n in range(128, 144)):
-        return False
+        return False, None
     try:
         result = subprocess.run(["/usr/bin/glxinfo", "-B"], timeout=2,
                                 env={**os.environ, "LC_ALL": "C"},
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
-        return False
+        return False, None
+    if result.returncode:
+        return False, None
+    name = next((s.partition(b":")[2].strip() for s in result.stdout.splitlines()
+                 if s.startswith(b"OpenGL renderer string:")), b"")
+    name = name.decode("utf-8", "replace")
     lines = {line.strip().lower() for line in result.stdout.splitlines()}
-    return (result.returncode == 0 and b"direct rendering: yes" in lines
-            and b"accelerated: yes" in lines
-            and not any(driver in result.stdout.lower()
-                        for driver in (b"llvmpipe", b"softpipe", b"swrast")))
+    hardware = (b"direct rendering: yes" in lines and b"accelerated: yes" in lines
+                and not any(driver in result.stdout.lower()
+                            for driver in (b"llvmpipe", b"softpipe", b"swrast")))
+    return hardware, name if name.isprintable() and 0 < len(name.encode()) <= 256 else None
+
+
+def detect():
+    return session_gl()[0]
+
+
+def launch_home(renderer):
+    """Pass the VM's session renderer only to Home via a private pipe."""
+    command = ["/usr/local/bin/mesh-home"]
+    if not renderer:
+        return subprocess.Popen(command)
+    read, write = os.pipe()
+    with os.fdopen(read, "rb") as source:
+        with os.fdopen(write, "wb") as target:
+            target.write(renderer.encode() + b"\n")
+        return subprocess.Popen([*command, "--session-renderer"], stdin=source)
 
 
 def accelerated():

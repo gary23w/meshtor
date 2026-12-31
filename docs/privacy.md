@@ -44,6 +44,8 @@ Participating websites can also [offer public assets on Global](site-images.md).
 
 Ordinary web traffic uses your own MeshTor Tor client. Other people's machines never serve as your public web exits in this configuration. A new neighbor adds someone to talk to. It doesn't add their bandwidth to your web download.
 
+Global can prepare unused Tor circuits for HTTPS without choosing or contacting a destination. It pauses redundant introduction lookups as authenticated neighbors arrive. The trigger is the number of neighbors. No browser activity is sent to discovery. When you explicitly request public files, a local estimate of each provider's verified block turnaround helps choose which provider to ask next. This estimate stays in RAM for up to 90 seconds after a sample, has no site or file identifier, and is dropped when the peer leaves or you switch Internets. The [live measurements](ordinary-first-live.md) separate normal website visits from these pack downloads.
+
 The separate private mesh engine can send traffic to a service behind another peer, compare available paths and reuse eligible web resources locally. Every additional mesh hop can also add latency. See the [measured first page loads](testing.md#measured-first-page-loads) before assuming a speedup.
 
 ## What is encrypted

@@ -120,6 +120,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(self.server.hub.browser_gate())
             if data["action"] == "indicator":
                 return self.json(self.server.hub.indicator())
+            if data["action"] == "chat-directory":
+                return self.json(self.server.hub.chat_directory())
             if data["action"] == "state":
                 return self.json(dict(self.server.hub.state(), theme=appearance.read(),
                                       themes=list(appearance.CHOICES.items())))

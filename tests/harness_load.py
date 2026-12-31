@@ -57,7 +57,14 @@ def main():
     parser.add_argument("--target", type=int, choices=(120, 200), default=120)
     parser.add_argument("--apps", action="store_true",
                         help="also keep an offline Web window and a blank editor open")
+    parser.add_argument("--settings", action="store_true",
+                        help="raise Home for the host --settings probe instead of typing in Terminal")
+    parser.add_argument("--mixed", action="store_true",
+                        help="switch from Terminal to Home after 37 seconds for the mixed host probe")
+    parser.add_argument("--timings", action="store_true", help="include all Rain frame times")
     args = parser.parse_args()
+    if args.settings and args.mixed:
+        parser.error("Choose either --settings or --mixed")
     if not disposable():
         raise SystemExit("Requires a diskless offline UI test guest")
     started = []
@@ -83,17 +90,28 @@ def main():
                        "--geometry=54x10+640+285", "--execute", "/bin/cat")
         term = find_window("LoadTest", terminal.pid)
         wm("-ir", term, "-e", "0,639,284,530,220")
-        rain = app("rain", "--minute", "--once", "--target", str(args.target))
+        rain = app("rain", "--minute", "--once", "--target", str(args.target),
+                   *(["--timings"] if args.timings else []))
         find_window("Digital rain", rain.pid)
         wm("-ia", desk)
         wm("-ia", term)
+        if args.settings:
+            wm("-F", "-a", "MeshTor")
         time.sleep(1.5)
         print("HARNESS READY", args.target, flush=True)
         initial = pressure()
+        raw_clock = getattr(time, "CLOCK_MONOTONIC_RAW", None)
+        if args.timings and raw_clock is not None:
+            raw_start = time.clock_gettime(raw_clock)
         begin = time.monotonic()
         minimum = available()
         times, missed = [], 0
+        switched = False
         while rain.poll() is None:
+            if args.mixed and not switched and time.monotonic() - begin >= 37:
+                wm("-F", "-a", "MeshTor")
+                print("SETTINGS READY", flush=True)
+                switched = True
             if any(process.poll() is not None for process in started if process is not rain):
                 raise RuntimeError("Workload ended early")
             minimum = min(minimum, available())
@@ -113,6 +131,10 @@ def main():
                 conn.close()
             time.sleep(.5)
         elapsed = time.monotonic() - begin
+        if args.timings and raw_clock is not None:
+            raw_elapsed = time.clock_gettime(raw_clock) - raw_start
+            print("Workload elapsed s", "monotonic", round(elapsed, 4),
+                  "raw", round(raw_elapsed, 4), flush=True)
         busy = {name: round((value - initial[name]) / (elapsed * 10000), 2)
                 for name, value in pressure().items() if name in initial}
         print("Guest minimum available MiB", minimum, "pressure %", busy, flush=True)

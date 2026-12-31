@@ -13,7 +13,9 @@ from assets_site import fixtures
 from web_launch import Launch, TEXT_READY, traffic, ms
 from web_vm import report, wait, resource
 
-origin = "http://" + (HERE / "hostname").read_text().strip()
+built = "--built-pack" in sys.argv
+local_pack = built or "--source-images" in sys.argv
+origin = "https://example.org" if local_pack else "http://" + (HERE / "hostname").read_text().strip()
 page, images, _ = fixtures(origin)
 speed = "--speed" in sys.argv
 if speed:
@@ -50,6 +52,25 @@ def main(op):
     def shown(selector):
         return js(portal, "return Number(!!document.querySelector(" + json.dumps(selector) + ")?.offsetWidth)")
 
+    if built and op == 4:
+        pack = (HERE / "site.mtpack").read_text("ascii")
+        obj = json.loads(pack)
+        assert obj["origin"] == origin and wait(lambda: click("#publishAssets"), 9)
+        assert js(portal, """
+          const f = document.getElementById("editor");
+          f.querySelector("[name=title]").value = "Public colors";
+          f.querySelector("[name=origin]").value = %s;
+          const list = new DataTransfer();
+          list.items.add(new File([%s], "site.mtpack"));
+          f.querySelector("[type=file]").files = list.files;
+          f.querySelector("[name=public]").checked = true;
+          document.getElementById("apply").click();return 1;
+        """ % (json.dumps(origin),json.dumps(pack)))
+        assert wait(lambda: shown("#assetVisit"), 10)
+        assert js(portal, "return Number(document.getElementById('publicActions').textContent.includes("
+                  + json.dumps(obj["token"]) + "))")
+        report("publication", sum(len(base64.b64decode(i)) for i in obj["files"]))
+        return
     if op == 4 or (speed and op == 0):
         files = mixed if op == 0 else images
         assert wait(lambda: click("#publishAssets"), 9)
@@ -93,9 +114,13 @@ def main(op):
         assert wait(lambda: shown("#publicList button"), 24)
         before, start = traffic(), time.monotonic()
         assert click("#publicList button")
-        assert wait(lambda: shown("#assetVisit"), 100)
+        if not wait(lambda: shown("#assetVisit"), 100):
+            report("pack-timeout", ms(start), *(a-b for a,b in zip(traffic(), before)))
+            report("verified-bytes", js(portal, "return document.getElementById('publicProgress').value"))
+            report("paused", js(portal, "return Number(document.querySelector('#publicActions button')?.textContent==='Resume')"))
+            raise AssertionError("No verified copy")
         report("pack", ms(start), *(a-b for a,b in zip(traffic(), before)))
-        if speed:
+        if speed or local_pack:
             count = js(portal, """return Number(document.getElementById(
                 'publicStatus').textContent.match(/([0-9]+) contributor/)[1])""")
             assert 1 <= count <= 3

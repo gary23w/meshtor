@@ -1,0 +1,130 @@
+--- a/include/hw/virtio/virtio-gpu.h
++++ b/include/hw/virtio/virtio-gpu.h
+@@ -194,6 +194,7 @@
+     uint64_t hostmem;
+
+     bool processing_cmdq;
++    int fence_fd;
+     QEMUTimer *fence_poll;
+     QEMUTimer *print_stats;
+
+@@ -224,6 +225,7 @@
+ struct VirtIOGPUGL {
+     struct VirtIOGPU parent_obj;
+
++    bool early_fences;
+     bool renderer_inited;
+     bool renderer_reset;
+ };
+--- a/hw/display/virtio-gpu.c
++++ b/hw/display/virtio-gpu.c
+@@ -13,6 +13,7 @@
+
+ #include "qemu/osdep.h"
+ #include "qemu/units.h"
++#include "qemu/main-loop.h"
+ #include "qemu/iov.h"
+ #include "sysemu/cpus.h"
+ #include "ui/console.h"
+@@ -1441,6 +1442,7 @@
+     VirtIODevice *vdev = VIRTIO_DEVICE(qdev);
+     VirtIOGPU *g = VIRTIO_GPU(qdev);
+
++    g->fence_fd = -1;
+     if (virtio_gpu_blob_enabled(g->parent_obj.conf)) {
+         if (!virtio_gpu_rutabaga_enabled(g->parent_obj.conf) &&
+             !virtio_gpu_have_udmabuf()) {
+@@ -1476,6 +1478,12 @@
+ {
+     VirtIOGPU *g = VIRTIO_GPU(qdev);
+
++    if (g->fence_fd >= 0) {
++        qemu_set_fd_handler(g->fence_fd, NULL, NULL, NULL);
++        g->fence_fd = -1;
++    }
++    g_clear_pointer(&g->fence_poll, timer_free);
++    g_clear_pointer(&g->print_stats, timer_free);
+     g_clear_pointer(&g->ctrl_bh, qemu_bh_delete);
+     g_clear_pointer(&g->cursor_bh, qemu_bh_delete);
+     g_clear_pointer(&g->reset_bh, qemu_bh_delete);
+--- a/hw/display/virtio-gpu-gl.c
++++ b/hw/display/virtio-gpu-gl.c
+@@ -131,6 +131,7 @@
+ }
+
+ static Property virtio_gpu_gl_properties[] = {
++    DEFINE_PROP_BOOL("early-fences", VirtIOGPUGL, early_fences, false),
+     DEFINE_PROP_BIT("stats", VirtIOGPU, parent_obj.conf.flags,
+                     VIRTIO_GPU_FLAG_STATS_ENABLED, false),
+     DEFINE_PROP_END_OF_LIST(),
+--- a/hw/display/virtio-gpu-virgl.c
++++ b/hw/display/virtio-gpu-virgl.c
+@@ -14,6 +14,7 @@
+ #include "qemu/osdep.h"
+ #include "qemu/error-report.h"
+ #include "qemu/iov.h"
++#include "qemu/main-loop.h"
+ #include "trace.h"
+ #include "hw/virtio/virtio.h"
+ #include "hw/virtio/virtio-gpu.h"
+@@ -598,7 +599,10 @@
+     virgl_renderer_poll();
+     virtio_gpu_process_cmdq(g);
+     if (!QTAILQ_EMPTY(&g->cmdq) || !QTAILQ_EMPTY(&g->fenceq)) {
+-        timer_mod(g->fence_poll, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 10);
++        /* Retain the safety timer. A driver without a poll descriptor
++         * needs a shorter retry while work is in flight at high refresh. */
++        int delay = VIRTIO_GPU_GL(g)->early_fences && g->fence_fd < 0 ? 1 : 10;
++        timer_mod(g->fence_poll, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + delay);
+     }
+ }
+
+@@ -617,9 +621,30 @@
+     }
+ }
+
++static void virtio_gpu_watch_fences(VirtIOGPU *g)
++{
++    if (!VIRTIO_GPU_GL(g)->early_fences) {
++        return;
++    }
++    /* The renderer owns the descriptor and drains it in renderer_poll.
++     * Device state and guest completion callbacks stay on the main loop. */
++    g->fence_fd = virgl_renderer_get_poll_fd();
++    if (g->fence_fd >= 0) {
++        qemu_set_fd_handler(g->fence_fd, virtio_gpu_fence_poll, NULL, g);
++    }
++    info_report("VirGL completion notification: %s",
++                g->fence_fd >= 0 ? "event" : "timer");
++}
++
+ void virtio_gpu_virgl_reset(VirtIOGPU *g)
+ {
++    if (g->fence_fd >= 0) {
++        qemu_set_fd_handler(g->fence_fd, NULL, NULL, NULL);
++        g->fence_fd = -1;
++    }
++    timer_del(g->fence_poll);
+     virgl_renderer_reset();
++    virtio_gpu_watch_fences(g);
+ }
+
+ int virtio_gpu_virgl_init(VirtIOGPU *g)
+@@ -639,6 +664,9 @@
+     }
+ #endif
+
++    if (VIRTIO_GPU_GL(g)->early_fences) {
++        flags |= VIRGL_RENDERER_THREAD_SYNC;
++    }
+     ret = virgl_renderer_init(g, flags, &virtio_gpu_3d_cbs);
+     if (ret != 0) {
+         error_report("virgl could not be initialized: %d", ret);
+@@ -647,6 +675,7 @@
+
+     g->fence_poll = timer_new_ms(QEMU_CLOCK_VIRTUAL,
+                                  virtio_gpu_fence_poll, g);
++    virtio_gpu_watch_fences(g);
+
+     if (virtio_gpu_stats_enabled(g->parent_obj.conf)) {
+         g->print_stats = timer_new_ms(QEMU_CLOCK_VIRTUAL,

@@ -252,7 +252,7 @@ class Canvas:
         self.quit(0x20)
 
 
-def run(once, seconds=SECONDS, target=TARGET):
+def run(once, seconds=SECONDS, target=TARGET, timings=False):
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
@@ -347,15 +347,23 @@ def run(once, seconds=SECONDS, target=TARGET):
 
     def draw_frame():
         try:
-            render(area, None)
-            if pending:
-                canvas.swap()
-                painted(None)
-                # The first write after a swap can block on buffer ownership.
-                # Use the remainder of this interval for that wait. Only the
-                # native, private context can retain a back buffer between ticks.
-                if tick_id is not None and scene.double_buffer:
-                    scene.prepare(*extent)
+            if not pending:
+                render(area, None)
+            if not pending:
+                return
+            if pixel_size(area) != extent:
+                finish(2, "Size changed", "Run again at the new window size.")
+                return
+            canvas.swap()
+            painted(None)
+            # The private SDL back buffer can hold the next frame while the
+            # clock sleeps. Submit the work now instead of starting the GPU
+            # at the presentation deadline. Never queue more than one frame.
+            if tick_id is not None and scene.double_buffer:
+                scene.prepare(*extent)
+                render(area, None)
+                if pending:
+                    GL.glFlush()
         except Exception as error:
             finish(2, "Could not present", type(error).__name__)
 
@@ -416,24 +424,28 @@ def run(once, seconds=SECONDS, target=TARGET):
             try:
                 timer = os.timerfd_create(time.CLOCK_MONOTONIC, flags=os.TFD_NONBLOCK)
                 os.timerfd_settime_ns(timer, initial=2_000_000, interval=round(1e9 / target))
-                tick_id = GLib.io_add_watch(timer, GLib.PRIORITY_DEFAULT_IDLE, GLib.IO_IN, timer_tick)
+                tick_id = GLib.io_add_watch(timer, GLib.PRIORITY_DEFAULT, GLib.IO_IN, timer_tick)
                 return
             except (OSError, AttributeError, TypeError):
                 close_timer()
         tick_id = GLib.timeout_add(2, native_tick) if canvas else area.add_tick_callback(tick)
+
+    def pixel_size(widget):
+        scale = widget.get_scale_factor()
+        return widget.get_allocated_width() * scale, widget.get_allocated_height() * scale
 
     def render(widget, context):
         nonlocal scene, start, extent, pending
         try:
             if scene is None:
                 scene = Scene(GL)
-            scale = widget.get_scale_factor()
-            size = (widget.get_allocated_width() * scale, widget.get_allocated_height() * scale)
+            size = pixel_size(widget)
             now = time.monotonic()
             if start is None:
                 start, extent = now, size
             if size != extent and tick_id is not None:
                 finish(2, "Size changed", "Run again at the new window size.")
+                return True
             scene.draw(*size, now - start)
             pending = tick_id is not None
         except Exception as error:
@@ -467,6 +479,9 @@ def run(once, seconds=SECONDS, target=TARGET):
                 return
             samples[-1] += (time.monotonic() - now) * 1000
             data = score(samples, run_seconds, target)
+            if timings:
+                # Record chronological durations only after the last frame.
+                print("Frame intervals (us)", *(round(ms * 1000) for ms in samples), flush=True)
             passed = data["passed"]
             heading = ("Pass" if passed else "Below target") + "   ·   {fps:.1f} FPS".format(**data)
             finish(0 if passed else 1, heading, mode + (
@@ -518,6 +533,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--once", action="store_true", help="Print the result and close automatically")
     parser.add_argument("--minute", action="store_true", help="Measure a full minute under load")
+    parser.add_argument("--timings", action="store_true", help="Print each measured frame interval in microseconds")
     parser.add_argument("--target", type=int, choices=RATES, default=TARGET, help="Requested FPS for this run")
     args = parser.parse_args()
     import sys
@@ -528,4 +544,4 @@ if __name__ == "__main__":
     # Leave CPU time for input, Xorg and other apps on software displays.
     # The driver ignores this option on hardware. Honor an explicit override.
     os.environ.setdefault("LP_NUM_THREADS", str(max(1, min(4, (os.cpu_count() or 2) // 2))))
-    raise SystemExit(run(args.once, 60 if args.minute else SECONDS, args.target))
+    raise SystemExit(run(args.once, 60 if args.minute else SECONDS, args.target, args.timings))

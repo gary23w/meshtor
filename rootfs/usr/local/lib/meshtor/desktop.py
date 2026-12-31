@@ -200,7 +200,7 @@ def draw_mesh(cr, accent, w, h, garrett):
 
 
 class Desktop:
-    def __init__(self):
+    def __init__(self, session_renderer=None):
         self.window = Gtk.Window(title="MeshTor")
         self.window.set_role("MeshHome")
         self.window.stick()
@@ -214,6 +214,9 @@ class Desktop:
         self.window.connect("delete-event", self.minimize)
         self.window.connect("key-press-event", self.keys)
         self.pool = ThreadPoolExecutor(max_workers=2)
+        self.device_reads = {}
+        self.session_renderer = session_renderer
+        self.renderer_info = None
         self.source = Indicator()
         self.info = {}
         self.indicator_pending = False
@@ -364,6 +367,9 @@ class Desktop:
         button.desk:hover {{background:{raised};border-color:{accent};}}
         button.desk image {{color:{accent};}}
         .devices .hero {{padding:{pad+4}px;}}
+        .devices treeview.view {{background:{bg};color:{fg};}}
+        .devices treeview.view:hover {{background:{raised};}}
+        .devices treeview.view:selected {{background:{accent};color:{bg};}}
         .devices button:disabled, .devices switch:disabled {{opacity:0.55;}}
         .devices switch:checked, .devices scale highlight {{background:{accent};color:{bg};}}
         .devices switch slider {{background:{fg};}}
@@ -492,6 +498,10 @@ class Desktop:
             pos.set_value({"Page_Up": pos.get_value() - step, "Page_Down": pos.get_value() + step,
                            "Home": pos.get_lower(), "End": pos.get_upper() - pos.get_page_size()}[name])
         elif name == "Escape":
+            cancel = getattr(self.window.get_focus(), "cancel_choice", None)
+            if cancel:
+                cancel()
+                return True
             self.go("Home")
             self.shortcuts[0].grab_focus()
         elif self.page == "Home" and not self.search.is_focus() and name in tuple("123456"):
@@ -572,7 +582,7 @@ class Desktop:
         options = [
             ("Internets", "Web and onion sites", "web-browser-symbolic", lambda: self.run("web")),
             (("Notes", "Local text editor", "document-edit-symbolic", lambda: self.run("mousepad")) if OFFLINE else
-             ("Chat", "Rooms and messages", "mail-message-new-symbolic", lambda: self.run("chat"))),
+             ("Chat", "People and threads", "mail-message-new-symbolic", lambda: self.run("chat"))),
             ("Games", "Arcade and puzzles", "applications-games-symbolic", lambda: self.run("games")),
             (("Network", "Wi-Fi or Ethernet", "network-wired-symbolic", lambda: self.term("wifi")) if OFFLINE else
              ("Friends", "Private groups", "system-users-symbolic", lambda: self.run("friends"))),
@@ -610,6 +620,9 @@ class Desktop:
             ("Text and clipboard", (("Copy", "Ctrl+C"), ("Paste", "Ctrl+V"),
                                     ("Cut", "Ctrl+X"), ("Select all", "Ctrl+A"),
                                     ("Copy in Terminal", "Ctrl+Shift+C"), ("Paste in Terminal", "Ctrl+Shift+V"))),
+            ("In Chat", (("Find people", "Ctrl+K"), ("Search discussions", "Ctrl+F"),
+                         ("Public chat", "Alt+1"), ("Threads", "Alt+2"), ("Internets", "Alt+3"),
+                         ("Back", "Esc"))),
             ("In MeshTor Web", (("Address or search", "Ctrl+L"), ("Find on page", "Ctrl+F"),
                                 ("New tab", "Ctrl+T"), ("Close tab", "Ctrl+W"),
                                 ("Next tab", "Ctrl+Tab"), ("New window", "Ctrl+N"),
@@ -957,7 +970,7 @@ class Desktop:
         for text in (
                 "Direct internet access is blocked. Web traffic uses this device’s Tor gateway even with zero peers. Local LAN mode reveals your LAN address to peers.",
                 "Normal tabs allow scripts, images and third-party HTTPS. Use the Page menu to restrict them. MeshTor Web has fewer fingerprinting defenses than Tor Browser. Signing in can identify you.",
-                "Global chat reaches direct peers. Use private rooms for invited groups. Anyone holding an invitation can join. Use Private boot to disable global discovery.",
+                "Use Chat to find peers, follow public threads and discover listed Internets. Compare full addresses before sending a direct invitation. Use Private boot to disable global discovery.",
                 "Live changes disappear at shutdown. On installed systems, lock the desktop when away. Boot files remain readable."):
             pack(self.content, label(text, "fine", True))
 
@@ -1030,9 +1043,9 @@ class Desktop:
             button("Performance", lambda: self.term("htop"), "computer-symbolic")])
 
 
-def main():
+def main(session_renderer=None):
     GLib.set_prgname("MeshHome")
     GLib.set_application_name("MeshTor")
     Gdk.set_program_class("MeshHome")
-    desktop = Desktop()
+    desktop = Desktop(session_renderer)
     Gtk.main()
