@@ -4,7 +4,7 @@ const token = document.querySelector('meta[name="request-key"]').content;
 const home = "home.mesh";
 const colors = ["mint","sky","amber","lilac"];
 let state, current = home, last = "", busy = false, serial = 0;
-let submit, editGeneration, drawnTheme;
+let submit, editGeneration, drawnTheme, submitting = false;
 
 async function api(action, fields = {}, generation = state?.generation) {
   const response = await fetch(action === "global-publish" ? "/public-page" :
@@ -62,7 +62,7 @@ function openPage(name) {
   render();
 }
 async function change(action, fields, generation = state.generation) {
-  if (busy) return;
+  if (busy) throw new Error("Another request is in progress. Try again in a moment.");
   busy = true;
   serial++;
   try {
@@ -415,6 +415,8 @@ function field(label,name,type = "text",value = "",limit = 48) {
   return el;
 }
 function modal(title,apply,fn) {
+  $("popup").removeAttribute("data-publishing");
+  $("publishWait").hidden = true;
   $("fields").replaceChildren();
   $("error").textContent = "";
   $("caption").textContent = title;
@@ -424,6 +426,9 @@ function modal(title,apply,fn) {
   editGeneration = state.generation;
   $("popup").showModal();
   $("popup").scrollTop = 0;
+  requestAnimationFrame(() => {
+    if ($("popup").open) $("fields").querySelector('input:not([type="checkbox"]),textarea')?.focus({preventScroll:true});
+  });
 }
 function listing(enabled) {
   if (state.mode !== "global") return;
@@ -542,6 +547,8 @@ function about() {
 }
 $("editor").onsubmit = async event => {
   event.preventDefault();
+  if (submitting || $("apply").disabled) return;
+  submitting = true;
   const data = Object.fromEntries(new FormData($("editor")));
   for (const f of $("fields").querySelectorAll("input[type=checkbox]")) data[f.name] = f.checked;
   $("apply").disabled = true;
@@ -549,10 +556,20 @@ $("editor").onsubmit = async event => {
     if (data.confirmation !== undefined && data.confirmation !== data.password) throw new Error("The passphrases differ.");
     delete data.confirmation;
     await submit(data);
-  } catch (err) { $("error").textContent = err.message; }
-  finally { $("apply").disabled = false; }
+  } catch (err) {
+    $("error").textContent = err.message;
+    $("error").scrollIntoView({block:"nearest"});
+  } finally {
+    submitting = false;
+    $("apply").disabled = false;
+    if ($("popup").hasAttribute("data-publishing")) syncPublish();
+  }
 };
-$("popup").onclose = () => { $("fields").replaceChildren(); submit = null; };
+$("popup").onclose = () => {
+  if ($("popup").open) return;
+  $("fields").replaceChildren();
+  submit = null;
+};
 $("close").onclick = () => $("popup").close();
 $("home").onclick = () => state && openPage(home);
 $("address").onsubmit = event => {
@@ -561,6 +578,13 @@ $("address").onsubmit = event => {
 };
 $("join").onclick = () => state && join();
 $("create").onclick = () => state && create();
+for (const [id, edit] of [["publishGlobal",editPublicPage],["publishAssets",editAssets]]) {
+  $(id).onclick = () => handle(() => {
+    if (!state?.board || state.board.current) return;
+    edit();
+    $("popup").setAttribute("data-publishing","");
+  });
+}
 $("settings").onclick = () => state && preferences();
 $("about").onclick = () => state && about();
 let timer, polling = false;

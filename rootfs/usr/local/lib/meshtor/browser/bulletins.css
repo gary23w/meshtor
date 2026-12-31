@@ -1,4 +1,15 @@
-#publicPages{margin:16px 0;scroll-margin-top:84px}
+#publicPages{margin:4px 0 20px;scroll-margin-top:84px}
+#publicPages .boardIntro{display:flex;align-items:center;justify-content:space-between;gap:18px 28px;flex-wrap:wrap;margin-bottom:18px}
+.boardIntro>div:first-child{flex:1 1 360px}
+.boardIntro .publicNote{margin-top:8px;max-width:72ch}
+.publicButtons button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px}
+.publicButtons svg{width:17px;height:17px;color:var(--secondary)}
+#publishGlobal{border-color:var(--accent);color:var(--accent)}
+#publishGlobal svg{color:inherit}
+#publishGlobal:hover{background:var(--accent);color:var(--bg)}
+#publicList>p{border-block:1px solid var(--line);padding:15px 0}
+#publishWait{color:var(--secondary)}
+@media(max-width:480px){.publicButtons{width:100%}.publicButtons button{flex:1 1 100%}}
 #publicPages .heading{flex-wrap:wrap}
 #publicPages h3{font:700 1.35rem var(--heading);margin:0;max-width:100%;overflow-wrap:anywhere}
 #publicPages .publicNote,#publicList>p,#publicStatus,#publicActions small{color:var(--mut);line-height:1.55}

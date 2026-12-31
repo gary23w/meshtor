@@ -20,6 +20,10 @@ Choose **Subscribe** on a pack that offers updates. Select **1, 2 or 4 MiB** and
 
 ## Publish a pack
 
+In **Web → Discover → Global pages**, choose **Share site assets**. You can fill in the origin and pick files while Tor connects. Wait for Global before confirming publication.
+
+![Share public site assets in Loom with a website origin, file picker and consent options](loom-assets.png)
+
 Only distribute public material you own or have permission to share. Strip personal metadata. Use one to eight nonempty files totaling at most 1 MiB. Keep the ordinary fallback available to every browser.
 
 1. Run `python3 -IB tools/site_images.py https://www.example.org hero.webp logo.png colors.css` from the checkout with project dependencies. The tool reads local files in order. It prints a header and sample CSS. Use the full v3 origin for an onion site.

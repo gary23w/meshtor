@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from appearance import DEFAULT, THEMES, gtk_css
 
 DESKS = ("Browse", "Build", "Play")
-PINS = ("meshtor-home", "meshtor-web", "agent-garrett", "pcmanfm", "xfce4-terminal", "geany")
+PINS = ("meshtor-home", "meshtor-web", "meshtor-mail", "agent-garrett", "pcmanfm", "xfce4-terminal", "geany")
 
 
 def windows(config):
@@ -34,6 +34,10 @@ def windows(config):
     config = config.replace("pcmanfm /home/user", "pcmanfm")
     config = config.replace("<name>sans</name>", "<name>DejaVu Sans</name>")
     config = config.replace("<size>8</size>", "<size>9</size>")
+    # Openbox derives the clickable square from the title font, independently
+    # of the frame padding. Leave room for the complete 15px masks at 96 dpi.
+    config = re.sub(r'(<font place="(?:Active|Inactive)Window">[^<]*<name>[^<]+</name>\s*<size>)\d+',
+                    r'\g<1>13', config)
     ElementTree.fromstring(config)
     return config
 
@@ -61,7 +65,7 @@ def panel(config, theme):
         "taskbar_name_active_background_id": "3", "taskbar_name_active_font_color": theme.accent + " 100",
         "taskbar_name_font_color": theme.muted + " 100",
         "taskbar_name_font": "DejaVu Sans Bold 9", "task_font": "DejaVu Sans 9",
-        "task_padding": "4 3 4", "task_thumbnail": "0", "clock_padding": "9 0",
+        "task_centered": "0", "task_padding": "8 3 6", "task_thumbnail": "0", "clock_padding": "9 0",
         "task_font_color": theme.muted + " 100", "task_active_font_color": theme.text + " 100",
         "clock_font_color": theme.text + " 100", "tooltip_font_color": theme.text + " 100",
         "time1_font": "DejaVu Sans Mono Bold 10", "time2_font": "DejaVu Sans 8",
@@ -105,7 +109,7 @@ def profile(root, theme):
     return share / f"{theme.variant}.xml", share / f"{theme.variant}.panel"
 
 
-PIN_ICONS = {"meshtor-web": ("Web", "web"), "geany": ("Editor", "editor"),
+PIN_ICONS = {"meshtor-web": ("Web", "web"), "meshtor-mail": ("Mail", "mail"), "geany": ("Editor", "editor"),
              "pcmanfm": ("Files", "files"), "xfce4-terminal": ("Terminal", "terminal")}
 
 
@@ -114,8 +118,8 @@ def install_frame(root, p):
     frame = folder / "openbox-3"
     frame.mkdir(parents=True, exist_ok=True)
     (frame / "themerc").write_text(f"""border.width: 1
-padding.width: 4
-padding.height: 4
+padding.width: 6
+padding.height: 5
 window.client.padding.width: 0
 window.handle.width: 0
 window.label.text.justify: left

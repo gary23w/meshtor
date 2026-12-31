@@ -42,6 +42,7 @@ class Layout(unittest.TestCase):
     def test_restart_safe_windows(self):
         sample = """<openbox_config>
 <desktops><number>1</number><names><!--example--></names></desktops>
+<theme><font place="ActiveWindow"><name>sans</name><size>8</size></font></theme>
 <keyboard>
   <keybind key="W-A-s"><action name="Execute"><command>speech</command></action></keybind>
   <keybind key="W-S-Right"><action name="DirectionalCycleWindows"/></keybind>
@@ -51,6 +52,7 @@ class Layout(unittest.TestCase):
         self.assertEqual(layout.windows(result), result)
         root = ElementTree.fromstring(result)
         self.assertEqual(root.findtext("desktops/number"), str(len(layout.DESKS)))
+        self.assertEqual(root.findtext("theme/font/size"), "13")
         self.assertEqual(tuple(n.text for n in root.findall("desktops/names/name")), layout.DESKS)
         self.assertEqual(len(root.findall("keyboard/keybind")), 6)
         self.assertEqual(root.findtext("keyboard/keybind[@key='W-Right']/action/x"), "50%")
@@ -58,12 +60,14 @@ class Layout(unittest.TestCase):
         self.assertRaises(ValueError, layout.windows, "<openbox_config/>")
 
     def test_pin_only_shipped_apps(self):
-        sample = "launcher_item_app = x.desktop\nlauncher_item_app = y.desktop\npanel_size = 100% 30\n"
+        sample = "launcher_item_app = x.desktop\nlauncher_item_app = y.desktop\npanel_size = 100% 30\ntask_centered = 1\n"
         for theme in layout.THEMES.values():
             panel = layout.panel(sample, theme)
             self.assertEqual(layout.panel(panel, theme), panel)
             self.assertIn("taskbar_mode = single_desktop", panel)
             self.assertIn("taskbar_name = 0", panel)
+            self.assertIn("task_centered = 0", panel)
+            self.assertNotIn("task_centered = 1", panel)
             self.assertIn("launcher_item_app = agent-garrett.desktop", panel)
             self.assertNotIn("multi_desktop", panel)
             self.assertEqual(panel.count("launcher_item_app = "), len(layout.PINS))

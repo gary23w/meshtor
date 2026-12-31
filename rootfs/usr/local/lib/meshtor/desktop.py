@@ -13,6 +13,7 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
 import accounts
 import appearance
+import rendering
 import wallpaper
 from layout import DESKS
 from workbench import PACKS, TEMPLATES, Indicator, create_project, digest, installed_packs
@@ -37,6 +38,7 @@ DEVICES = (("Display", "video-display-symbolic", "resolution screen refresh rate
 # Match the shipped utilities to the small, single-colour drawings in Home.
 # Other desktop entries keep their icon themes and launch actions.
 APP_GLYPHS = {
+    "meshtor-mail": "mail",
     "atril": "book", "pcmanfm-desktop-pref": "screen", "galculator": "calc",
     "geany": "editor", "htop": "load", "jstest-gtk": "games", "org.xfce.mousepad": "text",
     "nvim": "code", "org.xfce.ristretto": "photo", "org.xfce.mousepad-settings": "settings",
@@ -214,6 +216,8 @@ class Desktop:
         self.pool = ThreadPoolExecutor(max_workers=2)
         self.device_reads = {}
         self.session_renderer = session_renderer
+        self.home_backing = None
+        self.home_display = None
         self.renderer_info = None
         self.source = Indicator()
         self.info = {}
@@ -342,6 +346,8 @@ class Desktop:
         button.nav.active {{color:{accent};background:{raised};border-left-color:{accent};}}
         button.nav.active label {{font-weight:bold;}}
         button.action image, button.desk image, .key {{color:{accent};}}
+        .brandname {{color:{palette.secondary if palette.variant == "standard" else fg};}}
+        .key, button.nav.active image {{color:{palette.secondary if palette.variant == "standard" else accent};}}
         .muted {{color:{soft};}}
         button.nav:hover, button.desk:hover, button.shortcut:hover {{background:{raised};color:{fg};}}
         button:active {{background:{raised};}}
@@ -362,7 +368,7 @@ class Desktop:
         .network {{border-top:1px solid {edge};border-bottom:1px solid {edge};}}
         button.shortcut, button.tile {{border:0;border-bottom:1px solid {edge};border-radius:0;
                                       background:transparent;padding:{pad if self.compact else pad+4}px {pad}px;}}
-        button.shortcut image {{color:{accent};}}
+        button.shortcut image {{color:{palette.secondary if palette.variant == "standard" else accent};}}
         button.shortcut:focus, button.tile:hover {{background:{panel};}}
         button.shortcut:focus {{outline-width:1px;outline-offset:-1px;}}
         button.desk {{padding:6px {pad}px;}}
@@ -398,7 +404,26 @@ class Desktop:
                 GLib.idle_add(ready, result.result())
         self.pool.submit(job).add_done_callback(done)
 
+    def sync_home_backing(self):
+        # A large GTK image upload on expose competes with VirGL swaps. Let
+        # X11 retain Home without redirecting continuously changing GL apps.
+        requested = rendering.retain_home(bool(self.session_renderer),
+                                           os.environ.get("MESHTOR_ACCELERATED") == "1")
+        if requested == self.home_backing:
+            return
+        if requested:
+            window = self.window.get_window()
+            if not hasattr(window, "get_xid"):
+                return
+            window.get_display().sync()
+            self.home_display = wallpaper.retain_windows(window.get_xid())
+        elif self.home_display:
+            wallpaper.release_windows(self.home_display)
+            self.home_display = None
+        self.home_backing = requested
+
     def poll(self):
+        self.sync_home_backing()
         name = appearance.read()
         if name != self.theme:
             self.apply(name)
@@ -487,6 +512,8 @@ class Desktop:
                 self.run("/usr/local/bin/web", "--focus-address")
             elif name == "g":
                 self.run("/usr/local/bin/agent-garrett")
+            elif name == "m":
+                self.run("/usr/local/bin/mail")
             elif name in ("k", "f"):
                 self.search.grab_focus()
                 self.search.select_region(0, -1)
@@ -600,7 +627,8 @@ class Desktop:
         shortcuts = pack(self.content, Gtk.Grid(column_homogeneous=True, column_spacing=24))
         for i, item in enumerate(self.shortcuts):
             shortcuts.attach(item, i % 2, i // 2, 1, 1)
-        grid(self.content, 3, [button("Terminal", self.term, "loom-terminal-symbolic"),
+        grid(self.content, 4, [button("Mail", lambda: self.run("mail"), "loom-mail-symbolic"),
+                               button("Terminal", self.term, "loom-terminal-symbolic"),
                                button("Editor", lambda: self.run("geany"), "loom-editor-symbolic"),
                                button("New project", lambda: self.go("Studio"), "list-add-symbolic")])
 
@@ -628,6 +656,7 @@ class Desktop:
                 *((name, f"Super+F{i}") for i, name in enumerate(DESKS, 1)), ("Window menu", "Alt+Space"))),
             ("In the launcher", (("Search apps    Ctrl+K", "Ctrl+K"), ("Quick launch in order", "1 – 6"),
                                  ("Open Agent Garrett", "Ctrl+G"), ("Open Web", "Ctrl+L"),
+                                 ("Open Mail", "Ctrl+M"),
                                  ("Privacy", "F1"), ("Return to Home", "Esc"))),
             ("Text and clipboard", (("Copy", "Ctrl+C"), ("Paste", "Ctrl+V"),
                                     ("Cut", "Ctrl+X"), ("Select all", "Ctrl+A"),

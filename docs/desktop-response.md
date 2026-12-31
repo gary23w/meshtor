@@ -16,7 +16,7 @@ Window feedback can precede readiness. The host samples the QEMU window on a pri
 
 ## Repeating a run
 
-Use the isolated Xvfb and disposable QEMU setup required by [display_input.py](../tests/display_input.py). Disable networking with `-nic none`, boot the standard live entry, and use Peaceful at 1280 × 800. Keep other windows clear of the guest. No input test should run on a personal desktop. Start each test with a fresh guest.
+Use the isolated Xvfb and disposable QEMU setup required by [display_input.py](../tests/display_input.py). Disable networking with `-nic none`, boot the standard live entry, and use [Loom](desktop.md#choose-an-appearance) at 1280 × 800. Keep other windows clear of the guest. No input test should run on a personal desktop. Start each test with a fresh guest.
 
 1. Set `REPO` to the absolute path of the checkout. Run `python3 "$REPO/tests/display_input.py" --disposable` from the probe working directory. This measures navigation and typing in Home, the address bar and Terminal.
 2. With Home in front, add `--apps` to time three passes through Internets, Chat, Games, Friends, Files, Tools, Terminal, Web and Editor. The [app probe](../tests/app_latency.py) also scrolls the local page and visits six Home sections.

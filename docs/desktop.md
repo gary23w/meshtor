@@ -2,7 +2,31 @@
 
 [All guides](README.md) · [Download MeshTor OS](../README.md)
 
+## Tour Loom
+
+Start at **Home**. The top of the window shows which network is active. **CONNECTING** means the desktop is waiting for Tor. The launcher, local files and settings are available while you wait. **TOR READY** lets you browse even before your first peer connects.
+
+![Home in a live MeshTor OS 0.6.6 session with violet controls, mint accents and the Mail shortcut](loom-home.png)
+
+| Try it | Where to go |
+| --- | --- |
+| Host a site for friends | **Web → Create Internet**. Give it a name, keep **List on Global** off and [share an invitation](networks.md#start-an-internet). |
+| Look up an onion service | **Web → Onion library**. [Search the local list](#browse-onion-sites) and check the address before connecting. |
+| Start a private group | Press **4** in Home for [Friends](networks.md#create-a-private-room-for-friends-or-family). Keep the room code private. |
+| Create an email address | Click the envelope between Web and Garrett or press **Ctrl+M** in Home to [open Mail](#mail). |
+| Share a public page | Go to **Web → Discover → Global pages** and choose [Publish a page](global-pages.md). |
+
+| [Create your own Internet](networks.md#start-an-internet) | [Invite friends into a private room](networks.md#create-a-private-room-for-friends-or-family) |
+| --- | --- |
+| [![Create Internet and optional passphrase in Web](loom-create.png)](networks.md#start-an-internet) | [![Friends showing Create network and Join](loom-friends.png)](networks.md#create-a-private-room-for-friends-or-family) |
+
 ## Using the desktop
+
+Click a taskbar icon to launch an app. Each open window has a tab with its icon and title at the left edge. The middle button at the right of the title bar switches between maximized and restored sizes. **Super+Up** does the same. Press **Super+Space** to bring up Home, then **Ctrl+K** to search.
+
+| Applications | Shortcuts |
+| --- | --- |
+| ![Loom application launcher with Mail, Web and local tools](loom-apps.png) | ![Keyboard shortcuts for windows, workspaces and apps](loom-shortcuts.png) |
 
 - Live mode opens automatically as `user`. Choose **MeshTor OS live → Sign in as user** at boot for a login prompt. The live password is `meshtor`. Anyone with the image knows it. Use **Owner session** to set a temporary root password, then run `su -` in Terminal.
 - On an installed system, unlock the disk and sign in as `user`. Open **Settings → Accounts** or run `accounts` to change your password or create a standard Linux account. Choose **Settings → Sign out** to switch users. Save your work first. The live password does not unlock an encrypted install.
@@ -22,11 +46,9 @@
 
 [Getting started](installation.md#first-boot) · [Browser privacy](#privacy-in-web) · [Live tests](edge-preview.md) · [Build the ISO](build.md#build-the-iso)
 
-![Web with the local onion library in Loom](loom-web.png)
-
 ### Choose an appearance
 
-The new default theme is **Loom**. Two sets of fine lines weave across a charcoal desktop. Mint marks the active window and selected controls. Violet labels show the keys you can press. Earlier releases call the default theme **Peaceful**. Existing theme choices carry over.
+**Loom** is the default theme. Violet window frames and lavender icons pick up the colors of the MeshTor hat. Mint highlights the active task, current selection and primary actions. Look for the same colors in the terminal, Web and Mail.
 
 In **Home**, press **1** for Web, **2** for Chat, **3** for Games, **4** for Friends, **5** for Files or **6** for Tools. Press **Ctrl+K** to find an app or setting.
 
@@ -36,6 +58,8 @@ The choice stays in `~/.config/meshtor/appearance`. A live session discards it a
 
 ### Display, graphics and sound
 
+![Loom selected under Desktop theme with Display, Graphics and Sound below](loom-settings.png)
+
 Open **Home → Settings** and choose **Display**, **Graphics** or **Sound**. You can also press **Ctrl+K** in Home and search for `resolution`, `gpu` or `volume`.
 
 **Display** lists the active screens and the resolutions and refresh rates each one reports. Choose a screen, resolution and rate, then select **Apply display**. Choose **Keep changes** within 15 seconds. If the picture disappears, wait for the previous mode to return. **Revert** restores it immediately. **Preferred mode** selects the screen’s recommendation for you to try. **Forget saved modes** returns to automatic selection at the next sign-in. If necessary, boot with **Safe graphics** to skip mode changes.
@@ -44,9 +68,40 @@ Open **Home → Settings** and choose **Display**, **Graphics** or **Sound**. Yo
 
 **Sound** lets you choose the default output, adjust volume, mute and play a test sound. If an input device is available, you can also select it, set the input level or mute the microphone. Choose **Refresh devices** after plugging in a device. Open **Advanced mixer** for individual apps, ports and profiles. The [VM launcher](build.md#trying-a-build) supports playback only.
 
-On installed systems, confirmed display and graphics choices stay in your account. An unavailable display mode falls back to automatic selection. WirePlumber manages audio settings. Live sessions discard changes at shutdown.
+On installed systems, confirmed display and graphics choices stay in your account. An unavailable display mode falls back to automatic selection. WirePlumber manages audio settings. Live sessions discard changes at shutdown. [Troubleshoot display and sound](graphics-settings.md)
+
+### Mail
+
+Open **Mail** from Home or the taskbar, press **Ctrl+M** in Home, or run `mail` in Terminal. Choose a provider to open an inbox directly in the app. Mail needs Tor web access on the selected Internet. You can open the setup window while Tor connects.
+
+![Mail in Loom with Guerrilla Mail selected and the Create address button ready](loom-mail.png)
+
+| Service | What you can do | What to enter |
+| --- | --- | --- |
+| [Guerrilla Mail](https://www.guerrillamail.com/GuerrillaMailAPI.html) | Receive mail for an hour. Anyone who knows the inbox name may be able to read it. | Choose **Create address**. No key is needed. |
+| [Temp-Mail.io](https://docs.temp-mail.io/docs/getting-started) | Receive mail until the temporary inbox expires. The provider sets the lifetime and request limits. | Enter your API key and choose **Create address**. |
+| [AgentMail](https://docs.agentmail.to/quickstart) | Create a two-way mailbox on the free plan or reopen one you own. New mailboxes occupy a slot on your account. | Enter your API key. Leave **Existing address** blank to create one, or enter an address and select **Open inbox**. |
+| [Gmail](https://developers.google.com/workspace/gmail/api/auth/scopes) | Use an existing Google mailbox to read and send email. | Choose **Open Gmail** after entering a Google OAuth access token with `gmail.readonly` and `gmail.send` permissions. Never enter your password. Renew expired tokens through Google. |
+
+**Copy** puts the active address on the clipboard. Use **Add inbox** for another account and switch addresses from the drop-down. Select a message to read it as plain text. Press **F5** to refresh now. The active inbox checks for new mail every 90 seconds. AgentMail sorts the latest 50 messages between folders. Gmail shows up to 12 recent messages per folder.
+
+| Read a message | Write a reply |
+| --- | --- |
+| ![A sample garden meetup message open in the Loom inbox](loom-inbox.png) | ![A reply to the sample message with From, To, Subject and Send](loom-reply.png) |
+
+*The two examples use fictional addresses and messages in the desktop app.*
+
+For AgentMail or Gmail, choose **Compose** or **Reply**, check the recipient, enter a subject and choose **Send**. Mail accepts one recipient and up to 128 KiB of plain text. Check **Sent** before retrying an uncertain send. The reader skips remote images and attachments. Provider responses over 4 MiB cannot be displayed.
+
+Closing Mail discards the local session. Keep your address and credentials somewhere safe if you plan to reconnect. Mailbox providers can read and retain mail. Keep sensitive messages and account recovery out of temporary inboxes. [Mail and identity](privacy.md#mail-and-identity)
 
 ### Browse onion sites
+
+| Internets and the onion library | New tab |
+| --- | --- |
+| ![Web’s local library with BBC News, Ahmia, SecureDrop and 19 other destinations](loom-web.png) | ![A new Web tab with all six onion shortcuts in Loom](loom-new-tab.png) |
+
+Find **BBC News** for reporting, **Ahmia** for onion search and **SecureDrop** for its newsroom directory on the first screen. You can also open them from a new tab. SecureDrop links here lead to its directory. Follow the newsroom’s own instructions and use Tor Browser for sensitive submissions.
 
 Open **Web** from Home, type `web` in Terminal or follow an HTTP or HTTPS link. **Internets** is the local start page. The [small browser](../rootfs/usr/local/lib/meshtor/web.py) uses Debian’s WebKitGTK engine. It opens your selected local page without contacting a search provider. Use **Ctrl+L** to enter a full v3 onion address or an HTTPS hostname. Use the field **inside** the page for private `.mesh` names. **Alt+Home** closes the site and returns to Internets. **Ctrl+R** retries a page and **Esc** stops a slow connection.
 
@@ -83,11 +138,15 @@ The [browser](../rootfs/usr/local/lib/meshtor/web.py) uses UTC and English langu
 
 **Web does not match Tor Browser’s fingerprinting protection.** WebKitGTK has a distinct fingerprint. Even with page size rounding, some screen and hardware attributes remain visible. With scripts allowed, canvas readback and other device signals can still identify you. Even without scripts, servers can observe request headers, TLS characteristics and behavior. The [Tor Project describes its own protections](https://support.torproject.org/tor-browser/features/fingerprinting-protections/) and [recommends Tor Browser for anonymity](https://support.torproject.org/tor-browser/security/using-tor-with-other-browsers/). This release has no independent security audit.
 
-On the **Internets** page in Web, press `/` or click **Find a site**. This filters the 19 bundled [destinations and sources](../rootfs/usr/local/lib/meshtor/browser/sites.json) on the device. Select a site to inspect the complete address, compare it with the publisher's current address, then choose **Open via Tor**. Sources include the [Tor Project](https://onion.torproject.org/), [Debian](https://onion.debian.org/), [The Guardian](https://www.theguardian.com/help/insideguardian/2022/may/30/guardian-launches-tor-onion-service), [Proton](https://proton.me/tor) and [Riseup](https://riseup.net/security/network-security/tor). A listing does not guarantee availability, safety or future ownership.
+On the **Internets** page in Web, press `/` or click **Find a site**. This filters the 22 bundled [destinations and sources](../rootfs/usr/local/lib/meshtor/browser/sites.json) on the device. Select a site to inspect the complete address, compare it with the publisher's current address, then choose **Open via Tor**. Sources include the [Tor Project](https://onion.torproject.org/), [Debian](https://onion.debian.org/), [The Guardian](https://www.theguardian.com/help/insideguardian/2022/may/30/guardian-launches-tor-onion-service), [Proton](https://proton.me/tor) and [Riseup](https://riseup.net/security/network-security/tor). A listing does not guarantee availability, safety or future ownership.
 
 There are no site probes, remote fonts or remote icons on startup. The live peer count comes from the local transport. Web access needs a working Tor gateway and permission on the active Internet. It works with zero direct peers. Private Internets start with web access off. The LAN-only boot hides the library. Browser logins can identify you. [Tor onion services](https://community.torproject.org/onion-services/overview/) authenticate and encrypt the onion connection. A page can still lead you to ordinary sites. Verify the destination and use HTTPS on the public web.
 
-![Home in a live session with Loom](loom-home.png)
+### Publish and share
+
+Choose **Discover** on the Internets page and scroll to **Global pages**. Use [**Publish a page**](global-pages.md) to share public text and an optional image, or [**Share site assets**](site-images.md#publish-a-pack) to package files for a site you control. You can open either editor while Tor connects. Publication requires Global and your confirmation.
+
+![Global pages in Loom showing Publish a page and Share site assets](loom-global.png)
 
 ## Owner access and apps
 
@@ -128,6 +187,7 @@ Open **Terminal** and type the command directly. `meshtor` alone lists the avail
 | `agent-garrett` · `accounts` | Open Agent Garrett or manage installed Linux accounts. |
 | `status` · `wifi` | Check the gateway and direct peer count or open the network picker. |
 | `web` · `web https://example.org` | Open the selected Internet’s start page or a specific web address in the default browser. |
+| `mail` · `meshtor mail` | Create a temporary inbox or open a two-way mailbox through Tor. |
 | `mesh-page` | Show your active owner ID or publish a device reading. See [Internets and devices](networks.md#internets-and-devices). |
 | `proxies` · `dns example.org` | Show local proxy settings or request IPv4 records through the system resolver. |
 | `chat` · `chat --terminal` | Open Chat or the terminal public channel. The terminal view excludes direct messages. |

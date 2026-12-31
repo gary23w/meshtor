@@ -36,9 +36,9 @@ class Theme(NamedTuple):
 # Preference keys are stable, including installations that saved Standard.
 DEFAULT = "Standard"
 THEMES = {
-    DEFAULT: Theme("Loom", "standard", "#0c1011", "#13191b", "#1d2929",
-                   "#30403f", "#59f2ad", "#edf5f0", "#acbdb9",
-                   "#bc9dff", "#ffd086", "#ff9288", "#223735"),
+    DEFAULT: Theme("Loom", "standard", "#100e17", "#191623", "#2d2340",
+                   "#423651", "#65edb8", "#f4f0fb", "#bdb5cd",
+                   "#cf9bff", "#ffd086", "#ff9288", "#493063"),
     "Agent Garrett": Theme("Agent Garrett", "garrett", "#000000", "#0c0c0c", "#202020",
                            "#494949", "#ffffff", "#ffffff", "#bdbdbd",
                            "#cdcdcd", "#ffffff", "#ffffff", "#202020"),

@@ -1,20 +1,24 @@
 # MeshTor OS guides
 
-[Download MeshTor OS](../README.md) · [Release notes for 0.6.5](release-0.6.5.md) · [Previous release](release-0.6.4.md)
+[Download MeshTor OS](../README.md) · [Release notes for 0.6.6](release-0.6.6.md) · [Previous release](release-0.6.5.md)
+
+[![Tour the violet and mint Loom desktop](loom-home.png)](desktop.md)
 
 ## Get started
 
 - [Verify the ISO, make a bootable USB or start a VM](installation.md)
 - [Install on an encrypted disk](installation.md#encrypted-installation) or [update an existing system](installation.md#updating-a-system)
 - [Use the desktop, change the theme and browse the web](desktop.md)
-- [Change resolution, graphics and sound](desktop.md#display-graphics-and-sound)
+- [Create an address or send and receive email](desktop.md#mail)
+- [Change resolution, graphics and sound](graphics-settings.md)
 - [Play a video and check site permissions](desktop.md#play-a-video)
 - [Copy and paste between apps or transfer text to a VM](desktop.md#copy-and-paste)
 - [Sign in to Agent Garrett](desktop.md#using-the-desktop) or [update Garrett](installation.md#updating-agent-garrett)
 
 ## Connect and share
 
-- [Create an Internet, connect devices and use private names](networks.md)
+- [Create an Internet, connect devices and use private names](networks.md#start-an-internet)
+- [See how peers connect through Tor and how the mesh grows](../README.md#how-the-peers-meet)
 - [Find people, follow threads and share Internets in Chat](networks.md#chat-and-private-networks)
 - [Share Global pages](global-pages.md) or [use assets from participating sites](site-images.md)
 - [Choose a network mode and see who can access your data](privacy.md)

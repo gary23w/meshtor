@@ -37,7 +37,8 @@ def start_sites():
     """Use only the on-image catalog. No favicon lookups, suggestions or probes."""
     catalog = Path(__file__).with_name("browser") / "sites.json"
     sites = {row["name"]: row for row in json.loads(catalog.read_text())}
-    return {name: address(sites[name]["url"]) for name in ("DuckDuckGo", "The Guardian", "Tor Project")}
+    return {name: address(sites[name]["url"]) for name in
+            ("DuckDuckGo", "The Guardian", "Tor Project", "Ahmia", "BBC News", "SecureDrop")}
 
 
 # Use DuckDuckGo's server-rendered form on its exact v3 service. The full
@@ -136,9 +137,11 @@ def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=F
     context.get_cookie_manager().set_accept_policy(WK.CookieAcceptPolicy.NO_THIRD_PARTY)
     settings = WK.Settings()
     # Compositing is separate from exposing graphics APIs to the site.
-    # Account views stay on the conservative software path.
+    # On VirtIO, the local dashboard can keep submitting frames to the
+    # shared GPU after other windows cover it. Keep acceleration for sites.
+    local_vm = local and Path("/sys/module/virtio_gpu").exists()
     settings.set_hardware_acceleration_policy(
-        WK.HardwareAccelerationPolicy.ON_DEMAND if COMPOSITE and not account
+        WK.HardwareAccelerationPolicy.ON_DEMAND if COMPOSITE and not account and not local_vm
         else WK.HardwareAccelerationPolicy.NEVER)
     settings.set_enable_webgl(False)
     settings.set_enable_webrtc(False)
@@ -246,6 +249,15 @@ def text_menu(view, *, links=False, open_tab=None):
     view.connect("key-press-event", popup)
 
 
+def size_web_window(window):
+    # A restored window needs room to move even at 1024x768 or 800x600.
+    display = window.get_display()
+    monitor = display.get_primary_monitor() or display.get_monitor(0)
+    area = monitor.get_workarea()
+    window.set_default_size(min(1000, area.width * 4 // 5), min(660, area.height * 4 // 5))
+    window.maximize()
+
+
 class WindowGate:
     """One read-only control poll per window. Never share site routes or storage."""
 
@@ -343,8 +355,7 @@ class Browser:
         self.box = box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.window = tabs.window if tabs else Gtk.Window(title="Web")
         if not tabs:
-            self.window.set_default_size(1000, 660)
-            self.window.maximize()
+            size_web_window(self.window)
             self.window.connect("destroy", self.close)
             self.window.connect("key-press-event", self.keys)
             self.window.add(box)
@@ -551,14 +562,15 @@ class Browser:
         panel.pack_start(Gtk.Label(label="Press Ctrl+L to enter an HTTPS or onion address", name="web-tip"), False, False, 0)
         if not (self.tabs and self.tabs.managed):
             panel.pack_start(Gtk.Label(label="ONION SHORTCUTS", name="connection"), False, False, 4)
-            links = Gtk.Box(spacing=9, homogeneous=True, halign=Gtk.Align.CENTER)
-            for (name, uri), symbol in zip(start_sites().items(),
-                                           ("edit-find-symbolic", "text-x-generic-symbolic", "help-browser-symbolic")):
+            links = Gtk.Grid(column_spacing=9, row_spacing=9, column_homogeneous=True, halign=Gtk.Align.CENTER)
+            symbols = ("edit-find-symbolic", "text-x-generic-symbolic", "help-browser-symbolic",
+                       "edit-find-symbolic", "text-x-generic-symbolic", "folder-symbolic")
+            for i, (name, uri) in enumerate(start_sites().items()):
                 item = Gtk.Button(label=name, name="onion-link", always_show_image=True)
-                item.set_image(Gtk.Image.new_from_icon_name(symbol, Gtk.IconSize.MENU))
+                item.set_image(Gtk.Image.new_from_icon_name(symbols[i], Gtk.IconSize.MENU))
                 item.set_tooltip_text(name + " · Onion service")
                 item.connect("clicked", lambda _, target=uri: self.submit(target))
-                links.pack_start(item, True, True, 0)
+                links.attach(item, i % 3, i // 3, 1, 1)
             panel.pack_start(links, False, False, 0)
         start = Gtk.Button(label="Internets and onion library", name="open-internets")
         start.set_tooltip_text("Alt+Home")
@@ -1454,8 +1466,7 @@ class WebTabs:
     def __init__(self, initial=None, quick=False, managed=False):
         self.managed = managed
         self.window = Gtk.Window(title="Web  ·  Agent Garrett" if managed else "Web")
-        self.window.set_default_size(1000, 660)
-        self.window.maximize()
+        size_web_window(self.window)
         self.window.connect("destroy", self.finish)
         self.window.connect("key-press-event", self.keys)
         self.pages = {}

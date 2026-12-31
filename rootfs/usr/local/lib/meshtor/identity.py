@@ -10,6 +10,7 @@ from appearance import THEMES
 
 # 24-unit pen drawings. GTK tints the symbolic version in the current state.
 GLYPHS = {
+    "mail": "M3 5h18v14H3Z M3 6l9 7 9-7 M3 18l6-7 M21 18l-6-7",
     "web": "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M3 12h18 M12 3c-5 4-5 14 0 18 5-4 5-14 0-18Z",
     "chat": "M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-6 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z M8 9h8 M8 13h4",
     "games": "M8 6h8c3 0 4 3 5 9s-3 5-6 1H9c-3 4-7 5-6-1S5 6 8 6Z M6 11h4 M8 9v4 M15 12h.2 M17 10h.2",
@@ -75,9 +76,9 @@ MaxSize=256
 Context=Places
 """)
     folder = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
-<path fill="#bc9dff" d="M3 9Q3 6 6 6H19L24 11H42Q45 11 45 14V37H3Z"/>
+<path fill="#cf9bff" d="M3 9Q3 6 6 6H19L24 11H42Q45 11 45 14V37H3Z"/>
 <path fill="#203937" d="M3 15H45V40H3Z"/>
-<path fill="#59f2ad" d="M3 20H18C25 20 25 15 32 15H45V38Q45 41 42 41H6Q3 41 3 38Z"/>
+<path fill="#65edb8" d="M3 20H18C25 20 25 15 32 15H45V38Q45 41 42 41H6Q3 41 3 38Z"/>
 </svg>"""
     for name in ("folder", "folder-open", "inode-directory", "folder-documents", "folder-download",
                  "folder-pictures", "folder-music", "folder-videos", "user-home", "user-desktop"):
@@ -116,8 +117,9 @@ def install(root):
         (master / f"loom-{name}-symbolic.svg").write_text(glyph(path, "white", symbolic=True))
     for p in THEMES.values():
         raster(silhouette(edges[p.variant]), root / p.icon.lstrip("/"), 128)
-        for name in ("chat", "games", "friends", "tools", "web", "files", "terminal", "editor"):
-            raster(glyph(GLYPHS[name], p.accent), root / p.app_icon(name).lstrip("/"), 64)
+        for name in ("chat", "games", "friends", "tools", "web", "files", "terminal", "editor", "mail"):
+            ink = p.secondary if p.variant == "standard" and name in ("mail", "files", "editor") else p.accent
+            raster(glyph(GLYPHS[name], ink), root / p.app_icon(name).lstrip("/"), 64)
 
 
 if __name__ == "__main__":

@@ -99,6 +99,13 @@ def configure_display(virtio):
         pass
 
 
+def retain_home(virtio, has_gl):
+    """In accelerated VMs, keep only the static Home window backed by default."""
+    if not (virtio and has_gl):
+        return False
+    return (os.environ.get("MESHTOR_WINDOW_BACKING") or preferences().backing) == "auto"
+
+
 def retain_windows(virtio, has_gl):
     """Keep drag backing on physical displays and software-only guests."""
     override = os.environ.get("MESHTOR_WINDOW_BACKING") or preferences().backing

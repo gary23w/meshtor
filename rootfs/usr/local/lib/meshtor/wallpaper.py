@@ -5,8 +5,8 @@ import subprocess
 from tempfile import NamedTemporaryFile
 
 
-def retain_windows():
-    """Let X11 repaint exposed windows from their backing pixmaps while dragging."""
+def retain_windows(window=None):
+    """Let X11 repaint either one window or the entire desktop from backing pixmaps."""
     import ctypes as c
     try:
         x = c.CDLL("libX11.so.6")
@@ -20,8 +20,10 @@ def retain_windows():
     x.XSync.argtypes = [dpy, number]
     composite.XCompositeQueryExtension.argtypes = [dpy, c.POINTER(number), c.POINTER(number)]
     composite.XCompositeQueryVersion.argtypes = [dpy, c.POINTER(number), c.POINTER(number)]
-    composite.XCompositeRedirectSubwindows.argtypes = [dpy, xid, number]
-    composite.XCompositeRedirectSubwindows.restype = None
+    redirect = (composite.XCompositeRedirectSubwindows if window is None
+                else composite.XCompositeRedirectWindow)
+    redirect.argtypes = [dpy, xid, number]
+    redirect.restype = None
     display = x.XOpenDisplay(None)
     if not display:
         return None
@@ -32,7 +34,7 @@ def retain_windows():
         return None
     # CompositeRedirectAutomatic. The server owns updates. Keep the display
     # connection for the session, across palette switches and WM restarts.
-    composite.XCompositeRedirectSubwindows(display, x.XDefaultRootWindow(display), 0)
+    redirect(display, x.XDefaultRootWindow(display) if window is None else window, 0)
     x.XSync(display, 0)
     return display
 

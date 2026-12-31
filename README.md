@@ -2,13 +2,41 @@
 
 # <img src="docs/meshtor.png" width="48" height="48" align="absmiddle" alt=""> MeshTor OS
 
-A Linux desktop for browsing through Tor, chatting and sharing files. No account required.
+[![Join the Agent Garrett Discord](https://img.shields.io/badge/Discord-Join%20Agent%20Garrett-5865F2?logo=discord&logoColor=white)](https://discord.gg/des74fqaz) · MeshTor OS is brought to you by the [Fuck Data Brokers community](https://agent.garrettstimpson.ca/discord).
 
-**[Download MeshTor OS 0.6.5 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.6.5/meshtor-os-0.6.5-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.6.5)
+**Boot a USB drive and host your own Internet.** MeshTor OS is a Linux desktop that connects people peer to peer over Tor. Open **Web → Create Internet**, name your network and send a friend an invitation. They can open your signed front page, read a sensor at `garden.mesh` or get files from you. You need no MeshTor account, rented server, public domain or router setup.
 
-[![Home with Web, Chat, Games, Friends, Files and Tools](docs/loom-home.png)](docs/desktop.md)
+**[Download MeshTor OS 0.6.6 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.6.6/meshtor-os-0.6.6-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.6.6) · [Tour the desktop](docs/desktop.md)
 
-**[Tour the desktop](docs/desktop.md)** · [Explore the onion library](docs/loom-web.png) · [Start a private room](docs/networks.md#create-a-private-room-for-friends-or-family) · [Build the ISO](docs/build.md)
+## How the peers meet
+
+On a standard boot, **Global** finds other computers through rotating onion addresses. A volunteer introduces two peers and steps out of the conversation. The peers make their own encrypted connection. Public posts and signed listings can travel beyond those immediate neighbors. For a quiet start, boot **Private networks only** to skip Global discovery.
+
+**P2P behind a router.** Both computers make outbound connections that meet at a [rendezvous inside Tor](https://community.torproject.org/onion-services/overview/). This solves the NAT hole-punching problem without opening an inbound port or exchanging home IP addresses. The peer link stays inside Tor. MeshTor adds a [Noise handshake](docs/privacy.md#peer-to-peer) and fresh encryption keys for each link.
+
+**How much does each device carry?** With $n$ computers, connecting every pair takes $n(n-1)/2$ links. Global [limits each computer to eight neighbors](src/live.rs). Each link has two ends, so the total number of direct links is bounded by
+
+$$L \leq \frac{n\,\min(8,n-1)}{2}.$$
+
+At 1,000 computers that’s at most **4,000 links** across the mesh, compared with 499,500 for every pair. This bounds the number of peer connections per device. Delivery still depends on which peers are online and willing to relay.
+
+## Your Internet, your keys
+
+Leave **List on Global** off for an invitation-only Internet. MeshTor creates a random 128-bit membership secret and a separate signing key. An invitation lets a visitor join. Only the owner’s key can sign a new front page. Compare the full owner ID with your friend and send any passphrase separately. Keep your computer on that Internet while you host it. [Create your first Internet](docs/networks.md#start-an-internet) · [How the signatures work](docs/networks.md#how-access-and-signatures-work)
+
+[![Create an Internet in Web, with an optional passphrase and public listing turned off](docs/loom-create.png)](docs/networks.md#start-an-internet)
+
+**What stays private?** Your `.mesh` names resolve locally. New Internets start with public DNS and web access off. When enabled, ordinary web traffic uses your own Tor gateway, even with zero peers. Your neighbors never act as your web exits. Public posts are readable by strangers, and logins can identify you. Web has different fingerprinting protections from Tor Browser. [Privacy and network modes](docs/privacy.md)
+
+## Meet Loom
+
+[![Loom’s violet and mint Home screen with Web, Chat, Friends, Mail and workspaces](docs/loom-home.png)](docs/desktop.md)
+
+| [Browse 22 onion sites](docs/desktop.md#browse-onion-sites) | [Create an email address](docs/desktop.md#mail) |
+| --- | --- |
+| [![Web with BBC News, Ahmia and SecureDrop](docs/loom-web.png)](docs/desktop.md#browse-onion-sites) | [![Mail with temporary and two-way inbox options](docs/loom-mail.png)](docs/desktop.md#mail) |
+
+[Start a private room](docs/networks.md#create-a-private-room-for-friends-or-family) · [Publish a page](docs/global-pages.md) · [Change the desktop theme](docs/desktop.md#choose-an-appearance) · [Build the ISO](docs/build.md)
 
 ## Try it without installing
 

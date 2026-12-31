@@ -6,6 +6,16 @@ See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer test
 
 ## What we tested
 
+### Release 0.6.6 checks
+
+We started with the published 0.6.5 ISO after checking its SHA-256. All 115 desktop and system files compared with the release tag matched. We kept the Debian packages and Rust programs, applied the new desktop files, regenerated the window, taskbar and icon profiles, reinstalled the verified Garrett 1.1.79 bundle and rebuilt SquashFS and GRUB media. We compared the kernel, initial RAM disk, boot configuration and compressed filesystem read back from the ISO with the inputs.
+
+- The final image booted to Home in separate offline BIOS and UEFI guests. In Web we clicked the middle title-bar button to restore and maximize, opened **Create Internet**, then opened both **Publish a page** and **Share site assets** while offline. **Ctrl+M** opened Mail from Home. A request without an active network stopped at the gateway check.
+- All 290 Python tests passed on an isolated virtual display, including the automatic Home buffering and user override cases. The local browser preview passed at 1280, 800, 360 and 320 pixels. It covered all three editors, a draft that survived reconnecting, 22 library entries and theme switching. The site pack checks passed.
+- Separate live Tor checks reached the BBC News, Ahmia and SecureDrop directory onion services. We created a keyless Guerrilla Mail inbox and read its welcome message through MeshTor. These checks describe a single run. Services can change their addresses or refuse Tor connections.
+- The native mail window opened a sample message, prepared a reply and switched to Sent with a simulated provider. Fixtures covered creating and reopening an AgentMail mailbox, Gmail message encoding, temporary inbox expiry, redirects and network changes. No external email was sent. We did not test account credentials or delivery with AgentMail, Gmail or Temp-Mail.io.
+- The [tour](desktop.md) uses captures from the booted image. The inbox and reply examples use sample data, the device page uses the offline preview and the installed layout uses the installed-mode UI on a private display. The encrypted installation and frame-rate results below belong to their original releases.
+
 ### Release 0.6.5 checks
 
 The combined image uses the verified 0.6.4 Debian filesystem as its base. We rebuilt the MeshTor binaries with the locked Rust dependencies, installed 56 additional Debian packages, applied the changed desktop files, regenerated icons and desktop profiles, and rebuilt the compressed filesystem and GRUB boot media. The package list has 831 entries. We checked the new source files against the SHA-256 values in Debian's authenticated indexes.

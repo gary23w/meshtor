@@ -22,6 +22,8 @@ An Internet is a set of pages hosted by its owner, with its own signing key, mem
 4. Choose **Invite** to reveal the invitation. Send it through a trusted channel. Send the passphrase separately. Compare the entire owner ID with your visitors over an independent channel. An invitation is a credential. Avoid posting it in public chat, screenshots, shell commands or public issue reports.
 5. Stay on that Internet while hosting. Closing the browser leaves the service running. **Leave**, switching to another Internet, shutting down or losing the host connection stops delivery. There is no permanent hosting service. A lost connection or a fresh Tor rendezvous can take minutes to recover.
 
+![Create Internet in Loom with the passphrase fields and List on Global switch](loom-create.png)
+
 ### Find, visit and switch
 
 Choose **List on Global** to let peers pass your signed listing across the mesh. Entries marked **Via mesh** came through other peers. Open listings allow anyone with a copy to join. Locked listings expose the title, owner key and a passphrase-protected invitation. Listings expire about 75 seconds after the owner signs them. Refreshes can follow different paths. Each computer shows a limited selection, so two people can see different directories. You can also join with an invitation from a trusted owner.
@@ -50,7 +52,9 @@ dns air.mesh
 
 Visitors request a fresh signed snapshot roughly every 10 seconds. Readings are visible to all members, who can copy them. This is a small dashboard for sharing data. Avoid using it for safety-critical controls.
 
-![A second offline VM opens the signed Greenhouse temperature page in Firefox](sensor.png)
+![The offline preview showing the Orchard Internet’s garden.mesh reading in Loom](loom-garden.png)
+
+*This example uses sample data. Inside Orchard, opening `garden.mesh` shows the soil moisture and the next watering time. A different Internet can use the same name for its own page.*
 
 ### Two computers without the Internet
 
@@ -60,7 +64,9 @@ The [offline firewall](../rootfs/etc/nftables-offline.conf) limits peer links to
 
 ### How access and signatures work
 
-- The [page service](../rootfs/usr/local/lib/meshtor/pages.py) generates a random 128-bit membership secret and a separate Ed25519 signing key. The owner ID is the first 128 bits of SHA-256 of the signing public key. A public listing is signed with that key. A visitor sends a fresh random challenge to request an update. The signature covers the challenge and the document. The viewer checks the expected owner's public key, document format, size and revision before displaying the data. [Ed25519 implementation](https://cryptography.io/en/latest/hazmat/primitives/asymmetric/ed25519/)
+The owner ID is computed locally from the owner’s public key. If $K$ is the 32-byte Ed25519 public key, then $\mathrm{OwnerID} = \mathrm{first}_{128}(\mathrm{SHA256}(K))$. MeshTor shows those 128 bits as 32 hexadecimal characters. Compare all 32 with the owner through a channel you trust.
+
+- The [page service](../rootfs/usr/local/lib/meshtor/pages.py) generates a random 128-bit membership secret and a separate Ed25519 signing key. A public listing is signed with that key. A visitor sends a fresh random challenge to request an update. The signature covers the challenge and the document. The viewer checks the expected owner's public key, document format, size and revision before displaying the data. [Ed25519 implementation](https://cryptography.io/en/latest/hazmat/primitives/asymmetric/ed25519/)
 - Without a passphrase the invitation contains the membership secret. With a passphrase, scrypt derives a 32-byte key using the owner public key and a domain label as salt, with N = 65,536, r = 8 and p = 1. AES-256-GCM wraps the membership secret with a fresh 12-byte nonce and binds the mode and owner key. Unwrapping happens locally. A person who copies the invitation can try passphrases offline. Protect it even when locked. [scrypt](https://cryptography.io/en/latest/hazmat/primitives/key-derivation-functions/) · [AES-GCM](https://cryptography.io/en/latest/hazmat/primitives/aead/)
 - Tor mode derives separate contact and link keys from the membership secret. Private links use new mesh identities. Members know the shared secret and can interfere with rendezvous or deny service. They cannot sign a new page with the owner's identity using that secret alone. Recurring owner keys, titles and membership can link visits. Unlisting cannot undo earlier publication.
 - The [browser service](../rootfs/usr/local/lib/meshtor/portal.py) listens on `127.0.0.1:9173`. Requests for state and changes require a local origin, matching Host and a request token. The viewer blocks framing and third-party scripts, displays peer text as data and requests no browser caching. Local software running as you can still use this API, read the clipboard or access unlocked files. The service trusts the local desktop.

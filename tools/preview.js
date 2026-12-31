@@ -14,6 +14,7 @@ function resetPreview() {
     offline:"Connect to a host on your local network. Peers can see local IP addresses."
   }[demo.mode]};
   demo.active="global";
+  demo.board = demo.mode === "global" ? {items:[],subscriptions:[]} : null;
   demo.owner=false;
   demo.web=demo.mode!=="offline";
   demo.generation++;
@@ -33,6 +34,7 @@ async function api(action,d={}) {
     case "create":
       if (d.id==="global") {resetPreview();break;}
       demo.active=d.id||"sample";
+      demo.board=null;
       demo.owner=action!=="join";
       demo.doc=structuredClone(example);
       if(action==="create")demo.doc={title:d.title,color:d.color,intro:"Welcome to "+d.title+".",pages:{}};

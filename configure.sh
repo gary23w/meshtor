@@ -81,7 +81,7 @@ cat >/etc/issue <<'BANNER'
    Use Owner session at boot for temporary root access.
 
 BANNER
-printf 'MeshTor OS - chat   friends   share   games   apps   tools   web   dns   proxies   wifi   status\n' > /etc/motd
+printf 'MeshTor OS - chat   friends   share   games   apps   tools   web   mail   dns   proxies   wifi   status\n' > /etc/motd
 apt-get clean
 : > /etc/machine-id
 rm -f /var/lib/dbus/machine-id /var/lib/systemd/random-seed /usr/sbin/policy-rc.d /etc/meshtor-image-build

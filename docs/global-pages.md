@@ -2,11 +2,17 @@
 
 ## Send a page to nearby peers
 
-Open **Web → Discover → Global pages** with Global selected and web access enabled. On an upgraded system, this section follows the public Internet listings and uses the selected desktop theme.
+Open **Web → Discover → Global pages** with Global selected and web access enabled. Scroll past **Discover Internets**. Choose **Publish a page** for text and an optional image, or [**Share site assets**](site-images.md#publish-a-pack) for files authorized by a website. Both editors open while Tor connects. You can prepare a draft then, but you need a Global connection to publish it. Keep the editor open until you finish.
+
+![Global pages with Publish a page and Share site assets together below the onion library](loom-global.png)
 
 1. Choose **Publish a page**. Add a short title, up to 512 KiB of public plain text and, optionally, a static PNG up to 1 MiB and 2,048 pixels on each side. Check the text, image and metadata for personal details. Confirm that you have permission to publish.
+
+   Select **Publish for one hour** when Global is ready. Scroll inside the dialog if needed.
 2. Give the page ID to readers through a trusted channel if they need to recognize your copy. Anyone can choose the same title. A new publication gets a new signing key.
 3. Keep Global running. Sharing stays on when you close a tab. **Stop sharing** keeps a local copy and stops answering new requests. **Clear** drops the local copy. A transfer already in flight may still arrive. Other members can keep copies. You cannot recall them.
+
+![The Publish on Global editor with title, public text and optional image fields](loom-publish.png)
 
 ## Read or relay
 

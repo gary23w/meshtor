@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Mail
+Comment=Create an address or send and receive email through MeshTor
+Icon=/usr/share/pixmaps/mail-standard.png
+Exec=/usr/local/bin/mail
+Terminal=false
+Categories=Network;Email;
+StartupWMClass=MeshTorMail

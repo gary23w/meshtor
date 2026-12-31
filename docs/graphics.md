@@ -4,6 +4,10 @@ Open **Settings → Rain benchmark** or press **Ctrl+K** in Home, type **rain** 
 
 Use the size you normally work at. After the first run, resize the window if needed, choose **Run again** and leave it visible. On a second run open Terminal with **Ctrl+Alt+T** and type while watching the rain. Also try switching launcher pages, dragging a window and scrolling in Web. If the animation catches or keys appear late, investigate that configuration even when the test passes.
 
+![Loom Graphics settings with the active renderer, window buffering and Rain controls](loom-graphics.png)
+
+See [display, graphics and sound](graphics-settings.md) for changing the renderer, refresh rate and VM audio.
+
 ## Reading the result
 
 The test draws 280 streams of 24 glyphs plus 1,200 streaks using a single indexed OpenGL draw and a local font atlas. Its own GTK window exercises the desktop separately from Garrett. The amount of work stays fixed during a run. The clock controls motion so slow frames don't slow down the simulation.
@@ -38,7 +42,9 @@ The live session looks for a refresh rate near 120 Hz on a single active output,
 
 ## Virtual machines
 
-On accelerated VirtIO the session skips automatic redirection of every window to an extra XComposite pixmap. Other displays keep it for window dragging. To compare the two paths, set `MESHTOR_WINDOW_BACKING=1` or `0` before the live desktop starts. In the VM, `mesh-graphics` shows the active mode and renderer.
+On accelerated VirtIO, **Automatic** window buffering keeps a copy of Home so X11 can uncover it without asking the app to redraw the whole window. Animated windows keep drawing directly. Other displays keep window buffering for dragging. To force buffering on or off for every window, set `MESHTOR_WINDOW_BACKING=1` or `0` before the live desktop starts.
+
+In VirtIO guests, Web uses software compositing for its local start page to reduce graphics work while other apps are opening. Websites and video keep their existing acceleration settings. Run `mesh-graphics` to see the active mode and renderer.
 
 Use `--auto-graphics` on the VM launcher to choose VirGL when the host reports direct hardware acceleration. Otherwise the launcher uses VirtIO 2D. The VM takes at most as many virtual CPUs as the host reports. The Windows preview uses the default WSL distribution and discovers its user and KVM group each time.
 

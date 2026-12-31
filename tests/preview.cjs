@@ -26,10 +26,28 @@ async function test() {
       await page.evaluate(()=>document.fonts.ready);
       const overflow = await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
       assert.equal(overflow,0,`Overflow at ${width}`);
+      for (const [id, title] of [["publishAssets","Share public site assets"],["publishGlobal","Publish on Global"],["create","Create Internet"]]) {
+        await page.click("#"+id);
+        assert.equal(await page.textContent("#caption"),title);
+        await page.waitForSelector("#popup[open] [name=title]");
+        assert.equal(await page.locator("#popup").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+        await page.click("#close");
+      }
       if (width===1280 || width===360)
         await page.screenshot({path:path.resolve(__dirname,"../out/page-"+width+".png")});
     }
     await page.setViewportSize({width:1100,height:700});
+    const names = await page.locator(".site strong").allTextContents();
+    for (const name of ["BBC News","SecureDrop","Ahmia"]) assert(names.includes(name));
+    await page.evaluate(async () => { demo.connected=false; await refresh(); });
+    await page.click("#publishGlobal");
+    await page.fill("#popup [name=title]","My draft");
+    assert(await page.isVisible("#publishWait"));
+    assert(await page.isDisabled("#apply"));
+    await page.evaluate(async () => { demo.connected=true; await refresh(); });
+    assert(await page.isEnabled("#apply"));
+    assert.equal(await page.inputValue("#popup [name=title]"),"My draft");
+    await page.click("#close");
     await page.keyboard.press("/");
     await page.keyboard.type("duck");
     assert.equal(await page.locator(".site").count(),1);
@@ -39,9 +57,9 @@ async function test() {
     assert.equal(page.context().pages().length,1);
     await page.fill("#filter","");
     await page.click("#expand");
-    assert.equal(await page.locator(".site").count(),19);
+    assert.equal(await page.locator(".site").count(),22);
     await page.click("#categories button:text-is('News')");
-    assert.equal(await page.locator(".site").count(),4);
+    assert.equal(await page.locator(".site").count(),5);
     await page.hover("#categories button:text-is('Search')");
     const underlined = await page.locator("#categories button").evaluateAll(buttons =>
       buttons.filter(button => getComputedStyle(button).borderBottomColor !== "rgba(0, 0, 0, 0)")

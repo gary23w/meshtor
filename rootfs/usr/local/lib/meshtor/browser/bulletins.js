@@ -33,7 +33,13 @@ async function siteFiles(files, origin) {
   return {files:await Promise.all(files.map(fileBytes))};
 }
 
-function publishAssets() {
+function syncPublish() {
+  const waiting = !state?.connected || !state.board || !!state.board.current;
+  $("publishWait").hidden = !waiting;
+  $("apply").disabled = waiting || busy || submitting;
+}
+
+function editAssets() {
   const file = tag("input");
   modal("Share public site assets","Publish for one hour",async data => {
     const generation = editGeneration, files = Array.from(file.files);
@@ -55,9 +61,10 @@ function publishAssets() {
     "updates","checkbox",false);
   field("I have permission to distribute these public files. They contain no private data.",
     "public","checkbox",false).required = true;
+  syncPublish();
 }
 
-function publishGlobal() {
+function editPublicPage() {
   let file;
   modal("Publish on Global","Publish for one hour",async data => {
     const generation = editGeneration, image = file.files[0];
@@ -80,6 +87,7 @@ function publishGlobal() {
   note("Remove private details, links with secrets and image metadata before sharing.");
   field("I have permission to publish this material publicly and have checked it for private data.",
     "public","checkbox",false).required = true;
+  syncPublish();
 }
 
 async function readPublic(session, current) {
@@ -152,12 +160,8 @@ function renderBoard(board) {
   const panel = $("publicPages"), c = board?.current;
   renderSubscriptions(board);
   panel.hidden = !board;
-  $("publishGlobal").hidden = !!c;
-  $("publishGlobal").disabled = !state?.connected;
-  $("publishGlobal").onclick = publishGlobal;
-  $("publishAssets").hidden = !!c;
-  $("publishAssets").disabled = !state?.connected;
-  $("publishAssets").onclick = publishAssets;
+  $("publishGlobal").parentElement.hidden = !!c;
+  if ($("popup").open && $("popup").hasAttribute("data-publishing")) syncPublish();
   if (!c || publicSession?.id !== c.id || publicSession.generation !== state.generation || c.invalid) {
     publicSession = null;
     for (const id of ["publicTitle","publicID","publicText","publicImage","publicActions","publicStatus"])

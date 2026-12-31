@@ -4,18 +4,18 @@
 
 ## Verify the download
 
-Download the [0.6.5 ISO](https://github.com/gary23w/meshtor/releases/download/v0.6.5/meshtor-os-0.6.5-amd64.iso) and [SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.6.5/SHA256SUMS). Open a terminal in the download folder and run the command for your system.
+Download the [0.6.6 ISO](https://github.com/gary23w/meshtor/releases/download/v0.6.6/meshtor-os-0.6.6-amd64.iso) and [SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.6.6/SHA256SUMS). Open a terminal in the download folder and run the command for your system.
 
 | System | Command |
 | --- | --- |
-| Windows PowerShell | `Get-FileHash .\meshtor-os-0.6.5-amd64.iso -Algorithm SHA256` |
-| Linux | `sha256sum meshtor-os-0.6.5-amd64.iso` |
-| macOS | `shasum -a 256 meshtor-os-0.6.5-amd64.iso` |
+| Windows PowerShell | `Get-FileHash .\meshtor-os-0.6.6-amd64.iso -Algorithm SHA256` |
+| Linux | `sha256sum meshtor-os-0.6.6-amd64.iso` |
+| macOS | `shasum -a 256 meshtor-os-0.6.6-amd64.iso` |
 
 Compare all 64 characters with the ISO entry in SHA256SUMS. Uppercase and lowercase are equivalent. If they differ, discard the download.
 
 ```text
-5c8a2b047bc51d47cced40a2c7e460f26882c0a8abc14b243b7bd1f4485130ec  meshtor-os-0.6.5-amd64.iso
+05bde0d2967c943468c3abc85412710864c9fc519c134ee0b116494d4568f216  meshtor-os-0.6.6-amd64.iso
 ```
 
 The ISO is unsigned. Matching hashes help detect corruption. For stronger assurance, check the value through an independent trusted source. Someone who replaces both the ISO and the checksum can make them match.
@@ -39,9 +39,9 @@ The ISO is unsigned. Matching hashes help detect corruption. For stronger assura
 
 The status check reads a local control socket. The desktop also looks for a default IPv4 route. It cannot guarantee the next site is reachable. Turn off the network adapter if you want a completely disconnected session. Closing Chat leaves global discovery running on a standard boot.
 
-![Home with Web, Chat, Games, Friends, Files and Tools](loom-home.png)
+[![Loom’s live desktop waiting for Tor, with Mail below the quick launch list](loom-home.png)](desktop.md)
 
-The 0.6.4 release uses **Tor connected** for **TOR READY** and **Internets** for **Web**.
+Open [the desktop tour](desktop.md) to try Mail, browse the onion library or create an Internet.
 
 ## Encrypted installation
 
@@ -56,7 +56,9 @@ The 0.6.4 release uses **Tor connected** for **TOR READY** and **Internets** for
 5. Recheck the target. Type the exact erase confirmation displayed for that device. Any other response cancels. After confirmation, leave the machine powered on. When setup reports that the disk is locked, press Enter to power off, remove the ISO and boot from the installed disk.
 6. Enter the disk passphrase at the unlock prompt. At `meshtor login`, type `user` followed by the separate login password when prompted. Use **Lock** when you step away. The desktop also requests a screen lock after ten idle minutes. Type the login password on the dark screen and press Enter to unlock it. Shut down fully to lock the disk.
 
-![An earlier release in private-only mode, showing the unlocked disk and the Lock control](installed.png)
+![Installed desktop layout in Loom with Lock in the sidebar and the unlocked disk indicator below](loom-installed.png)
+
+*Installed-mode preview of Home. The lower left of the sidebar has the Lock control. The status bar shows whether you are on the installed system or a live session.*
 
 ### What disk encryption covers
 
@@ -83,7 +85,7 @@ The [network list](../rootfs/usr/local/lib/meshtor/networks.py) saves up to 64 n
 
 ## Updating Agent Garrett
 
-The [0.6.5 release](release-0.6.5.md) includes Agent Garrett 1.1.79. You can update Garrett independently of the OS.
+The [0.6.6 release](release-0.6.6.md) includes Agent Garrett 1.1.79. You can update Garrett independently of the OS.
 
 In a regular **Web** tab, open [Agent Garrett downloads](https://gary23w.github.io/agent-garrett/) and click **Upgrade Garrett on MeshTor OS**. You can also use **Upgrade Agent Garrett** in the MeshTor OS section. Wait for **Done**. An open app can finish its work. The launcher uses the updated version the next time you open Garrett.
 
@@ -95,8 +97,8 @@ Each upgrade uses the signed Agent Garrett APT repository through MeshTor and ch
 
 ## Updating a system
 
-**Moving to MeshTor OS 0.6.5** requires new boot media. There is no in-place OS upgrade. Updating Agent Garrett alone leaves the operating system unchanged. The 0.6.5 ISO includes the same verified Garrett 1.1.79 package as 0.6.4. Run `status --version` on 0.6.5 to check the booted version.
+**Moving to MeshTor OS 0.6.6** requires new boot media. There is no in-place OS upgrade. Updating Agent Garrett alone leaves the operating system unchanged. The 0.6.6 ISO includes the same verified Garrett 1.1.79 package as 0.6.5. Run `status --version` on 0.6.6 to check the booted version.
 
 **Live sessions** disappear at shutdown. Save anything you need to encrypted storage first. Download the ISO and SHA256SUMS from the same release. Verify the hash, write the ISO to fresh media and boot it. Keep the previous working image until you have tested the new one. You may need to enter Wi-Fi settings again. Booting the live OS does not change a standalone MeshTor installation.
 
-**Installed systems** can update Debian packages through MeshTor with `sudo apt update` and `sudo apt upgrade`. Reboot after kernel updates. MeshTor-specific programs and policy files come from the image and have no automatic update channel. Debian package updates alone will not upgrade an older installation to 0.6.5. Make a verified encrypted backup of your files, settings, saved network keys and invitations. Try 0.6.5 live before reinstalling. **Running the installer again erases the entire selected disk.**
+**Installed systems** can update Debian packages through MeshTor with `sudo apt update` and `sudo apt upgrade`. Reboot after kernel updates. MeshTor-specific programs and policy files come from the image and have no automatic update channel. Debian package updates alone will not upgrade an older installation to 0.6.6. Make a verified encrypted backup of your files, settings, saved network keys and invitations. Try 0.6.6 live before reinstalling. **Running the installer again erases the entire selected disk.**

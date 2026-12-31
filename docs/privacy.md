@@ -12,6 +12,8 @@
 
 ## How it connects
 
+[How the mesh grows](../README.md#how-the-peers-meet) · [Set up an invitation-only Internet](networks.md#start-an-internet) · [Mail privacy](#mail-and-identity)
+
 In a Tor boot, MeshTor starts separate paths for peer traffic, browsing and name resolution.
 
 ```text
@@ -24,6 +26,14 @@ DNS tool        System resolver → local MeshTor DNS → Tor resolve request
 ```
 
 A **direct peer** is one MeshTor link away. In the two Tor modes, Tor still carries the connection. The two computers do not open a direct Internet socket to each other's home address. Onion connections meet inside Tor without a public Internet exit. [Tor's onion service overview](https://community.torproject.org/onion-services/overview/)
+
+Both ends make outbound connections. This handles NAT traversal without a forwarded router port. Conventional direct UDP hole punching would expose IP endpoints to the other party. MeshTor keeps the connection inside Tor. [Tor onion services and NAT](https://community.torproject.org/onion-services/overview/) · [Tor SOCKS support](https://spec.torproject.org/socks-extensions.html)
+
+### Mail and identity
+
+[Mail](desktop.md#mail) uses a separate HTTPS route to each mailbox provider through the selected Internet’s Tor gateway. Requests stop when web access goes away. Reopen Mail after switching Internets. Tor protects the network path. Providers still receive your account details, addresses and message contents, and recipients can keep copies. Ordinary email has no automatic end-to-end encryption here. Signing in can connect separate sessions to the same person.
+
+The app keeps messages and credentials in memory during use. Closing an inbox ends its local session. It does not cancel the account or erase mail held by the provider. Copies on the clipboard may remain accessible to other apps. Anyone who knows a Guerrilla Mail inbox name may be able to read its mail. Avoid temporary mail for private correspondence and account recovery.
 
 ### Automatic peer discovery
 

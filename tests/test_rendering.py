@@ -145,7 +145,8 @@ class Rendering(unittest.TestCase):
                 self.assertEqual(cmd[cmd.index("-smp")+1], str(expected))
 
     @patch.dict(os.environ, {}, clear=True)
-    def test_direct_windows_only_for_accelerated_virtio(self):
+    @patch("rendering.preferences", return_value=rendering.Preferences())
+    def test_direct_windows_only_for_accelerated_virtio(self, prefs):
         for virtio in (True, False):
             for has_gl in (True, False):
                 self.assertEqual(rendering.retain_windows(virtio, has_gl), not (virtio and has_gl))
@@ -153,6 +154,21 @@ class Rendering(unittest.TestCase):
         self.assertTrue(rendering.retain_windows(True, True))
         os.environ["MESHTOR_WINDOW_BACKING"] = "0"
         self.assertFalse(rendering.retain_windows(False, True))
+
+    @patch.dict(os.environ, {}, clear=True)
+    @patch("rendering.preferences", return_value=rendering.Preferences())
+    def test_home_only_backing_respects_session_overrides(self, prefs):
+        for virtio in (False, True):
+            for accelerated in (False, True):
+                self.assertEqual(rendering.retain_home(virtio, accelerated), virtio and accelerated)
+        for choice in ("0", "1"):
+            with patch.dict(os.environ, MESHTOR_WINDOW_BACKING=choice):
+                self.assertFalse(rendering.retain_home(True, True))
+                self.assertEqual(rendering.retain_windows(True, True), choice == "1")
+        for choice in ("0", "1"):
+            prefs.return_value = rendering.Preferences(backing=choice)
+            self.assertFalse(rendering.retain_home(True, True))
+            self.assertEqual(rendering.retain_windows(True, True), choice == "1")
 
     @patch("live_pair.window", side_effect=[101, 101, 102])
     @patch("live_pair.subprocess.check_output", return_value="1600/423x950/251+0+0")
