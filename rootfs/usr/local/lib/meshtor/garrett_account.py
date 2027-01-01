@@ -188,14 +188,15 @@ def launch(url):
     private = host == HOST
     if private and not state:
         raise ValueError("Start private sign-in from the desktop app.")
-    provider = "Cloudflare" if host == DASH else "Agent Garrett"
-    window = Gtk.Window(title=provider + " · Sign in")
+    provider = "Cloudflare" if host == DASH else "Garrett"
+    window = Gtk.Window(title=f"Web · {provider}", role="garrett-sign-in")
+    window.get_accessible().set_description("Sign in to Cloudflare" if host == DASH else "Sign in to Agent Garrett")
     feedback.watch(window)
     window.set_default_size(1010, 710)
     window.maximize()
     import appearance
     theme = appearance.THEMES[appearance.read()]
-    window.set_icon_from_file(theme.app_icon("agent-garrett"))
+    window.set_icon_from_file(theme.app_icon("web"))
     css = Gtk.CssProvider()
     css.load_from_data(appearance.gtk_css(theme).encode())
     Gtk.StyleContext.add_provider_for_screen(window.get_screen(), css, 700)

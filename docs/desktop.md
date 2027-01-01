@@ -40,7 +40,9 @@ Click a taskbar icon to launch an app. Each open window has a tab with its icon 
 
 ### Open Agent Garrett
 
-![Choose local or hosted Garrett, with desktop control and editing off](loom-control.png)
+![Tool selection with desktop control and editing off](loom-control.png)
+
+Use **Tool selection** to choose permissions for the session, **Agent Garrett** to chat and **Web · Garrett** to sign in. The optional Cloudflare sign-in window is **Web · Cloudflare**.
 
 **Agent Garrett** can launch apps, arrange windows and work in its own Web tabs. Open it from Start or the second taskbar icon. Desktop control and access to dedicated browser tabs are off by default. Enable control only for sessions where you want Garrett to see and operate those tabs. Editing in Neovim requires a second choice. The app also has local tools with your Linux account’s permissions. Keep personal logins separate. Hosted chat sends prompts and tool results to Garrett and can use credits. Signing in identifies you to the service.
 

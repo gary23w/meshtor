@@ -100,10 +100,12 @@ def start(profile):
     from garrett_bridge import Session
     from garrett_editor import Editor
     import feedback
-    window = Gtk.Window(title="Agent Garrett")
+    window = Gtk.Window(title="Tool selection", role="garrett-tools")
+    window.get_accessible().set_description("Choose which tools Agent Garrett can use this session.")
     feedback.watch(window)
     theme = appearance.THEMES[appearance.read()]
-    window.set_icon_from_file(theme.app_icon("agent-garrett"))
+    tools_icon = theme.app_icon("tools")
+    window.set_icon_from_file(tools_icon)
     window.set_default_size(544, 500)
     window.set_position(Gtk.WindowPosition.CENTER)
     css = Gtk.CssProvider()
@@ -145,11 +147,11 @@ def start(profile):
     header = Gtk.Box(spacing=13)
     frame.pack_start(header, False, False, 0)
     from gi.repository import GdkPixbuf
-    icon = Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(theme.app_icon("agent-garrett"), 48, 48))
+    icon = Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(tools_icon, 48, 48))
     header.pack_start(icon, False, False, 0)
     title = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
     header.pack_start(title, True, True, 0)
-    label("Agent Garrett", "name", title)
+    label(window.get_title(), "name", title)
     notice = label("Choose Sign in with Agent Garrett to use or create private keys. Hosted chat uses MeshTor and may use credits. If Tor drops, requests stay offline.")
     label("Local mode needs your own model. Choose it under Models in Settings. A model running on this computer needs no cloud login. A remote provider can see your prompts. Garrett remembers the mode.", "detail")
     options = Gtk.Box(name="permissions", orientation=Gtk.Orientation.VERTICAL, spacing=3)

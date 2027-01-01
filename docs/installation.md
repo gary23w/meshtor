@@ -15,7 +15,7 @@ Download the [0.6.9 ISO](https://github.com/gary23w/meshtor/releases/download/v0
 Compare all 64 characters with the ISO entry in SHA256SUMS. Uppercase and lowercase are equivalent. If they differ, discard the download.
 
 ```text
-8909a1e17f9345c868a35e77e31ac4a2875a0f7cb74e17c7d4a770091ed3a431  meshtor-os-0.6.9-amd64.iso
+d2097ea8c65e59d8d1876cbed2a04eb7aad79e093c39704bb8fd330086699587  meshtor-os-0.6.9-amd64.iso
 ```
 
 The ISO is unsigned. Matching hashes help detect corruption. For stronger assurance, check the value through an independent trusted source. Someone who replaces both the ISO and the checksum can make them match.

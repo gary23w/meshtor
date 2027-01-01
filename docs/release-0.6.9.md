@@ -2,7 +2,9 @@
 
 ### Connect Agent Garrett over Tor
 
-Press **Super+G**, choose **Open Garrett**, then **Sign in with Agent Garrett**. The private window works with page JavaScript off. Enter your sign-in key, check the workspace and choose **Connect**. Your web dashboard stays closed on detected Tor connections.
+Press **Super+G** to open **Tool selection**, choose **Open Garrett**, then **Sign in with Agent Garrett**. The taskbar shows three distinct windows. Use the sliders for **Tool selection**, the **Agent Garrett** silhouette to return to chat and the **Web · Garrett** globe to sign in.
+
+The private sign-in window works with page JavaScript off. Enter your sign-in key, check the workspace and choose **Connect**. Your web dashboard stays closed on detected Tor connections.
 
 [![Agent Garrett private sign-in on the Loom desktop](https://raw.githubusercontent.com/gary23w/meshtor/v0.6.9/docs/garrett-private-dark.png)](https://github.com/gary23w/meshtor/blob/v0.6.9/docs/desktop.md#open-agent-garrett)
 
@@ -16,12 +18,12 @@ The launcher checks the MeshTor firewall before opening Garrett. The firewall bl
 
 ### Verification and upgrades
 
-We ran 320 automated tests and booted the ISO under BIOS and UEFI. The live Garrett sign-in form opened in both themes. We tested paid access and recovery after a Tor interruption with an isolated account and simulated chat replies. [Test details](https://github.com/gary23w/meshtor/blob/v0.6.9/docs/testing.md#release-069-checks)
+All 326 automated tests passed. We booted the ISO under BIOS and UEFI and checked the three taskbar labels with the live Garrett sign-in form open in light and dark themes. We tested paid access and recovery after a Tor interruption with an isolated account and simulated chat replies. [Test details](https://github.com/gary23w/meshtor/blob/v0.6.9/docs/testing.md#release-069-checks)
 
 This release changes MeshTor OS. It keeps the signed Agent Garrett 1.1.79 package and the separate MeshTor desk. The OS image is unsigned. [Use new boot media](https://github.com/gary23w/meshtor/blob/v0.6.9/docs/installation.md#verify-the-download) to get the changes. Back up your files before reinstalling.
 
 ```text
-8909a1e17f9345c868a35e77e31ac4a2875a0f7cb74e17c7d4a770091ed3a431  meshtor-os-0.6.9-amd64.iso
+d2097ea8c65e59d8d1876cbed2a04eb7aad79e093c39704bb8fd330086699587  meshtor-os-0.6.9-amd64.iso
 ```
 
 ### Source files

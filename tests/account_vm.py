@@ -17,12 +17,30 @@ if (__name__ != "__main__" or sys.argv[1:] not in (["--disposable", "--quick"], 
 sys.path.insert(0, "/usr/local/lib/meshtor")
 import web
 import garrett_account as account
-from garrett_host import PROGRAM, environment, prepare
+from garrett_host import PROGRAM, environment, prepare, start
 from workbench import Indicator
 
 
 def report(*values):
     print("BTEST 0", *values, flush=True)
+
+
+def close_window(role="garrett-sign-in"):
+    for window in web.Gtk.Window.list_toplevels():
+        if window.get_role() == role:
+            title = window.get_title()
+            window.destroy()
+            return title
+    # Let the fixture fail its title check instead of hanging on a missing window.
+    web.Gtk.main_quit()
+
+
+def tool_window_fixture():
+    titles = []
+    with tempfile.TemporaryDirectory() as profile:
+        web.GLib.idle_add(lambda: titles.append(close_window("garrett-tools")))
+        start(Path(profile))
+    assert titles == ["Tool selection"]
 
 
 def probe(provider, url):
@@ -121,10 +139,7 @@ def probe(provider, url):
             return True
         for h in handlers:
             web.GLib.source_remove(h)
-        for w in web.Gtk.Window.list_toplevels():
-            if w.get_title() and "Sign in" in w.get_title():
-                w.destroy()
-                break
+        close_window()
         return False
 
     web.make_view = wrap
@@ -155,7 +170,7 @@ def return_fixture(provider, scope, dest, url, expected):
     target = dest + "?" + urlencode(supplied)
     forwarded = account.callback(target, state, scope)
     real = web.make_view
-    calls, results = [], []
+    calls, results, titles = [], [], []
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -202,9 +217,7 @@ def return_fixture(provider, scope, dest, url, expected):
 
     def done():
         if results or time.monotonic() - start > 8:
-            for window in web.Gtk.Window.list_toplevels():
-                if window.get_title() and "Sign in" in window.get_title():
-                    window.destroy()
+            titles.append(close_window())
             return False
         return True
 
@@ -218,7 +231,7 @@ def return_fixture(provider, scope, dest, url, expected):
                 start = time.monotonic()
                 web.GLib.timeout_add(150, done)
                 account.launch(url)
-            return calls == [True] and results == [True]
+            return calls == [True] and results == [True] and titles == ["Web · " + provider.title()]
         finally:
             pair[0].close()
             pair[1].close()
@@ -244,9 +257,7 @@ def blank_fixture(url):
 
     def done():
         if states or time.monotonic() - start > 10:
-            for window in web.Gtk.Window.list_toplevels():
-                if window.get_title() and "Sign in" in window.get_title():
-                    window.destroy()
+            close_window()
             return False
         return True
 
@@ -397,6 +408,7 @@ def run(env):
 
 
 os.umask(0o077)
+tool_window_fixture()
 key_fixture()
 test_returns()
 if sys.argv[-1] == "--fixtures":
