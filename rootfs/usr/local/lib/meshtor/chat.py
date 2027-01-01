@@ -748,7 +748,7 @@ class Chat:
                 key = (relay_id or post_id(address, body), body)
                 now = time.monotonic()
                 prior = self.recent_public.get(key)
-                balance = prior[0] if prior and now - prior[1] < 75 else 0
+                balance = prior[0] if prior and now - prior[1] < 315 else 0
                 delta = -1 if relay_id else 1
                 self.recent_public[key] = (balance + delta, now)
                 if balance * delta < 0:

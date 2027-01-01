@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rootfs/usr/local/l
 import pages
 from discussions import Discussions, line, post_id
 from hub import Hub, Stream
-from public_mesh import Relay, HOPS, MAX_PACKET, MAX_RECENT, MAX_ROUTES, MAX_SEEN, LIMITS, branches
+from public_mesh import Relay, HOPS, MAX_PACKET, MAX_RECENT, MAX_ROUTES, MAX_SEEN, LIMITS, RECOVERY, branches
 
 
 class Wire:
@@ -263,11 +263,80 @@ class Mesh(unittest.TestCase):
             self.assertGreater(len(frames), 2)
             self.assertEqual(sum(1 + f[3] for f in frames), credits)
         self.assertFalse(origin.recent)
-        self.origin.tick(Wire("new"), 160, 3)
+        legacy = Wire("new")
+        self.origin.tick(legacy, 160, 3)
+        self.assertFalse(legacy.packets)
+        self.origin.tick(legacy, 400, 4)
         self.assertFalse(self.origin.recent)
         self.origin.publish(Wire(), "a", self.question, 200, 10)
-        self.origin.tick(Wire("late"), 199, 70)
+        self.origin.tick(Wire("late"), 199, 310)
         self.assertFalse(self.origin.recent)
+
+    def test_author_grant_allows_only_bounded_final_delivery(self):
+        origin, middle, end = Relay(), Relay(), Relay()
+        a, b, c = Wire("b"), Wire("a", "c"), Wire("b")
+        a.recovery, b.recovery, c.recovery = {"b"}, {"a", "c"}, {"b"}
+        middle.tick(b, 99, 1)
+        # c loses its link just before a publishes to b.
+        b.relays = {"a"}
+        middle.tick(b, 100, 2)
+        origin.publish(a, "a", self.question, 101, 3)
+        frame = a.packets.pop()[1]
+        self.assertEqual(len(json.loads(frame)), 6)
+        middle.receive(b, "a", frame, 102, 4)
+        middle.tick(b, 104, 6)
+        b.packets.clear()
+        # A new stranger cannot get history. c can, only after negotiating.
+        b.relays = b.capable = {"c", "stranger"}
+        b.recovery = {"stranger"}
+        middle.tick(b, 187, 89)
+        self.assertFalse(b.packets)
+        b.recovery.add("c")
+        middle.tick(b, 189, 91)
+        self.assertEqual([p for p, _ in b.packets], ["c"])
+        packet = b.packets[0][1]
+        fields = json.loads(packet)
+        self.assertEqual(fields[3], 0)
+        self.assertEqual(fields[4:], json.loads(frame)[4:])
+        for altered in (fields[:5], fields[:3]+[1]+fields[4:], fields[:5]+["bogus"]):
+            with self.assertRaises(ValueError):
+                Relay().receive(c, "b", pages.wire(altered), 190, 92)
+        with self.assertRaises(ValueError):
+            Relay().receive(c, "b", packet, 401, 303)
+        end.receive(c, "b", packet, 190, 92)
+        end.receive(c, "b", packet, 191, 93)
+        self.assertEqual(len(c.lines), 1)
+        self.assertFalse(end.recent)
+        self.assertFalse(c.packets)
+
+    def test_legacy_peer_keeps_original_post_without_grant(self):
+        self.assertEqual(len(json.loads(self.packet)), 5)
+        self.assertEqual(json.loads(self.packet)[4][1][1], 160)
+        self.origin.tick(self.a, 100, 1)
+        self.origin.tick(Wire(), 120, 21)
+        self.origin.tick(self.a, 170, 71)
+        self.assertFalse(self.a.packets)
+
+    def test_capability_is_link_local_and_cleared_on_loss(self):
+        hub = Hub("global", control="/dev/null")
+        hub.records["global"]["web"] = False
+        server, client = socket.socketpair()
+        self.addCleanup(server.close)
+        self.addCleanup(client.close)
+        server.settimeout(1)
+        with patch("hub.socket.socket"):
+            hub.public = Stream("", "FIND")
+        hub.public.sock = client
+        server.sendall(b"PEERS\tb:2 c:1\n")
+        hub.directory_tick(100)
+        self.assertEqual(server.recv(1024), f"1\tb\t{RECOVERY}\n".encode())
+        self.assertFalse(hub.public.recovery)
+        server.sendall(f"IN\tb\t1\t{RECOVERY}\nIN\tc\t1\t{RECOVERY}\n".encode())
+        hub.directory_tick(101)
+        self.assertEqual(hub.public.recovery, {"b"})
+        server.sendall(b"PEERS\tc:1\n")
+        hub.directory_tick(102)
+        self.assertFalse(hub.public.recovery)
 
     def test_withdrawing_or_replacing_listing_cancels_repairs(self):
         relay = Relay()

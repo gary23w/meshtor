@@ -18,6 +18,8 @@ MAX_PACKET = 2048
 MAX_SEEN = 2048
 MAX_ROUTES = 256
 RECEIPT = '["global1","received2",'
+RECOVERY = '["global1","catchup1"]'
+GRACE = 240  # Additional seconds for a final, author-approved delivery.
 MAX_RECENT = 192
 ACK_BATCH = 12
 REPAIR_DELAY = 1.25
@@ -33,12 +35,21 @@ class Recent:
     previous: str
     spare: int
     due: float
+    proof: str = ""
+    neighbors: set = field(default_factory=set)
+    returned: set = field(default_factory=set)
     sent: dict = field(default_factory=dict)
     known: set = field(default_factory=set)
 
     def attempt(self, peer, now):
         count = self.sent.get(peer, (0, 0))[0]
         self.sent[peer] = count + 1, now
+
+    def frame(self, stream, peer, budget):
+        fields = ["global1", "mesh2", self.hops + 1, budget, self.packet]
+        if self.proof and peer in getattr(stream, "recovery", ()):
+            fields.append(self.proof)
+        return wire(fields)
 
 
 class Bucket:
@@ -103,6 +114,7 @@ class Relay:
         self.receipts = OrderedDict()
         self.ack_rate = Bucket(4, 8)
         self.previous_links = set()
+        self.neighbors = OrderedDict()
 
     @staticmethod
     def allow(table, key, now, limit, rate, burst):
@@ -156,6 +168,13 @@ class Relay:
         joined = healthy - self.previous_links
         changed = healthy != self.previous_links
         self.previous_links = healthy
+        returning = joined & self.neighbors.keys()
+        for p in healthy:
+            self.neighbors[p] = now
+            self.neighbors.move_to_end(p)
+        while self.neighbors and (len(self.neighbors) > 16 or
+                                  now - next(iter(self.neighbors.values())) >= 60 + GRACE):
+            self.neighbors.popitem(last=False)
         for p in list(self.receipts):
             if p not in peers:
                 del self.receipts[p]
@@ -167,28 +186,39 @@ class Relay:
                 stream.post(p, wire(["global1", "received2", ids]))
 
         for event, item in list(self.recent.items()):
-            if item.expires <= wall or now >= item.deadline or not item.spare:
+            late = item.expires <= wall or now >= item.deadline
+            if not item.spare or (late and (not item.proof or wall >= item.expires + GRACE
+                                            or now >= item.deadline + GRACE)):
                 del self.recent[event]
                 continue
+            item.returned.update(returning & item.neighbors)
             if not healthy or (not changed and now < item.due):
                 continue
             # Prefer an untried link. Allow one timeout retry, then wait for
             # the link to recover. No change can reset the event's budget.
             choices = healthy - item.known - {item.previous}
+            if late:
+                # Carry no new traffic beyond the normal lifetime. Only a
+                # returning neighbor can get the author's final copy.
+                choices &= item.returned & getattr(stream, "recovery", set())
+            for p in joined & item.sent.keys():
+                count, at = item.sent[p]
+                if count > 1 and now - at >= RETRY_DELAY:
+                    item.sent[p] = (1, at)
             fresh = choices - item.sent.keys()
-            retry = {p for p in choices - fresh if (item.sent[p][0] == 1 or p in joined)
+            retry = {p for p in choices - fresh if item.sent[p][0] == 1
                      and now - item.sent[p][1] >= RETRY_DELAY}
             targets = sorted(fresh | retry, key=lambda p: (p in retry, costs.get(p, 1.5), p))
             kind = item.packet[0]
             # A newly available bridge may have its own downstream peers.
             # Fund that branch from unspent credits only, never from a
             # previously issued branch whose delivery is uncertain.
-            replace = not item.sent or bool(item.sent.keys() - healthy - item.known)
+            replace = not late and (not item.sent or bool(item.sent.keys() - healthy - item.known))
             for p in targets[:min(2, item.spare)]:
                 if not item.spare:
                     break
                 left = min(3, (item.spare - 1) // 2) if replace and p in fresh else 0
-                raw = wire(["global1", "mesh2", item.hops + 1, left, item.packet])
+                raw = item.frame(stream, p, left)
                 if len(raw) > MAX_PACKET:
                     break
                 if not self.writes[kind].take(now) or not self.bytes[kind].take(now, len(raw)):
@@ -200,7 +230,7 @@ class Relay:
             item.due = now + (0.5 if targets else 1)
 
     def send(self, stream, event, packet, now, *, peer="", hops=0, budget=None,
-             topic="", reply=False):
+             topic="", reply=False, proof=""):
         # Retain a small reverse tree for each active thread. Replies prefer
         # the parent and the branches that carried the conversation.
         preferred = ()
@@ -226,7 +256,8 @@ class Relay:
         targets = branches(peers, event, credits - spare, preferred, costs)
         expiry = packet[1][1] if kind == "post" else packet[1][2]
         item = Recent(packet, expiry, now + (60 if kind == "post" else 75), hops,
-                      peer, spare, now + REPAIR_DELAY)
+                      peer, spare, now + REPAIR_DELAY, proof=proof,
+                      neighbors=set(self.neighbors) | stream.relays if proof else set())
         if not targets:
             item.spare = min(8, credits)
         if item.spare:
@@ -243,7 +274,7 @@ class Relay:
                 self.recent.popitem(last=False)
         delivered = []
         for target, left in targets:
-            raw = wire(["global1", "mesh2", hops + 1, left, packet])
+            raw = item.frame(stream, target, left)
             require(len(raw) <= MAX_PACKET)
             if peer and (not self.writes[kind].take(now) or not self.bytes[kind].take(now, len(raw))):
                 break
@@ -266,7 +297,11 @@ class Relay:
         event = hashlib.sha256(wire(packet).encode()).digest()
         self.remember(event)
         root = parent_id(body)
-        self.send(stream, event, packet, now, topic=root or tag, reply=bool(root))
+        # An independent signature binds the additional delivery window
+        # to this exact post. Older clients keep the original five fields.
+        grant = [event.hex(), fields[1] + GRACE]
+        proof = encode(self.key.sign(wire(["public-catchup-v1", grant]).encode()))
+        self.send(stream, event, packet, now, topic=root or tag, reply=bool(root), proof=proof)
 
     def advertise(self, stream, record, wall, now):
         if not stream.relays or not self.local["list"].take(now):
@@ -282,9 +317,12 @@ class Relay:
         if (peer not in stream.relays or len(raw) > MAX_PACKET
                 or not self.allow(self.links, peer, now, 32, 4, 10)):
             return
-        name, version, hops, budget, packet = json.loads(raw)
+        name, version, hops, budget, packet, *extra = json.loads(raw)
         require(name == "global1" and version == "mesh2" and type(packet) is list)
         kind, fields, signature = packet
+        require(not extra or (kind == "post" and len(extra) == 1 and isinstance(extra[0], str)
+                              and bool(extra[0])))
+        proof = extra[0] if extra else ""
         require(type(fields) is list and kind in LIMITS
                 and type(hops) is int and 1 <= hops <= HOPS
                 and type(budget) is int and 0 <= budget <= LIMITS[kind] - hops)
@@ -298,11 +336,14 @@ class Relay:
         entry = None
         if kind == "post":
             pub, expires, nonce, tag, body = fields
-            require(type(expires) is int and wall < expires <= wall + 75
+            require(type(expires) is int and expires <= wall + 75
+                    and (wall < expires or (proof and not budget and wall < expires + GRACE))
                     and re.fullmatch("[0-9a-f]{16}", nonce) and re.fullmatch("[0-9a-f]{16}", tag))
             valid_post(body)
             key = decode(pub)
             verify(key, "public-post-v2", fields, signature)
+            if proof:
+                verify(key, "public-catchup-v1", [event.hex(), expires + GRACE], proof)
             if hops == 1:
                 require(post_id(peer, body) == tag)
             author = hashlib.sha256(key).hexdigest()[:32]
@@ -322,5 +363,5 @@ class Relay:
             # broadcast. Only Chat knows whether the direct copy arrived.
             stream.post(f"~{author}:{tag}", body)
         self.send(stream, event, packet, now, peer=peer, hops=hops, budget=budget,
-                  topic=topic, reply=bool(root))
+                  topic=topic, reply=bool(root), proof=proof)
         return entry

@@ -31,6 +31,7 @@ class Stream:
         self.peers = set()
         self.capable = set()
         self.relays = set()
+        self.recovery = set()
         self.link_costs = {}
         self.web_busy = False
         self.ready = False
@@ -61,6 +62,7 @@ class Stream:
                 self.peers = {peer for peer, _, _ in pairs}
                 self.capable = {peer for peer, _, flag in pairs if flag in ("1", "2")}
                 self.relays = {peer for peer, _, flag in pairs if flag == "2"}
+                self.recovery.intersection_update(self.relays)
                 # A complete, optional snapshot from the local FIND socket.
                 # Older daemons omit it. Never carry samples across disconnects.
                 self.link_costs = {}
@@ -218,11 +220,15 @@ class Hub:
         if not self.public:
             self.public = Stream(self.control, "FIND")
         old = self.public.peers
+        previous = self.public.relays
         enabled = self.active == "global" and self.web()
         for peer, direct, payload in self.public.lines():
             if direct == "2":
                 with suppress(*BAD_DATA):
                     self.relay.publish(self.public, peer, payload, wall, now)
+            elif direct == "1" and payload == public_mesh.RECOVERY:
+                if peer in self.public.relays:
+                    self.public.recovery.add(peer)
             elif direct == "1" and payload.startswith(public_mesh.PREFIX):
                 with suppress(*BAD_DATA):
                     result = self.relay.receive(self.public, peer, payload, wall, now)
@@ -237,6 +243,8 @@ class Hub:
             elif direct == "0":
                 with suppress(*BAD_DATA):
                     self.receive_listing(payload, wall, now)
+        for peer in self.public.relays - previous:
+            self.public.post(peer, public_mesh.RECOVERY)
         if enabled:
             self.board.tick(self.public, now)
         hosting = self.owner and self.record["listed"] and self.room and self.room.ready
