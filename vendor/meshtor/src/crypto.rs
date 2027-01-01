@@ -146,11 +146,20 @@ impl Handshake {
         psk: &[u8; KEY_LEN],
         initiator: bool,
     ) -> Result<Self, CryptoError> {
+        Self::with_prologue(local_static, psk, initiator, PROLOGUE)
+    }
+
+    pub(crate) fn with_prologue(
+        local_static: &[u8; KEY_LEN],
+        psk: &[u8; KEY_LEN],
+        initiator: bool,
+        prologue: &[u8],
+    ) -> Result<Self, CryptoError> {
         let params = PATTERN
             .parse()
             .map_err(|e| CryptoError::Handshake(format!("{e:?}")))?;
         let builder = Builder::new(params)
-            .prologue(PROLOGUE)
+            .prologue(prologue)
             .map_err(|e| CryptoError::Handshake(format!("{e:?}")))?
             .local_private_key(local_static)
             .map_err(|e| CryptoError::Handshake(format!("{e:?}")))?
@@ -258,6 +267,22 @@ impl Session {
             .map_err(|_| CryptoError::Aead)?;
         out.truncate(n);
         Ok(out)
+    }
+
+    // Noise section 11.3. Advance only the successful direction, including
+    // cover. Keep the sequential nonces and leave v3 sessions unchanged.
+    #[cfg(feature = "tor")]
+    pub(crate) fn seal_cell(&mut self, body: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        let sealed = self.seal(body)?;
+        self.state.rekey_outgoing();
+        Ok(sealed)
+    }
+
+    #[cfg(feature = "tor")]
+    pub(crate) fn open_cell(&mut self, wire: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        let plain = self.open(wire)?;
+        self.state.rekey_incoming();
+        Ok(plain)
     }
 
     /// Split for a forwarding node, which reads from one peer and writes to another

@@ -84,7 +84,8 @@ class Stream:
 
 
 class Hub:
-    def __init__(self, mode, control=CONTROL):
+    def __init__(self, mode, control=CONTROL, *, tfc=False):
+        self.tfc = tfc
         self.mode, self.control = mode, control
         self.offline = mode == "offline"
         self.base = {"global": pages.GLOBAL, "private": pages.PRIVATE, "offline": pages.LOCAL}[mode]
@@ -93,7 +94,7 @@ class Hub:
         self.wake = threading.Event()
         self.records = {}
         self.warning = ""
-        self.storage = networks.available() and control == CONTROL
+        self.storage = not tfc and networks.available() and control == CONTROL
         if self.storage:
             try:
                 self.records = pages.load(self.offline)
@@ -136,7 +137,7 @@ class Hub:
         return self.record.get("doc") if self.owner else self.view
 
     def web(self):
-        return not self.offline and self.record.get("web", self.active == "global")
+        return not self.tfc and not self.offline and self.record.get("web", self.active == "global")
 
     def routes(self):
         doc = self.effective_doc()
@@ -440,7 +441,7 @@ class Hub:
             doc = self.effective_doc()
             start = self.record.get("start", pages.HOME)
             directory = self.chat_directory()
-            return dict(mode=self.mode, base=self.base["title"], active=self.active, owner=self.owner,
+            return dict(mode=self.mode, tfc=self.tfc, base=self.base["title"], active=self.active, owner=self.owner,
                         title=self.record.get("alias") or self.record.get("name") or self.base["title"],
                         alias=self.record.get("alias", ""), saved=self.active in self.saved,
                         start=start if doc and start in doc["pages"] else pages.HOME,
@@ -636,7 +637,7 @@ class Hub:
                     start = data.get("start", pages.HOME)
                     require(start == pages.HOME or start in (self.effective_doc() or {}).get("pages", {}))
                     record.update(start=start, alias=pages.text(data.get("alias", ""), 48, True),
-                                  web=not self.offline and data.get("web") is True)
+                                  web=not self.tfc and not self.offline and data.get("web") is True)
                     if key == "global":
                         require(data["color"] in pages.COLORS)
                         record.update(color=data["color"], intro=pages.text(data.get("intro", ""), 320, True))

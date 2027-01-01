@@ -4,12 +4,22 @@ if sys.argv[1:] == ["--version"]:
     from pathlib import Path
     print("MeshTor OS", Path("/etc/meshtor-version").read_text().strip())
     sys.exit()
+boot = open("/proc/cmdline").read().split()
+if "meshtor.source" in boot or "meshtor.destination" in boot:
+    print("TFC offline", "source" if "meshtor.source" in boot else "destination",
+          "· Networking is disabled. Run meshtor tfc for file commands.")
+    sys.exit()
 s=socket.socket(socket.AF_UNIX)
 s.settimeout(2)
 try:
     s.connect('/run/meshtor/control')
     s.sendall(b'INFO\n')
     n,_=s.recv(64).split()
+    if "meshtor.tfc" in boot:
+        print("Experimental TFC mesh · 1,992 bytes every 80 ms per link and direction.")
+        print("External web, public DNS, Mail and proxy access are disabled.")
+        print("Private discovery only." if "meshtor.private" in boot else f"TFC Global · {int(n)} direct peers")
+        sys.exit()
     if "meshtor.offline" in open("/proc/cmdline").read().split():
         print("Offline LAN. Open Internets to create or join. Peers see local IPs.")
         sys.exit()

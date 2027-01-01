@@ -1,4 +1,6 @@
 [Unit]
+ConditionKernelCommandLine=!meshtor.source
+ConditionKernelCommandLine=!meshtor.destination
 ConditionKernelCommandLine=!meshtor.offline
 Description=MeshTor private terminal tools
 Requires=nftables.service

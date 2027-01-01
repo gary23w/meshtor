@@ -29,7 +29,10 @@ PROJECTS = HOME / "Projects"
 INSTALLED = Path("/etc/meshtor-installed").is_file()
 BOOT = Path("/proc/cmdline").read_text().split()
 OFFLINE = "meshtor.offline" in BOOT
-PRIVATE = "meshtor.private" in BOOT
+TFC = "meshtor.tfc" in BOOT
+SOURCE = "meshtor.source" in BOOT
+DESTINATION = "meshtor.destination" in BOOT
+PRIVATE = "meshtor.private" in BOOT or SOURCE or DESTINATION
 OWNER = accounts.administrator()
 ORBIT = ["/usr/bin/python3", "-I", "/usr/local/lib/meshtor/orbit.py"]
 NAV = (("Home", "loom-home-symbolic"), ("Applications", "loom-apps-symbolic"),
@@ -480,7 +483,12 @@ class Desktop:
         title = ("Private Internet" if private else "Local mesh" if OFFLINE else
                  "Private mode" if PRIVATE else "Global mesh")
         peers = f"{n} direct peer" + ("" if n == 1 else "s")
-        if OFFLINE:
+        if SOURCE or DESTINATION:
+            title = "Offline source" if SOURCE else "Offline destination"
+            flag, note = "ISOLATED", "Networking is off. Run meshtor tfc in Terminal."
+        elif TFC and ready:
+            flag, note = "TFC MESH", "Timed cover traffic. External gateways are off."
+        elif OFFLINE:
             flag, note = "LAN ONLY", "Nearby peers can see your local IP."
         elif not ready:
             flag, note = "CONNECTING", "Waiting for Tor. Direct access is blocked."

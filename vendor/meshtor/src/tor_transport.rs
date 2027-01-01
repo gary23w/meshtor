@@ -11,15 +11,15 @@ use safelog::DisplayRedacted;
 use crate::crypto::{Handshake, Session};
 use crate::identity::Identity;
 use crate::packet::{build_ipv6, decode_frame, encode_frame, FrameType};
+use crate::tfc;
 
 pub const MESH_PORT: u16 = 9001;
 const MAX_FRAME: usize = 65535;
 
 /// Async twin of `link::Link` for arti's `DataStream`. Shares the sync path's crypto.
 pub struct AsyncLink<S> {
-    stream: S,
-    session: std::sync::Arc<std::sync::Mutex<Session>>,
-    peer_addr: [u8; 16],
+    reader: AsyncLinkReader<futures::io::ReadHalf<S>>,
+    writer: AsyncLinkWriter<futures::io::WriteHalf<S>>,
 }
 
 impl<S: AsyncReadExt + AsyncWriteExt + Unpin> AsyncLink<S> {
@@ -51,14 +51,42 @@ impl<S: AsyncReadExt + AsyncWriteExt + Unpin> AsyncLink<S> {
         initiator: bool,
         psk: &[u8; 32],
     ) -> Result<Self> {
-        // A peer can stop writing at any flight, including the confirmation. Do not
-        // leave a dial, an inbound task or an entire group of paths waiting forever.
-        tokio::time::timeout(
-            Duration::from_secs(60),
-            Self::exchange(stream, id, initiator, psk),
-        )
-        .await
-        .context("mesh handshake timed out")?
+        // Preserve the v3 API for borrowed streams. A strict process may
+        // never silently use this legacy path.
+        anyhow::ensure!(!tfc::required(), "TFC requires a paced link");
+        let (stream, session, peer_addr) =
+            Self::exchange(stream, id, initiator, psk, false).await?;
+        Ok(Self::start(stream, session, peer_addr, |w, _| {
+            Output::Direct(w)
+        }))
+    }
+
+    /// Service and CLI entry point. A paced writer must own its stream.
+    pub async fn configured(
+        stream: S,
+        id: &Identity,
+        initiator: bool,
+        psk: &[u8; 32],
+    ) -> Result<Self>
+    where
+        S: Send + 'static,
+    {
+        if tfc::required() {
+            Self::masked(stream, id, initiator, psk).await
+        } else {
+            Self::handshake(stream, id, initiator, psk).await
+        }
+    }
+
+    pub async fn masked(stream: S, id: &Identity, initiator: bool, psk: &[u8; 32]) -> Result<Self>
+    where
+        S: Send + 'static,
+    {
+        let (stream, session, peer_addr) = Self::exchange(stream, id, initiator, psk, true).await?;
+        let permit = tfc::reserve()?;
+        Ok(Self::start(stream, session, peer_addr, |w, session| {
+            Output::Masked(tfc::Sender::start(w, session, permit))
+        }))
     }
 
     async fn exchange(
@@ -66,94 +94,102 @@ impl<S: AsyncReadExt + AsyncWriteExt + Unpin> AsyncLink<S> {
         id: &Identity,
         initiator: bool,
         psk: &[u8; 32],
-    ) -> Result<Self> {
-        let mut hs = Handshake::new(&id.secret_bytes(), psk, initiator)?;
+        masked: bool,
+    ) -> Result<(S, Session, [u8; 16])> {
+        tokio::time::timeout(Duration::from_secs(60), async move {
+            let mut hs = if masked {
+                Handshake::with_prologue(&id.secret_bytes(), psk, initiator, tfc::PROLOGUE)?
+            } else {
+                Handshake::new(&id.secret_bytes(), psk, initiator)?
+            };
 
-        if initiator {
-            Self::write_msg(&mut stream, &hs.write_message()?).await?;
-            hs.read_message(&Self::read_msg(&mut stream).await?)?;
-            Self::write_msg(&mut stream, &hs.write_message()?).await?;
-        } else {
-            hs.read_message(&Self::read_msg(&mut stream).await?)?;
-            Self::write_msg(&mut stream, &hs.write_message()?).await?;
-            hs.read_message(&Self::read_msg(&mut stream).await?)?;
-        }
+            if initiator {
+                Self::write_msg(&mut stream, &hs.write_message()?).await?;
+                hs.read_message(&Self::read_msg(&mut stream).await?)?;
+                Self::write_msg(&mut stream, &hs.write_message()?).await?;
+            } else {
+                hs.read_message(&Self::read_msg(&mut stream).await?)?;
+                Self::write_msg(&mut stream, &hs.write_message()?).await?;
+                hs.read_message(&Self::read_msg(&mut stream).await?)?;
+            }
 
-        let peer_static = hs.remote_static().context("peer sent no static key")?;
-        let peer_addr = crate::identity::derive_addr(&peer_static, psk);
-        let mut session = hs.into_session()?;
-        if initiator {
-            session.verify_confirmation(&Self::read_msg(&mut stream).await?)?;
-        } else {
-            Self::write_msg(&mut stream, &session.confirm()?).await?;
-        }
-        Ok(AsyncLink {
-            stream,
-            session: std::sync::Arc::new(std::sync::Mutex::new(session)),
-            peer_addr,
+            let peer_static = hs.remote_static().context("peer sent no static key")?;
+            let peer_addr = crate::identity::derive_addr(&peer_static, psk);
+            let mut session = hs.into_session()?;
+            if initiator {
+                session.verify_confirmation(&Self::read_msg(&mut stream).await?)?;
+            } else {
+                Self::write_msg(&mut stream, &session.confirm()?).await?;
+            }
+            Ok((stream, session, peer_addr))
         })
+        .await
+        .context("mesh handshake timed out")?
+    }
+
+    fn start(
+        stream: S,
+        session: Session,
+        peer_addr: [u8; 16],
+        output: impl FnOnce(futures::io::WriteHalf<S>, Shared) -> Output<futures::io::WriteHalf<S>>,
+    ) -> Self {
+        let session = std::sync::Arc::new(std::sync::Mutex::new(session));
+        let (r, w) = stream.split();
+        let stream = output(w, session.clone());
+        Self {
+            reader: AsyncLinkReader {
+                stream: r,
+                session: session.clone(),
+                peer_addr,
+                masked: matches!(stream, Output::Masked(_)).then(tfc::Receiver::new),
+            },
+            writer: AsyncLinkWriter {
+                stream,
+                session,
+                peer_addr,
+                scratch: Vec::new(),
+            },
+        }
     }
 
     pub fn peer_addr(&self) -> [u8; 16] {
-        self.peer_addr
+        self.reader.peer_addr
     }
 
     pub async fn send(&mut self, t: FrameType, payload: &[u8]) -> Result<()> {
-        let sealed = {
-            let mut sess = self.session.lock().unwrap();
-            sess.seal(&encode_frame(t, payload))
-                .map_err(|e| anyhow::anyhow!("{e}"))?
-        };
-        Self::write_msg(&mut self.stream, &sealed).await
+        self.writer.send(t, payload).await
     }
 
     pub async fn recv(&mut self) -> Result<(FrameType, Vec<u8>)> {
-        let buf = Self::read_msg(&mut self.stream).await?;
-        let plain = {
-            let mut sess = self.session.lock().unwrap();
-            sess.open(&buf).map_err(|e| anyhow::anyhow!("{e}"))?
-        };
-        let (t, p) = decode_frame(&plain).context("decode frame")?;
-        Ok((t, p.to_vec()))
+        self.reader.recv().await
     }
 
-    /// Split into halves that can live on separate tasks. Both share one Noise state behind a
-    /// lock held only for the AEAD call, never across I/O.
     pub fn split(
         self,
     ) -> (
         AsyncLinkReader<futures::io::ReadHalf<S>>,
         AsyncLinkWriter<futures::io::WriteHalf<S>>,
-    )
-    where
-        S: futures::io::AsyncRead + futures::io::AsyncWrite + Unpin,
-    {
-        let (r, w) = futures::io::AsyncReadExt::split(self.stream);
-        (
-            AsyncLinkReader {
-                stream: r,
-                session: std::sync::Arc::clone(&self.session),
-                peer_addr: self.peer_addr,
-            },
-            AsyncLinkWriter {
-                stream: w,
-                session: self.session,
-                peer_addr: self.peer_addr,
-                scratch: Vec::new(),
-            },
-        )
+    ) {
+        (self.reader, self.writer)
     }
+}
+
+type Shared = std::sync::Arc<std::sync::Mutex<Session>>;
+enum Output<W> {
+    Direct(W),
+    Masked(tfc::Sender),
 }
 
 pub struct AsyncLinkReader<R> {
     stream: R,
-    session: std::sync::Arc<std::sync::Mutex<Session>>,
+    masked: Option<tfc::Receiver>,
+    session: Shared,
     peer_addr: [u8; 16],
 }
 
 pub struct AsyncLinkWriter<W> {
-    stream: W,
-    session: std::sync::Arc<std::sync::Mutex<Session>>,
+    stream: Output<W>,
+    session: Shared,
     peer_addr: [u8; 16],
     scratch: Vec<u8>,
 }
@@ -164,6 +200,11 @@ impl<R: AsyncReadExt + Unpin> AsyncLinkReader<R> {
     }
 
     pub async fn recv(&mut self) -> Result<(FrameType, Vec<u8>)> {
+        if let Some(rx) = &mut self.masked {
+            let plain = rx.receive(&mut self.stream, &self.session).await?;
+            let (t, p) = decode_frame(&plain).context("decode TFC frame")?;
+            return Ok((t, p.to_vec()));
+        }
         let mut len = [0u8; 2];
         self.stream.read_exact(&mut len).await?;
         let n = u16::from_be_bytes(len) as usize;
@@ -189,6 +230,16 @@ impl<W: AsyncWriteExt + Unpin> AsyncLinkWriter<W> {
     /// A Tor relay cell carries 498 bytes, so flushing per frame ships a partly filled
     /// cell every time. Callers with a queue write the whole queue and flush once.
     pub async fn send_buffered(&mut self, t: FrameType, payload: &[u8]) -> Result<()> {
+        let stream = match &mut self.stream {
+            Output::Masked(tx) => {
+                anyhow::ensure!(
+                    payload.len() < crate::crypto::MAX_PLAINTEXT,
+                    "frame too large"
+                );
+                return tx.send(encode_frame(t, payload)).await;
+            }
+            Output::Direct(stream) => stream,
+        };
         let sealed = {
             let mut sess = self.session.lock().unwrap();
             sess.seal(&encode_frame(t, payload))
@@ -202,12 +253,14 @@ impl<W: AsyncWriteExt + Unpin> AsyncLinkWriter<W> {
         self.scratch
             .extend_from_slice(&(sealed.len() as u16).to_be_bytes());
         self.scratch.extend_from_slice(&sealed);
-        self.stream.write_all(&self.scratch).await?;
+        stream.write_all(&self.scratch).await?;
         Ok(())
     }
 
     pub async fn flush(&mut self) -> Result<()> {
-        self.stream.flush().await?;
+        if let Output::Direct(stream) = &mut self.stream {
+            stream.flush().await?;
+        }
         Ok(())
     }
 
@@ -359,12 +412,12 @@ pub async fn selftest(rounds: usize, payload: usize) -> Result<()> {
     println!("    mesh X25519 handshake over the circuit: {hs_ms:.0} ms");
     println!(
         "    peer mesh addr as seen over Tor: {}",
-        crate::identity::format_addr(&link.peer_addr)
+        crate::identity::format_addr(&link.peer_addr())
     );
 
     println!("\n[4] measuring {rounds} round trips, {payload} B payload ...");
     let body = vec![0x5au8; payload];
-    let pkt = build_ipv6(client_id.addr(), link.peer_addr, &body);
+    let pkt = build_ipv6(client_id.addr(), link.peer_addr(), &body);
 
     let mut rtt = Vec::with_capacity(rounds);
     for i in 0..rounds {
@@ -458,6 +511,103 @@ mod tests {
         dial.await.unwrap();
     }
 
+    #[tokio::test]
+    async fn tfc_and_v3_never_negotiate_down() {
+        for dial_masked in [true, false] {
+            let key = crate::crypto::NetworkKey::random();
+            let a = Identity::generate().in_network(&key);
+            let b = Identity::generate().in_network(&key);
+            let (x, y) = tokio::io::duplex(4096);
+            let (masked, plain) = tokio::join!(
+                AsyncLink::masked(x.compat(), &a, dial_masked, a.network()),
+                AsyncLink::handshake(y.compat(), &b, !dial_masked, b.network())
+            );
+            assert!(masked.is_err() && plain.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn tfc_carries_every_frame_without_exposing_cover() {
+        let key = crate::crypto::NetworkKey::random();
+        let a = Identity::generate().in_network(&key);
+        let b = Identity::generate().in_network(&key);
+        let (x, y) = tokio::io::duplex(4096);
+        let (left, right) = tokio::join!(
+            AsyncLink::masked(x.compat(), &a, true, a.network()),
+            AsyncLink::masked(y.compat(), &b, false, b.network())
+        );
+        let (mut left, mut right) = (left.unwrap(), right.unwrap());
+        assert_eq!(left.peer_addr(), b.addr());
+        assert_eq!(right.peer_addr(), a.addr());
+        tokio::time::sleep(tfc::PERIOD * 2).await;
+        left.send(FrameType::Keepalive, &[]).await.unwrap();
+        assert_eq!(right.recv().await.unwrap(), (FrameType::Keepalive, vec![]));
+        let (mut lr, mut lw) = left.split();
+        let (mut rr, mut rw) = right.split();
+        for (kind, len) in [
+            (FrameType::Data, 8192),
+            (FrameType::PeerDirectory, 79),
+            (FrameType::Routed, 2048),
+            (FrameType::RouteAnnounce, 33),
+        ] {
+            let payload = vec![42; len];
+            let (s1, s2, r1, r2) = tokio::join!(
+                lw.send_buffered(kind, &payload),
+                rw.send(FrameType::Data, b"reply"),
+                lr.recv(),
+                rr.recv()
+            );
+            s1.unwrap();
+            s2.unwrap();
+            assert_eq!(r1.unwrap(), (FrameType::Data, b"reply".to_vec()));
+            assert_eq!(r2.unwrap(), (kind, payload));
+        }
+        assert!(lw
+            .send(FrameType::Data, &vec![0; crate::crypto::MAX_PLAINTEXT])
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn tfc_wire_is_paced_even_when_idle_and_stops_on_drop() {
+        let (a, mut b) = session_pair();
+        let (x, mut y) = tokio::io::duplex(4 * tfc::CELL);
+        let tx = tfc::Sender::start(
+            x.compat(),
+            std::sync::Arc::new(std::sync::Mutex::new(a)),
+            tfc::reserve().unwrap(),
+        );
+        let mut wire = [0; tfc::CELL];
+        let start = Instant::now();
+        tokio::io::AsyncReadExt::read_exact(&mut y, &mut wire)
+            .await
+            .unwrap();
+        assert!(start.elapsed() >= tfc::PERIOD);
+        assert!(b.open_cell(&wire).unwrap().iter().all(|v| *v == 0));
+        let idle = wire;
+        tx.send(vec![1, 2, 3]).await.unwrap();
+        tokio::io::AsyncReadExt::read_exact(&mut y, &mut wire)
+            .await
+            .unwrap();
+        assert!(start.elapsed() >= tfc::PERIOD * 2);
+        assert_ne!(idle, wire);
+        let mut corrupt = wire;
+        corrupt[5] ^= 1;
+        assert!(b.open_cell(&corrupt).is_err());
+        assert_eq!(&b.open_cell(&wire).unwrap()[..5], &[0, 3, 1, 2, 3]);
+        assert!(b.open_cell(&wire).is_err());
+        drop(tx);
+        let mut tail = vec![];
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            tokio::io::AsyncReadExt::read_to_end(&mut y, &mut tail),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(tail.len() % tfc::CELL, 0);
+    }
+
     /// A sink that records how many times it was written to and flushed.
     ///
     /// Counting syscalls is the point: a wall-clock benchmark over a Tor circuit cannot
@@ -517,9 +667,16 @@ mod tests {
         (a.into_session().unwrap(), b.into_session().unwrap())
     }
 
+    fn raw(w: &mut AsyncLinkWriter<CountingSink>) -> &mut CountingSink {
+        let Output::Direct(ref mut stream) = w.stream else {
+            panic!("expected v3 writer")
+        };
+        stream
+    }
+
     fn writer_over(sink: CountingSink, sess: Session) -> AsyncLinkWriter<CountingSink> {
         AsyncLinkWriter {
-            stream: sink,
+            stream: Output::Direct(sink),
             session: std::sync::Arc::new(std::sync::Mutex::new(sess)),
             peer_addr: [0u8; 16],
             scratch: Vec::new(),
@@ -530,12 +687,15 @@ mod tests {
     async fn a_frame_costs_exactly_one_write() {
         let (a, _b) = session_pair();
         let mut w = writer_over(CountingSink::default(), a);
-        w.send_buffered(FrameType::Data, &[0u8; 1280]).await.unwrap();
+        w.send_buffered(FrameType::Data, &[0u8; 1280])
+            .await
+            .unwrap();
         assert_eq!(
-            w.stream.writes, 1,
+            raw(&mut w).writes,
+            1,
             "length prefix and payload must go out in one write, not two"
         );
-        assert_eq!(w.stream.flushes, 0, "send_buffered must not flush");
+        assert_eq!(raw(&mut w).flushes, 0, "send_buffered must not flush");
     }
 
     #[tokio::test]
@@ -545,12 +705,15 @@ mod tests {
         let (a, _b) = session_pair();
         let mut w = writer_over(CountingSink::default(), a);
         for _ in 0..64 {
-            w.send_buffered(FrameType::Data, &[1u8; 1280]).await.unwrap();
+            w.send_buffered(FrameType::Data, &[1u8; 1280])
+                .await
+                .unwrap();
         }
         w.flush().await.unwrap();
-        assert_eq!(w.stream.writes, 64);
+        assert_eq!(raw(&mut w).writes, 64);
         assert_eq!(
-            w.stream.flushes, 1,
+            raw(&mut w).flushes,
+            1,
             "64 queued frames must cost one flush, not 64"
         );
     }
@@ -560,8 +723,12 @@ mod tests {
         let (a, _b) = session_pair();
         let mut w = writer_over(CountingSink::default(), a);
         w.send(FrameType::Data, b"solo").await.unwrap();
-        assert_eq!(w.stream.writes, 1);
-        assert_eq!(w.stream.flushes, 1, "a lone send must still reach the wire");
+        assert_eq!(raw(&mut w).writes, 1);
+        assert_eq!(
+            raw(&mut w).flushes,
+            1,
+            "a lone send must still reach the wire"
+        );
     }
 
     #[tokio::test]
@@ -574,9 +741,10 @@ mod tests {
         }
         w.flush().await.unwrap();
 
-        let wire = std::mem::take(&mut w.stream.buf);
+        let wire = std::mem::take(&mut raw(&mut w).buf);
         let mut r = AsyncLinkReader {
             stream: futures::io::Cursor::new(wire),
+            masked: None,
             session: std::sync::Arc::new(std::sync::Mutex::new(b)),
             peer_addr: [0u8; 16],
         };

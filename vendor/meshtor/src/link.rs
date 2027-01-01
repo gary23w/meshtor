@@ -51,6 +51,10 @@ pub struct Link<S: Read + Write> {
 impl<S: Read + Write> Link<S> {
     /// Dialing side: `-> e`, `<- e ee s es`, `-> s se psk`.
     pub fn initiate(mut stream: S, id: &Identity, psk: &[u8; 32]) -> io::Result<Self> {
+        #[cfg(feature = "tor")]
+        if crate::tfc::required() {
+            return Err(io::Error::other("TFC requires the paced async transport"));
+        }
         let mut hs = Handshake::new(&id.secret_bytes(), psk, true).map_err(hs_err)?;
         write_msg(&mut stream, &hs.write_message().map_err(hs_err)?)?;
         hs.read_message(&read_msg(&mut stream)?).map_err(hs_err)?;
@@ -60,6 +64,10 @@ impl<S: Read + Write> Link<S> {
 
     /// Accepting side.
     pub fn accept(mut stream: S, id: &Identity, psk: &[u8; 32]) -> io::Result<Self> {
+        #[cfg(feature = "tor")]
+        if crate::tfc::required() {
+            return Err(io::Error::other("TFC requires the paced async transport"));
+        }
         let mut hs = Handshake::new(&id.secret_bytes(), psk, false).map_err(hs_err)?;
         hs.read_message(&read_msg(&mut stream)?).map_err(hs_err)?;
         write_msg(&mut stream, &hs.write_message().map_err(hs_err)?)?;

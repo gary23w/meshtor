@@ -148,7 +148,7 @@ pub(super) async fn connections(
                 jobs.spawn(async move{
                     let _permit=permit;
                     let s=timeout(WAIT,req.accept(tor_cell::relaycell::msg::Connected::new_empty())).await.ok()?.ok()?;
-                    let l=timeout(WAIT,AsyncLink::handshake(s,&node.id,false,node.id.network())).await.ok()?.ok()?;
+                    let l=timeout(WAIT,AsyncLink::configured(s,&node.id,false,node.id.network())).await.ok()?.ok()?;
                     let _=node.attach(l,None,false).await;
                     None
                 });
@@ -392,7 +392,11 @@ pub(super) async fn room(c: Client, mut sock: UnixStream) -> Result<()> {
     }
     // The code is a membership credential. Its holders can also re-host.
     let intro = Zeroizing::new(blake3::derive_key(
-        if page.is_some() {
+        if meshtor::tfc::required() && page.is_some() {
+            "MeshTor TFC Internet rendezvous v1"
+        } else if meshtor::tfc::required() {
+            "MeshTor TFC private group rendezvous v1"
+        } else if page.is_some() {
             "MeshTor Internet rendezvous v1"
         } else {
             "MeshTor private group rendezvous v1"

@@ -5,7 +5,10 @@ path="/run/mesh-tools/cli"
 binary="/usr/local/lib/meshtor/meshtor"
 ops={"connect","serve","room","chat","directory","play","host","find"}
 allowed={"--name","--room","--topic","--nick","--as","--class","--seed","--no-gossip","--rounds","--hold","--settle","--rotate","--network","--password","--list","--raw","--directory","--web-forward","--forward","--as-node"}
+tfc_boot = "meshtor.tfc" in open("/proc/cmdline").read().split()
 def valid(args):
+    if isinstance(args, list) and args[:1] == ["tfc"]:
+        args = args[1:]
     if not isinstance(args,list) or not args or len(args)>32 or not all(isinstance(v,str) and 0<len(v)<260 and v.isprintable() for v in args): return False
     if args[0] not in ops:return False
     if args[0] in {"connect","chat","play"} and args[1:3]!=["-","-"]:return False
@@ -28,6 +31,8 @@ def handle(s):
             if flags&(socket.MSG_TRUNC|socket.MSG_CTRUNC) or len(fds)!=3:return
             args=json.loads(data)
             if not valid(args) or not all(os.isatty(f) for f in fds):return
+            if tfc_boot and args[0] != "tfc":
+                args.insert(0, "tfc")
             with subprocess.Popen([binary,*args],stdin=fds[0],stdout=fds[1],stderr=fds[2],cwd="/run/mesh-tools/private",env={"HOME":"/run/mesh-tools/private","PATH":"/usr/bin:/bin","TERM":"xterm-256color","LANG":"C.UTF-8"}) as p:
                 try:
                     while p.poll() is None:
@@ -60,8 +65,10 @@ name=os.path.basename(sys.argv[0])
 args=sys.argv[1:] if name=="meshtor" else [name,*sys.argv[1:]]
 if not args:
     print("MeshTor OS\n  status    chat    friends    share    games    apps    tools    web    mail    mesh-page    dns    proxies    wifi\n  room    host    play    serve    connect    directory    find    keygen    bench")
-    print("Use chat for the public mesh or chat - - for a private room.")
+    print("Use chat for the public mesh, chat - - for a private room or meshtor tfc help.")
     sys.exit()
+if args[0] == "tfc" and (len(args) == 1 or args[1] in {"help","--help","keygen","fingerprint","seal","relay","emit","collect","open"}):
+    os.execv(binary,[binary,*args])
 if args[0] in {"keygen","bench"}:os.execv(binary,[binary,*args])
 if args[0] in {"web","mail","mesh-page","proxies","games","status","wifi","dns","friends","share","apps","tools"} or args==["chat"]:
     prog="/usr/local/bin/"+args[0]

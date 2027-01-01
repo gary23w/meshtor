@@ -7,7 +7,19 @@ use zeroize::Zeroizing;
 use meshtor::capability::{self, ProbeConfig};
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
+    let mut args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|v| v == "tfc") {
+        match tfc_command(&args[2..]) {
+            Ok(true) => {
+                args.remove(1);
+            }
+            Ok(false) => return,
+            Err(e) => {
+                eprintln!("TFC: {e}");
+                std::process::exit(2);
+            }
+        }
+    }
     match args.get(1).map(String::as_str).unwrap_or("help") {
         "status" => cmd_status(),
         "serve" => cmd_serve(&args),
@@ -23,6 +35,136 @@ fn main() {
         "find" => cmd_find(&args),
         _ => usage(),
     }
+}
+
+// Offline roles never require a Tor build. Only the framing check and opaque
+// copy are available to the relay. Key passwords never enter argv.
+fn tfc_network(op: &str) -> bool {
+    matches!(
+        op,
+        "serve" | "connect" | "room" | "chat" | "host" | "play" | "directory" | "find"
+    )
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn tfc_allowed(boot: &str, op: &str) -> bool {
+    let has = |v| boot.split_ascii_whitespace().any(|arg| arg == v);
+    (!has("meshtor.source") || matches!(op, "keygen" | "fingerprint" | "seal" | "emit"))
+        && (!has("meshtor.destination") || matches!(op, "fingerprint" | "open" | "collect"))
+        && (!has("meshtor.tfc") || tfc_network(op) || matches!(op, "relay" | "emit" | "collect"))
+}
+
+#[test]
+fn tfc_boot_roles_keep_key_operations_off_the_relay() {
+    for op in ["open", "seal", "keygen", "fingerprint"] {
+        assert!(!tfc_allowed("boot=live meshtor.tfc meshtor.private", op));
+    }
+    for op in ["serve", "connect", "relay"] {
+        assert!(tfc_allowed("meshtor.tfc", op));
+        assert!(!tfc_allowed("meshtor.source", op));
+        assert!(!tfc_allowed("meshtor.destination", op));
+    }
+    for op in ["open", "collect"] {
+        assert!(!tfc_allowed("meshtor.source", op));
+        assert!(tfc_allowed("meshtor.destination", op));
+    }
+    for op in ["seal", "emit"] {
+        assert!(tfc_allowed("meshtor.source", op));
+        assert!(!tfc_allowed("meshtor.destination", op));
+    }
+}
+
+fn tfc_command(args: &[String]) -> io::Result<bool> {
+    use meshtor::{crypto::NetworkKey, handoff};
+    use std::path::Path;
+    let op = args.first().map(String::as_str).unwrap_or("help");
+    if matches!(op, "help" | "--help") {
+        eprintln!("Experimental MeshTor TFC (incompatible with Tinfoil Chat)");
+        eprintln!("  meshtor tfc keygen KEY             create a protected shared key");
+        eprintln!("  meshtor tfc fingerprint KEY        compare over an independent channel");
+        eprintln!("  meshtor tfc seal KEY INPUT PACKET  prepare an opaque file offline");
+        eprintln!("  meshtor tfc relay PACKET COPY      copy without a key or authentication");
+        eprintln!("  meshtor tfc emit PACKET            write one packet to a binary pipe");
+        eprintln!("  meshtor tfc collect PACKET         read one packet from a binary pipe");
+        eprintln!("  meshtor tfc open KEY PACKET OUT    verify and save once, offline");
+        eprintln!("  meshtor tfc serve|connect|room|chat|host|play|directory|find ...");
+        eprintln!(
+            "Both peers need TFC. Cover costs up to 24,900 bytes/s per link in each direction."
+        );
+        return Ok(false);
+    }
+    #[cfg(target_os = "linux")]
+    if !tfc_allowed(&std::fs::read_to_string("/proc/cmdline")?, op) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "command unavailable in this boot role",
+        ));
+    }
+    if tfc_network(op) {
+        if args
+            .iter()
+            .any(|v| v == "--socks" || v.starts_with("--socks="))
+        {
+            return Err(io::Error::other("TFC requires the embedded Tor transport"));
+        }
+        #[cfg(feature = "tor")]
+        {
+            meshtor::tfc::require().map_err(io::Error::other)?;
+            eprintln!("Experimental TFC links required. Timed cover is active while connected.");
+            return Ok(true);
+        }
+        #[cfg(not(feature = "tor"))]
+        return Err(io::Error::other(
+            "rebuild with --features tor for TFC links",
+        ));
+    }
+    let usage = || io::Error::other("use meshtor tfc help");
+    if op == "emit" && args.len() == 2 && !io::stdout().is_terminal() {
+        let wire = handoff::read(Path::new(&args[1]), handoff::MAX_WIRE)?;
+        handoff::emit(io::stdout().lock(), &wire)?;
+        return Ok(false);
+    }
+    if op == "collect" && args.len() == 2 && !io::stdin().is_terminal() {
+        let wire = handoff::collect(io::stdin().lock())?;
+        handoff::save(Path::new(&args[1]), &wire)?;
+        return Ok(false);
+    }
+    if op == "relay" && args.len() == 3 {
+        let wire = handoff::read(Path::new(&args[1]), handoff::MAX_WIRE)?;
+        handoff::check_packet(&wire)?;
+        handoff::save(Path::new(&args[2]), &wire)?;
+        return Ok(false);
+    }
+    match (op, args.len()) {
+        ("keygen" | "fingerprint", 2) | ("seal" | "open", 4) => (),
+        _ => return Err(usage()),
+    }
+    let path = Path::new(&args[1]);
+    let password = Zeroizing::new(credential("-", "TFC key password"));
+    if op == "keygen" {
+        let again = Zeroizing::new(credential("-", "Confirm password"));
+        if *password != *again {
+            return Err(io::Error::other("passwords do not match"));
+        }
+        let key = NetworkKey::random();
+        handoff::save(path, &handoff::protect_key(&key, &password)?)?;
+        println!("{}", handoff::fingerprint(&key));
+        return Ok(false);
+    }
+    let key = handoff::unlock(&handoff::read(path, 80)?, &password)?;
+    match op {
+        "fingerprint" => println!("{}", handoff::fingerprint(&key)),
+        "seal" => {
+            let bytes = handoff::read(Path::new(&args[2]), handoff::MAX_INPUT)?;
+            handoff::save(Path::new(&args[3]), &handoff::seal(&key, &bytes)?)?;
+        }
+        "open" => {
+            let wire = handoff::read(Path::new(&args[2]), handoff::MAX_WIRE)?;
+            handoff::deliver(&key, path, &wire, Path::new(&args[3]))?;
+        }
+        _ => return Err(usage()),
+    }
+    Ok(false)
 }
 
 fn usage() {
@@ -44,6 +186,7 @@ fn usage() {
     eprintln!("                                   expose the embedded Tor as a SOCKS5 proxy");
     eprintln!("  meshtor status                   what this machine can actually do");
     eprintln!("  meshtor keygen                   derive a node address from a fresh key");
+    eprintln!("  meshtor tfc help                 experimental masked links and offline files");
     eprintln!("  meshtor bench                    local performance measurements");
     eprintln!("  meshtor host [--name N] [--password P] [--rotate | --network ID] [--seed W]");
     eprintln!("                                   start a network and serve the dungeon on it");

@@ -364,7 +364,7 @@ async fn dial_racing(
                     return;
                 }
             };
-            match AsyncLink::handshake(stream, &id, true, id.network()).await {
+            match AsyncLink::configured(stream, &id, true, id.network()).await {
                 Ok(l) => {
                     crate::diag!(
                         "  circuit {circuit}: stage=handshake OK after {:.0} ms",
@@ -425,7 +425,7 @@ async fn dial_legs(
                 .connect((onion.as_str(), crate::tor_transport::MESH_PORT))
                 .await
                 .map_err(|e| anyhow::Error::new(e).context(DialStage::Rendezvous))?;
-            AsyncLink::handshake(stream, &id, true, id.network())
+            AsyncLink::configured(stream, &id, true, id.network())
                 .await
                 .map_err(|e| e.context(DialStage::Handshake))
                 .map(|l| (leg, l))
@@ -649,7 +649,7 @@ fn spawn_accept_loop<R>(
                     }
                 };
                 crate::diag!("accept: inbound rendezvous, starting handshake");
-                let link = match AsyncLink::handshake(ds, &id, false, id.network()).await {
+                let link = match AsyncLink::configured(ds, &id, false, id.network()).await {
                     Ok(l) => l,
                     Err(_) => {
                         crate::diag!("accept: inbound handshake rejected");

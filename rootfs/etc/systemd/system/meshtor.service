@@ -1,4 +1,6 @@
 [Unit]
+ConditionKernelCommandLine=!meshtor.source
+ConditionKernelCommandLine=!meshtor.destination
 Description=MeshTor private transport and public peer discovery
 Requires=nftables.service
 After=nftables.service NetworkManager.service

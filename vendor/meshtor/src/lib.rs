@@ -27,6 +27,7 @@ pub mod finder;
 pub mod forward;
 pub mod game;
 pub mod identity;
+pub mod handoff;
 pub mod join;
 pub mod link;
 pub mod listing;
@@ -51,6 +52,8 @@ pub mod tundev;
 pub mod socks_bridge;
 #[cfg(feature = "tor")]
 pub mod tor_transport;
+#[cfg(feature = "tor")]
+pub mod tfc;
 #[cfg(feature = "tor")]
 mod web;
 

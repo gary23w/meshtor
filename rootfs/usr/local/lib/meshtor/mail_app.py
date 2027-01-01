@@ -13,6 +13,7 @@ from gi.repository import Gdk, GLib, Gtk, Pango
 import appearance
 import feedback
 import studio
+import sealed_mail
 from mail_client import Mailbox, MailError
 
 # name, capability, explanation, key label, action, attribution/help
@@ -501,6 +502,11 @@ class Mail:
             self.reader_text = content = text_area()
             if self.look.code:
                 content.set_pixels_below_lines((0, 3, 6)[self.look.spacing])
+            packet = sealed_mail.unpack(text)
+            if packet is not None:
+                text = ("MeshTor packet · 64 KiB\n\nThis file has not been verified. "
+                        "Save it and check it on the offline destination with meshtor tfc open.")
+                add(self.reader, button("Save packet…", lambda: self.packet_file(packet)))
             content.get_buffer().set_text(text)
             add(self.reader, scroll(content), True)
             if self.active.can_send and not message.sent:
@@ -511,6 +517,37 @@ class Mail:
         account = self.active
         self.run("Opening message…", lambda: account.read(message), show)
 
+    def packet_file(self, packet=None):
+        saving = packet is not None
+        if not saving and self.body.get_buffer().get_char_count():
+            self.tell("Use an empty draft for a sealed packet. Your text was kept.", True)
+            return
+        dialog = Gtk.FileChooserDialog(
+            title="Save unverified packet" if saving else "Choose a sealed MeshTor packet",
+            transient_for=self.window, modal=True,
+            action=Gtk.FileChooserAction.SAVE if saving else Gtk.FileChooserAction.OPEN)
+        dialog.add_buttons("Cancel", Gtk.ResponseType.CANCEL,
+                           "Save" if saving else "Insert packet", Gtk.ResponseType.OK)
+        if saving:
+            dialog.set_current_name("delivery.mtp")
+        try:
+            if dialog.run() != Gtk.ResponseType.OK or not dialog.get_filename():
+                return
+            path = dialog.get_filename()
+            if saving:
+                sealed_mail.save(path, packet)
+                self.tell("Saved without opening. Verify on the offline destination.")
+            else:
+                self.packet_draft = sealed_mail.load(path)
+                self.body.get_buffer().set_text(self.packet_draft)
+                self.tell("Packet inserted. The provider can see addresses, subject and timing.")
+        except ValueError as error:
+            self.tell(str(error), True)
+        except OSError:
+            self.tell("Choose a new file name." if saving else "Cannot read this packet.", True)
+        finally:
+            dialog.destroy()
+
     def compose(self, message=None):
         try:
             recipient = message.recipient() if message else ""
@@ -518,7 +555,9 @@ class Mail:
             self.tell("Cannot determine the sender’s address. Compose a new message instead.", True)
             return
         self.reset("compose")
+        self.packet_draft = None
         add(self.bar, label("New message" if not message else "Reply"), True)
+        add(self.bar, button("Packet…", self.packet_file))
         add(self.bar, button("Discard", lambda: self.inbox(self.sent)))
         add(self.bar, button("Send", self.send, "primary", "mail-send-symbolic"))
         editor = add(self.area, box(margin=18), True)
@@ -568,7 +607,11 @@ class Mail:
 
     def send(self):
         contents = self.body.get_buffer()
-        values = self.to.get_text(), self.subject.get_text(), contents.get_text(*contents.get_bounds(), False)
+        body = contents.get_text(*contents.get_bounds(), False)
+        if self.packet_draft is not None and body != self.packet_draft:
+            self.tell("The packet was edited. Insert it again in an empty draft.", True)
+            return
+        values = self.to.get_text(), self.subject.get_text(), body
         account = self.active
         try:
             account.validate(*values)

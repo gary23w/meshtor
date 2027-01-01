@@ -260,7 +260,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     args = Path("/proc/cmdline").read_text().split()
     mode = "offline" if "meshtor.offline" in args else "private" if "meshtor.private" in args else "global"
-    hub = Hub(mode)
+    hub = Hub(mode, tfc="meshtor.tfc" in args)
     with LocalServer(hub) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:

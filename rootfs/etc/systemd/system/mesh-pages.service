@@ -1,4 +1,6 @@
 [Unit]
+ConditionKernelCommandLine=!meshtor.source
+ConditionKernelCommandLine=!meshtor.destination
 Description=MeshTor Internet directory and private home pages
 Requires=nftables.service
 After=nftables.service local-fs.target

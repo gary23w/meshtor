@@ -1,6 +1,12 @@
 #!/bin/sh
 set -efu
 cmdline=$(cat /proc/cmdline)
+# Offline TFC endpoints take precedence even with conflicting boot flags.
+for arg in $cmdline; do
+    case "$arg" in
+        meshtor.source|meshtor.destination) exec /usr/sbin/nft -f /etc/nftables-isolated.conf ;;
+    esac
+done
 for arg in $cmdline; do
     if [ "$arg" = meshtor.offline ]; then
         install -d -m 0755 /run/NetworkManager/conf.d

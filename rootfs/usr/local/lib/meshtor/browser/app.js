@@ -334,7 +334,7 @@ function render() {
   $("transport").textContent = !s.connected ? (offline ? "Starting LAN…" : "Connecting to Tor…") :
     offline ? "Offline LAN" : "Tor connected";
   $("transport").dataset.ready = String(s.connected);
-  $("policy").textContent = (offline ? "Local only" : s.web ? "Tor web allowed" : "Private DNS only") +
+  $("policy").textContent = (s.tfc ? "TFC · Mesh only" : offline ? "Local only" : s.web ? "Tor web allowed" : "Private DNS only") +
     " · " + (s.saved ? "Saved on disk" : "Session only");
   $("section").textContent = page ? heading + " · " + current : "Front page";
   $("status").textContent = base ? (offline ? "Local peers only" : s.mode === "private" ? "Unlisted only" : s.globalPeers === 0 ? "Finding peers…" :
@@ -613,7 +613,9 @@ function preferences() {
     field("Welcome text","intro","textarea",s.doc.intro,320);
     field("Page accent","color",colors,s.doc.color);
   } else field("Open the browser on","start",[home,...Object.keys(s.doc?.pages || {})],s.start);
-  if (s.mode !== "offline") {
+  if (s.tfc) {
+    note("TFC uses timed cover traffic. Only peers on the same TFC boot can connect. External web, Mail and public DNS stay off.");
+  } else if (s.mode !== "offline") {
     field("Allow web and public DNS through Tor","web","checkbox",s.web);
     note("Changing this affects all apps using the local gateways. Existing connections close. Chat and other mesh tools run separately.");
   }
