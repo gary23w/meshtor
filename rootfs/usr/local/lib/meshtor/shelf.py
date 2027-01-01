@@ -76,7 +76,8 @@ class FileSource:
 class Shelf:
     """Requests name only an opaque ID. Paths never come from the network."""
 
-    def __init__(self, send, notify, schedule=None):
+    def __init__(self, send, notify, schedule=None, *, wait_offline=False):
+        self.wait_offline = wait_offline
         self.schedule = schedule
         self.send = send
         self.notify = notify
@@ -165,6 +166,14 @@ class Shelf:
                 self.rate.pop(peer)
                 self.streams.pop(peer, None)
         p = self.pending
+        if p and self.wait_offline:
+            # Count stalls only while the original sender is reachable. The
+            # open window owns a single user-requested partial download.
+            now = time.monotonic()
+            if p["key"][0] not in online:
+                p.setdefault("offline_since", now)
+            elif "offline_since" in p:
+                p["updated"] += now - p.pop("offline_since")
         if p and not p["paused"] and p["key"] not in self.offers:
             p["paused"] = True
             p["epoch"] += 1
@@ -216,6 +225,8 @@ class Shelf:
         request = dict(t="get", id=fid, offset=offset)
         if flow:
             request["flow"] = p["proof"]
+            if offset < p["received"] and not p["proof"]:
+                request["skip"] = (p["received"] - offset) // CHUNK
         if self.send(peer, request) is False:
             p["asked"] = offset
         elif flow and p["ahead"] > 1:
@@ -244,6 +255,8 @@ class Shelf:
         if not p:
             return
         now = time.monotonic()
+        if "offline_since" in p:
+            return
         if now - p["updated"] > 180:
             self.cancel("Transfer timed out. Partial download discarded.")
         elif not p["paused"] and now - max(p["updated"], p["retried"]) > RETRY:
@@ -310,6 +323,10 @@ class Shelf:
             if (audience not in (ALL, peer) or type(start) is not int
                     or not 0 <= start < offer["size"] or start % SPAN):
                 return
+            skip = event.get("skip", 0)
+            if (type(skip) is not int or not 0 <= skip < WINDOW
+                    or (skip and event.get("flow") != "") or start + skip * CHUNK >= offer["size"]):
+                return
             # Bound work even if another member requests the same bytes repeatedly.
             ticket = self._admit(peer, fid, start, event.get("flow"), time.monotonic())
             if ticket is False:
@@ -320,7 +337,7 @@ class Shelf:
                 self.unshare(fid)
                 self.notify("Sharing stopped. The selected file changed or is unavailable.")
                 return
-            for i in range(0, len(block), CHUNK):
+            for i in range(skip * CHUNK, len(block), CHUNK):
                 reply = dict(t="data", id=fid, offset=start + i)
                 if not i and ticket:
                     reply["ticket"] = ticket
@@ -355,8 +372,8 @@ class Shelf:
             if self.schedule:
                 if offset % SPAN == 0 and p["meta"]["flow"] and valid_id(event.get("ticket")):
                     p["proof"] = event["ticket"]
-                # Resuming mid-window skips its duplicate first block and
-                # therefore its ticket. Wait for the next valid receipt before
+                # A partial window carries no new ticket.
+                # Wait for the next valid receipt before
                 # pipelining, or competing restart requests replace each other.
                 depth = 3
                 if p["meta"]["flow"]:

@@ -142,16 +142,17 @@ class FileTests(unittest.TestCase):
             for _ in range(8):
                 self.b.receive("alice", self.wire[2][1])
             self.assertEqual(self.b.pending["received"], CHUNK)
-            self.assertEqual(self.replies, [("alice", dict(t="get", id=fid, offset=0, flow=""))])
+            self.assertEqual(self.replies, [("alice", dict(t="get", id=fid, offset=0, flow="", skip=1))])
             callbacks.pop()()
             self.assertEqual(len(self.replies), 1)
             self.wire.clear()
             self.a.receive("bob", self.replies.pop()[1])
             clock.return_value = 10.55
-            for _, event in self.wire[:3]:
+            self.assertEqual([e["offset"] for _, e in self.wire], [CHUNK, 2 * CHUNK, 3 * CHUNK])
+            for _, event in self.wire[:2]:
                 self.b.receive("alice", event)
             self.assertFalse(self.replies or callbacks)
-            self.b.receive("alice", self.wire[3][1])
+            self.b.receive("alice", self.wire[2][1])
             self.assertEqual(self.replies, [("alice", dict(t="get", id=fid, offset=SPAN, flow=""))])
 
     def test_bounded_independent_blocks(self):
@@ -222,6 +223,67 @@ class FileTests(unittest.TestCase):
                 self.b.receive("alice", event)
             self.wire.clear()
         self.assertEqual(self.dst.read_bytes(), expected)
+
+    def test_open_window_pauses_expiry_and_resumes_at_first_missing_block(self):
+        callbacks = []
+        self.a.schedule = self.b.schedule = lambda ms, fn: callbacks.append(fn)
+        self.b.wait_offline = True
+        with patch("shelf.time.monotonic", return_value=10) as clock:
+            fid = self.offer("bob")
+            self.a.receive("bob", self.replies.pop()[1])
+            for _, event in self.wire[:2]:
+                self.b.receive("alice", event)
+            self.wire.clear()
+            self.a.sync(set(), set())
+            self.b.sync(set(), set())
+            clock.return_value = 910
+            self.b.sync({"other"}, {"other"})
+            self.b.expire()
+            self.assertEqual(self.b.pending["received"], 2 * CHUNK)
+            self.assertFalse(self.dst.exists())
+            self.a.sync({"bob"}, {"bob"})
+            self.b.sync({"alice"}, {"alice"})
+            offer = self.wire.pop()[1]
+            self.b.receive("other", offer)
+            self.assertFalse(self.replies)
+            self.b.receive("alice", offer)
+            req = self.replies.pop()[1]
+            self.assertEqual(req, dict(t="get", id=fid, offset=0, flow="", skip=2))
+            self.a.receive("bob", req)
+            self.assertEqual([e["offset"] for _, e in self.wire], [2 * CHUNK, 3 * CHUNK])
+            for _, event in self.wire:
+                self.b.receive("alice", event)
+            self.assertEqual(self.b.pending["received"], SPAN)
+            self.wire.clear()
+            clock.return_value += 1
+            self.b.expire()
+            for callback in callbacks:
+                callback()
+            self.assertEqual(len(self.replies), 1)
+            self.a.receive("bob", self.replies.pop()[1])
+            for _, event in self.wire:
+                self.b.receive("alice", event)
+            self.assertEqual(self.dst.read_bytes(), self.src.read_bytes())
+
+    def test_window_still_times_out_if_original_peer_stops_sending(self):
+        self.b.wait_offline = True
+        self.offer()
+        now = self.b.pending["updated"]
+        self.b.sync(set(), set())
+        with patch("shelf.time.monotonic", return_value=now + 600):
+            self.b.sync({"alice"}, {"alice"})
+            self.b.expire()
+            self.assertIsNotNone(self.b.pending)
+        with patch("shelf.time.monotonic", return_value=now + 781):
+            self.b.expire()
+            self.assertIsNone(self.b.pending)
+
+    def test_skip_cannot_expand_or_move_the_requested_window(self):
+        fid = self.offer("bob")
+        for skip in (-1, 4, 1000, False, 1.25, "1"):
+            self.a.receive("bob", dict(t="get", id=fid, offset=0, flow="", skip=skip))
+        self.a.receive("bob", dict(t="get", id=fid, offset=SPAN, flow="", skip=3))
+        self.assertFalse(self.wire)
 
     def test_changed_offer_cancels_and_stalled_request_is_reissued(self):
         fid = self.offer()

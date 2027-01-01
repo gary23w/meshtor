@@ -32,14 +32,21 @@ impl RequestedBlocks {
         let Some((id, tail)) = line.strip_prefix(r#"{"t":"get","id":""#)
             .and_then(|s| s.split_once(r#"","offset":"#)) else { return };
         let Some((start, proof)) = tail.split_once(r#","flow":""#) else { return };
-        let Some(proof) = proof.strip_suffix(r#""}"#) else { return };
+        let (proof, skip) = if let Some((proof, tail)) = proof.split_once(r#"","skip":"#) {
+            let Some(skip) = tail.strip_suffix('}').and_then(|v| v.parse::<usize>().ok()) else { return };
+            if !(1..SHELF_WINDOW).contains(&skip) || !proof.is_empty() { return; }
+            (proof, skip)
+        } else {
+            let Some(proof) = proof.strip_suffix(r#""}"#) else { return };
+            (proof, 0)
+        };
         let hex = |s: &str| s.len() == 24 && s.bytes().all(|b| b.is_ascii_hexdigit());
         let Ok(start) = start.parse::<usize>() else { return };
         if !hex(id) || (!proof.is_empty() && !hex(proof))
             || start >= 1024 * 1024 * 1024 || start % (SHELF_BLOCK * SHELF_WINDOW) != 0 {
             return;
         }
-        for i in 0..SHELF_WINDOW {
+        for i in skip..SHELF_WINDOW {
             let offset = start + i * SHELF_BLOCK;
             let prefix = format!(r#"{{"t":"data","id":"{id}","offset":{offset},""#);
             self.0.retain(|(key, _)| *key != prefix);
@@ -481,8 +488,33 @@ fn host_delay(round: u8, jitter: u32) -> Duration {
     Duration::from_millis(u64::from(base + jitter % spread))
 }
 
+// The open Chat window keeps this random secret across local service restarts.
+// Neither the invitation alone nor another window in this room can recreate
+// this identity. No room secret is written to the service state directory.
+fn window_identity(secret: &[u8; 32], key: &[u8; 16], host: bool) -> Identity {
+    let mut material = Zeroizing::new([0u8; 49]);
+    material[..32].copy_from_slice(secret);
+    material[32..48].copy_from_slice(key);
+    material[48] = u8::from(host);
+    Identity::from_seed(blake3::derive_key("MeshTor private Chat window v1", &*material))
+}
+
+async fn room_command(sock: &mut UnixStream) -> Result<(Zeroizing<Vec<u8>>, Option<Zeroizing<[u8; 32]>>)> {
+    let first = command(sock).await?;
+    let Some(hex) = first.strip_prefix(b"KEEP ") else {
+        return Ok((first, None));
+    };
+    ensure!(hex.len() == 64);
+    let mut secret = Zeroizing::new([0u8; 32]);
+    HEXLOWER.decode_mut(hex, &mut *secret)
+        .map_err(|_| anyhow::anyhow!("invalid private session"))?;
+    let cmd = command(sock).await?;
+    ensure!(cmd.as_slice() == b"NEW" || cmd.starts_with(b"HOST ") || cmd.starts_with(b"JOIN "));
+    Ok((cmd, Some(secret)))
+}
+
 pub(super) async fn room(c: Client, mut sock: UnixStream) -> Result<()> {
-    let command = command(&mut sock).await?;
+    let (command, window) = room_command(&mut sock).await?;
     let input = std::str::from_utf8(&command)?;
     let page = input
         .strip_prefix("PUBLISH ")
@@ -544,10 +576,15 @@ pub(super) async fn room(c: Client, mut sock: UnixStream) -> Result<()> {
         .ok_or_else(|| anyhow::anyhow!("missing contact"))?
         .display_unredacted()
         .to_string();
+    let id = match window.as_deref() {
+        Some(secret) => window_identity(secret, &key, host),
+        None => Identity::generate(),
+    };
+    drop(window);
     let (tx, rx) = mpsc::channel(20);
     let n = Arc::new(Network {
         c: Some(c),
-        id: Identity::generate().in_network(&psk),
+        id: id.in_network(&psk),
         onion,
         peers: Mutex::new(HashMap::new()),
         changes: tokio::sync::watch::channel(0).0,
@@ -587,6 +624,56 @@ pub(super) async fn room(c: Client, mut sock: UnixStream) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rejoining_keeps_only_the_same_window_in_the_same_role_and_room() {
+        let identity = |window, room, host| {
+            *window_identity(&[window; 32], &[room; 16], host).public().as_bytes()
+        };
+        for host in [true, false] {
+            let original = identity(1, 2, host);
+            assert_eq!(original, identity(1, 2, host));
+            assert_ne!(original, identity(3, 2, host));
+            assert_ne!(original, identity(1, 3, host));
+            assert_ne!(original, identity(1, 2, !host));
+        }
+    }
+
+    #[tokio::test]
+    async fn private_window_command_is_local_and_excludes_internet_roles() {
+        async fn parse(line: &str) -> Option<(bool, Vec<u8>)> {
+            let (mut ui, mut daemon) = UnixStream::pair().unwrap();
+            ui.write_all(line.as_bytes()).await.unwrap();
+            drop(ui);
+            let (cmd, key) = room_command(&mut daemon).await.ok()?;
+            Some((key.is_some(), cmd.to_vec()))
+        }
+        assert_eq!(parse("NEW\n").await, Some((false, b"NEW".to_vec())));
+        let prefix = format!("KEEP {}\n", "ad".repeat(32));
+        for cmd in ["NEW", "JOIN abc", "HOST abc"] {
+            assert_eq!(parse(&format!("{prefix}{cmd}\n")).await, Some((true, cmd.as_bytes().to_vec())));
+        }
+        for cmd in ["VISIT abc", "PUBLISH abc", "LOCAL abc", "KEEP xyz", "DESK"] {
+            assert!(parse(&format!("{prefix}{cmd}\n")).await.is_none());
+        }
+        assert!(parse("KEEP bad\nNEW\n").await.is_none());
+        assert!(parse(&format!("KEEP {}\nNEW\n", "zz".repeat(32))).await.is_none());
+    }
+
+    #[test]
+    fn partial_window_credits_exclude_already_received_blocks() {
+        let mut credits = RequestedBlocks::default();
+        let now = std::time::Instant::now();
+        for skip in [0, 4, 5] {
+            let get = format!(r#"{{"t":"get","id":"ab1234567890ab1234567890","offset":0,"flow":"","skip":{skip}}}"#);
+            credits.grant(&get, now);
+            assert!(credits.0.is_empty());
+        }
+        credits.grant(r#"{"t":"get","id":"ab1234567890ab1234567890","offset":0,"flow":"","skip":2}"#, now);
+        assert_eq!(credits.0.len(), 2);
+        assert!(credits.0[0].0.contains("\"offset\":49152,"));
+        assert!(credits.0[1].0.contains("\"offset\":73728,"));
+    }
+
     #[test]
     fn download_credit_is_local_bounded_and_one_use() {
         let mut node = local::network(Identity::generate());

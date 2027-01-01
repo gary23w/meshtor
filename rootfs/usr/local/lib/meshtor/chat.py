@@ -40,6 +40,37 @@ def format_size(size):
     return f"{size / 1048576:.1f} MiB" if size >= 1048576 else f"{max(1, (size + 1023) // 1024)} KiB"
 
 
+class PrivateSession:
+    """One open Chat window. Never stored in saved networks or sent to a peer."""
+
+    def __init__(self, command):
+        self.secret = bytearray(os.urandom(32))
+        self.host = command == "NEW" or command.startswith("HOST ")
+        self.initial = command
+        self.address = self.invite = ""
+
+    def command(self):
+        cmd = self.initial
+        if self.invite:
+            cmd = ("HOST " if self.host else "JOIN ") + self.invite
+        return "ROOM\nKEEP " + self.secret.hex() + "\n" + cmd
+
+    def accept(self, address, invite):
+        if not address or not re.fullmatch(r"[A-Z2-7]{5}(?:-[A-Z2-7]{5}){4}-[A-Z2-7]{4}", invite):
+            return False
+        if self.address:
+            return self.address == address and self.invite == invite
+        if self.initial != "NEW" and self.initial.partition(" ")[2].replace("-", "") != invite.replace("-", ""):
+            return False
+        self.address, self.invite = address, invite
+        self.initial = ""
+        return True
+
+    def close(self):
+        self.secret[:] = bytes(len(self.secret))
+        self.initial = self.address = self.invite = ""
+
+
 class Link:
     def __init__(self, command, notify):
         self.lines = queue.Queue(maxsize=200)
@@ -59,6 +90,7 @@ class Link:
         try:
             self.sock.connect(CONTROL)
             self.sock.sendall(command.encode() + b"\n")
+            del command
             threading.Thread(target=self.write, daemon=True).start()
             with self.sock.makefile("rb") as f:
                 while True:
@@ -220,7 +252,7 @@ class Chat:
         self.files_window = self.peer_job = self.feed_job = None
         self.ready = None
         if self.private:
-            self.shelf = Shelf(self.send_event, self.file_notice, root.after)
+            self.shelf = Shelf(self.send_event, self.file_notice, root.after, wait_offline=True)
         else:
             self.internets = Internets(self)
 
@@ -367,7 +399,9 @@ class Chat:
         self.wake, self.notify = socket.socketpair()
         self.wake.setblocking(False)
         self.notify.setblocking(False)
-        self.link = Link("ROOM\n" + mode if self.private else "DESK", self.notify)
+        self.session = PrivateSession(mode) if self.private else None
+        self.retry_job = None
+        self.link = Link(self.session.command() if self.private else "DESK", self.notify)
         root.createfilehandler(self.wake, tk.READABLE, self.pump)
         root.bind("<Destroy>", self.cleanup, add="+")
         if self.private:
@@ -378,6 +412,16 @@ class Chat:
 
     def cleanup(self, event):
         if event.widget == self.root:
+            if self.retry_job is not None:
+                self.root.after_cancel(self.retry_job)
+                self.retry_job = None
+            if self.session:
+                self.session.close()
+                self.invite = ""
+                if self.shelf.pending and self.shelf.pending["output"]:
+                    with suppress(OSError):
+                        self.shelf.pending["output"].close()
+                self.shelf.pending = None
             self.root.deletefilehandler(self.wake)
             self.wake.close()
             self.notify.close()
@@ -994,8 +1038,21 @@ class Chat:
 
     def handle(self, fields):
         op = fields[0]
+        if getattr(self, "failed", False) and op != "END":
+            return
         if op == "READY":
-            _, self.me, self.invite = fields
+            _, address, invite = fields
+            if self.private and not self.session.accept(address, invite):
+                self.failed = True
+                self.session.close()
+                if self.shelf.pending:
+                    self.shelf.cancel("Private session changed. Download cancelled.")
+                self.status("Private session changed. Reopen the room to continue.", WARN)
+                if hasattr(self.link, "sock"):
+                    with suppress(OSError):
+                        self.link.sock.shutdown(socket.SHUT_RDWR)
+                return
+            self.me, self.invite = address, invite
             self.ready = None
             if self.private:
                 self.reveal.config(state="normal")
@@ -1051,14 +1108,19 @@ class Chat:
                 if self.bookmark:
                     self.bookmark.config(state="disabled")
             if not getattr(self, "failed", False):
-                if not self.private:
-                    self.status("Waiting for the local service. Retrying automatically.", WARN)
-                    self.root.after(4000, self.retry)
+                if self.private and not self.session.address:
+                    self.status("Room unavailable. Check Tor and the four-room limit, then try again.", WARN)
                 else:
-                    self.status("Room disconnected. Check Tor, then reopen Private network. Up to four rooms at once.", WARN)
+                    message = ("Rejoining your private room. Keep this window open." if self.private
+                               else "Waiting for the local service. Retrying automatically.")
+                    self.status(message, WARN)
+                    if self.retry_job is None:
+                        self.retry_job = self.root.after(4000, self.retry)
 
     def retry(self):
-        self.link = Link("DESK", self.notify)
+        self.retry_job = None
+        if not getattr(self, "failed", False):
+            self.link = Link(self.session.command() if self.private else "DESK", self.notify)
 
     def pump(self, *_):
         # Linux Tk wakes immediately on incoming data. Pause the handler during
