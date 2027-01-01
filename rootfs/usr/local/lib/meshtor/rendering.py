@@ -67,9 +67,10 @@ def choose_mode(query, virtio):
     if not mode:
         return None
     width, height = map(int, mode.split("x"))
-    # A zoomed QEMU text console can leave a 1280x708 EDID on first
-    # boot. Give the desktop its normal mode, independent of firmware.
-    if virtio and output == "Virtual-1" and (width < 1024 or height < 720 or mode == "1280x800"):
+    # Fitting the VM console to the launcher can advertise 1064x800 or
+    # 1280x708. Keep the normal desktop timing independent of the console.
+    if virtio and output == "Virtual-1" and (width < 1024 or height < 720 or
+                                             (width <= 1280 and height == 800)):
         return output, "1280x800_120", None
     # Native panels only get a rate explicitly listed for the current mode.
     for row in query.splitlines():

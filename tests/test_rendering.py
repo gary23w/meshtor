@@ -470,6 +470,10 @@ class Rendering(unittest.TestCase):
         boot = virtual.replace("720x400", "1280x708")
         self.assertEqual(rendering.choose_mode(boot, True), ("Virtual-1", "1280x800_120", None))
         self.assertIsNone(rendering.choose_mode(boot, False))
+        fitted = virtual.replace("720x400", "1064x800")
+        self.assertEqual(rendering.choose_mode(fitted, True), ("Virtual-1", "1280x800_120", None))
+        self.assertIsNone(rendering.choose_mode(fitted, False))
+        self.assertIsNone(rendering.choose_mode(virtual.replace("720x400", "1440x800"), True))
         self.assertIsNone(rendering.choose_mode(virtual.replace("720x400", "1280x720"), True))
 
     @patch("rendering.subprocess.run")

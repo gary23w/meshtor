@@ -6,6 +6,8 @@ See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer test
 
 ## Live console check
 
+For a direct kernel boot with VirtIO graphics, include `video=Virtual-1:800x600@60` in the live kernel arguments, as in [GRUB](../grub.cfg). This keeps the Linux console at 100 columns by 37 rows with the default font. The desktop selects its own resolution.
+
 1. Boot the live image and check that the temporary password prompt starts on a clear screen. Enter the password twice and let the desktop open.
 2. In the guest, press **Ctrl+Alt+F2**. Sign in as `user` with the temporary password. Run `seq 100`, then `clear`. Check the right and bottom edges for leftover boot options or Xorg text, especially after resizing a VM window.
 3. Run `echo tty2`. Return to the desktop with **Alt+F1**, then switch back to tty2. The shell and its output should still be there. Run `sudo journalctl -b -t meshtor-desktop` to inspect desktop startup messages. The live journal disappears at shutdown.

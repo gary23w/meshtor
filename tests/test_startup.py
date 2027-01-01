@@ -111,6 +111,18 @@ class LiveOwner(unittest.TestCase):
 
 
 class LiveConsole(unittest.TestCase):
+    def test_virtual_console_mode_on_live_graphics_entries(self):
+        entries = [line.split() for line in (ROOT / "grub.cfg").read_text().splitlines()
+                   if line.lstrip().startswith("linux /live/vmlinuz ")]
+        self.assertTrue(entries)
+        for flags in entries:
+            with self.subTest(flags=flags):
+                options = [flag for flag in flags if flag.startswith("video=")]
+                if "nomodeset" in flags or "meshtor.install" in flags:
+                    self.assertEqual(options, [])
+                else:
+                    self.assertEqual(options, ["video=Virtual-1:800x600@60"])
+
     def test_first_login_clears_and_logout_requires_sign_in(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
