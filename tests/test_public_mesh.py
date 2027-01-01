@@ -204,6 +204,45 @@ class Mesh(unittest.TestCase):
         wire.link_costs["fast"] = .05
         self.assertEqual(branches(wire.peers, b"x", 1, costs=wire.link_costs), [("fast", 0)])
 
+    def test_outbox_before_first_relay_keeps_one_normal_allocation(self):
+        origin, wire = Relay(), Wire()
+        tag = post_id("a", self.question)
+        origin.publish(wire, "a", self.question, 100, 1)
+        origin.publish(wire, "a", line("Answer", "GuestA", tag), 100, 1)
+        self.assertFalse(wire.packets)
+        wire = Wire("bridge")
+        origin.writes["post"].balance = 0
+        origin.writes["post"].last = 2
+        origin.tick(wire, 101, 2)
+        self.assertFalse(wire.packets)
+        origin.tick(wire, 102, 3)
+        self.assertEqual([json.loads(raw)[3] for _, raw in wire.packets],
+                         [json.loads(self.packet)[3]] * 2)
+        self.assertEqual(origin.routes[tag], ("bridge",))
+        for i in range(4, 20):
+            wire.relays = wire.capable = {f"next{i}"}
+            origin.tick(wire, 100+i, i)
+        for body in (self.question, line("Answer", "GuestA", tag)):
+            frames = [json.loads(raw) for _, raw in wire.packets]
+            spent = sum(1 + f[3] for f in frames if f[4][1][-1] == body)
+            self.assertEqual(spent, LIMITS["post"])
+
+    def test_delayed_first_send_splits_once_and_expires_normally(self):
+        origin, wire = Relay(), Wire("a", "b")
+        wire.link_costs = {"a": float("inf"), "b": float("inf")}
+        origin.publish(wire, "owner", self.question, 100, 1)
+        self.assertFalse(wire.packets)
+        wire.link_costs.clear()
+        origin.tick(wire, 101, 2)
+        self.assertEqual(len(wire.packets), 2)
+        spent = sum(1 + json.loads(raw)[3] for _, raw in wire.packets)
+        self.assertEqual(spent + next(iter(origin.recent.values())).spare, LIMITS["post"])
+        late = Relay()
+        late.publish(Wire(), "owner", self.question, 100, 1)
+        wire.packets.clear()
+        late.tick(wire, 161, 62)
+        self.assertFalse(wire.packets)
+
     def test_replacement_bridge_gets_post_reply_and_listing_after_failure(self):
         origin, bridge, end = Relay(), Relay(), Relay()
         first = Wire("dead")
