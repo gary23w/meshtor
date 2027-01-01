@@ -2,6 +2,8 @@
 import os
 import re
 import subprocess
+import sys
+from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 
@@ -79,6 +81,29 @@ def landscape(width, height):
 
 
 def apply(palette, size=None):
+    import backgrounds
+    import desktop_print
+    custom = desktop_print.active()
+    if custom and custom["wall"] != "keep":
+        try:
+            subprocess.run(["xsetroot", "-solid", palette.panel], timeout=2)
+            if custom["wall"] == "plate":
+                subprocess.run([sys.executable, "-IB", __file__, "--print"], timeout=6, check=True)
+            return True
+        except (OSError, subprocess.SubprocessError):
+            return False
+    key, fit = backgrounds.current()
+    if key != "theme":
+        try:
+            subprocess.run([sys.executable, "-IB", __file__, key, fit], timeout=6, check=True)
+            return True
+        except (OSError, subprocess.SubprocessError):
+            default(palette, size)
+            return False
+    default(palette, size)
+
+
+def default(palette, size=None):
     runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
     try:
         subprocess.run(["xsetroot", "-solid", palette.bg], timeout=2)
@@ -100,3 +125,16 @@ def apply(palette, size=None):
                             "-bitmap", bitmap.name], timeout=3)
     except (OSError, subprocess.SubprocessError):
         pass
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import backgrounds
+    if sys.argv[1:] == ["--print"]:
+        import desktop_print
+        value = desktop_print.active()
+        reply = subprocess.check_output(["xrandr", "--current"], text=True, timeout=2)
+        size = re.search(r"current (\d+) x (\d+)", reply)
+        raise SystemExit(0 if value and size and desktop_print.paint(value, *map(int, size.groups())) else 1)
+    key, fit = sys.argv[1:]
+    raise SystemExit(0 if fit in backgrounds.FIT and backgrounds.paint(backgrounds.image(key), fit) else 1)

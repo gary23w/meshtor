@@ -6,6 +6,10 @@
 
 Click the MeshTor hat at the far left of the taskbar or press **Super+Space**. Start opens above the button. The first action opens **Agent Garrett**. Press **Super+G** to go straight there from another app. Click the hat again, press **Esc**, click outside or launch an app to close Start.
 
+The **Log out** button beside the clock asks for confirmation. Hold **Super** and tap **F9** twice to end the desktop immediately. Save first. At the live console, sign back in as `user` with the temporary password you chose at startup.
+
+Open [Studio](studio.md) to change the desktop or design a front page. Choose [Games](arcade.md) for Meridian Rush, Vesper Patrol and Luanti.
+
 **Home** shows the active network. **CONNECTING** means the desktop is waiting for Tor. The launcher, local files and settings work while you wait. **TOR READY** lets you browse before your first peer connects.
 
 ![The Loom Start panel with Agent Garrett, network status and app shortcuts](loom-start.png)
@@ -89,7 +93,7 @@ Open **Home → Settings** and choose **Display**, **Graphics** or **Sound**. Yo
 
 **Display** lists the active screens and the resolutions and refresh rates each one reports. Choose a screen, resolution and rate, then select **Apply display**. The **Preview** line and confirmation dialog show the new size, refresh rate and aspect ratio. Choose **Keep changes** within 15 seconds. If the picture disappears, wait for the previous mode to return. **Revert** restores it immediately. **Preferred mode** selects the screen’s recommendation for you to try. **Forget saved modes** returns to automatic selection at the next sign-in. If necessary, boot with **Safe graphics** to skip mode changes.
 
-A wide VM window can show margins on either side of a 4:3 desktop. Use the [0.6.9 launcher](build.md#trying-a-build) for proportional resizing in an accelerated QEMU window.
+A wide VM window can show margins on either side of a 4:3 desktop. Use the [0.7.0 launcher](build.md#trying-a-build) for proportional resizing in an accelerated QEMU window.
 
 ![Loom previewing 1280 × 960 at 60 Hz in a wide QEMU window](loom-display-fit.png)
 
@@ -144,6 +148,12 @@ If playback stays at zero, press **F10** to open **Page**. Check that **JavaScri
 
 **Back** and **Forward** use this tab’s history. At the first page Back is disabled. **Alt+Left** and **Alt+Right** use the same controls. **Alt+Home** closes the site, clears this tab’s history and returns to Internets.
 
+In the [development build](web-surfing.md), Web can restore a page from memory while you stay on the same site. An unfinished draft or the previous contents of a page can reappear. Reload to check for changes. Save anything important before leaving a site. A site can opt out of restoration, and the browser can discard a page to save memory.
+
+If your first page takes a while, choose **Skip images** while Web connects. That tab keeps loading over the same connection, with JavaScript and forms available. Press **Ctrl+I** to bring images back. You can also toggle images before visiting a site. Some sites need pictures for navigation or verification. This setting affects automatic image loading, so scripts, styles and other downloads can still use bandwidth.
+
+Pressing Enter again on the same address during the initial request keeps that request running. Choose **Stop** or press **Esc** to cancel.
+
 When you leave a site, Web closes its Tor route. It holds up to 32 eligible addresses in each direction in memory. Returning across sites opens a new route, so you may need to sign in again. Form submissions, Garrett account pages and addresses with common sign-in tokens are excluded from that list. **New private session**, a change of Internet or closing the tab clears the list.
 
 ### Copy and paste
@@ -173,7 +183,9 @@ The [browser](../rootfs/usr/local/lib/meshtor/web.py) uses UTC and English langu
 
 **Web does not match Tor Browser’s fingerprinting protection.** WebKitGTK has a distinct fingerprint. Even with page size rounding, some screen and hardware attributes remain visible. With scripts allowed, canvas readback and other device signals can still identify you. Even without scripts, servers can observe request headers, TLS characteristics and behavior. The [Tor Project describes its own protections](https://support.torproject.org/tor-browser/features/fingerprinting-protections/) and [recommends Tor Browser for anonymity](https://support.torproject.org/tor-browser/security/using-tor-with-other-browsers/). This release has no independent security audit.
 
-On the **Internets** page in Web, press `/` or click **Find a site**. This filters the 22 bundled [destinations and sources](../rootfs/usr/local/lib/meshtor/browser/sites.json) on the device. Select a site to inspect the complete address, compare it with the publisher's current address, then choose **Open via Tor**. Sources include the [Tor Project](https://onion.torproject.org/), [Debian](https://onion.debian.org/), [The Guardian](https://www.theguardian.com/help/insideguardian/2022/may/30/guardian-launches-tor-onion-service), [Proton](https://proton.me/tor) and [Riseup](https://riseup.net/security/network-security/tor). A listing does not guarantee availability, safety or future ownership.
+On the **Internets** page in Web, press `/` or click **Find a site**. This filters the 23 bundled [destinations and sources](../rootfs/usr/local/lib/meshtor/browser/sites.json) on the device. Select a site to inspect the complete address, compare it with the publisher's current address, then choose **Open via Tor**. Sources include the [Tor Project](https://onion.torproject.org/), [Debian](https://onion.debian.org/), [The Guardian](https://www.theguardian.com/help/insideguardian/2022/may/30/guardian-launches-tor-onion-service), [Proton](https://proton.me/tor) and [Riseup](https://riseup.net/security/network-security/tor). A listing does not guarantee availability, safety or future ownership.
+
+The first row includes **Hacker News**. Select it to check the address, then choose **Open via Tor**. It uses public HTTPS over Tor. The other 22 entries use onion addresses. [Web timing and connection behavior](web-surfing.md)
 
 There are no site probes, remote fonts or remote icons on startup. The live peer count comes from the local transport. Web access needs a working Tor gateway and permission on the active Internet. It works with zero direct peers. Private Internets start with web access off. The LAN-only boot hides the library. Browser logins can identify you. [Tor onion services](https://community.torproject.org/onion-services/overview/) authenticate and encrypt the onion connection. A page can still lead you to ordinary sites. Verify the destination and use HTTPS on the public web.
 
@@ -185,7 +197,7 @@ Choose **Discover** on the Internets page and scroll to **Global pages**. Use [*
 
 ## Owner access and apps
 
-**MeshTor OS 0.6.9** asks for a temporary password twice on the computer or VM console before opening the live desktop. Use 12 to 128 printable US keyboard characters, with no leading or trailing spaces. Nothing appears while you type. The desktop runs as `user`. Use your temporary password for full `sudo` access. Each invocation asks again. Run `sudo -i` for a root shell and `exit` to leave it. The root login starts locked. Rebooting discards the password.
+**MeshTor OS 0.7.0** asks for a temporary password twice on the computer or VM console before opening the live desktop. Use 12 to 128 printable US keyboard characters, with no leading or trailing spaces. Nothing appears while you type. The desktop runs as `user`. Use your temporary password for full `sudo` access. Each invocation asks again. Run `sudo -i` for a root shell and `exit` to leave it. The root login starts locked. Rebooting discards the password.
 
 **Older media with 0.6.7** has a different boot menu. The default live account has no administrator access. For that version, choose **Owner session** and use the temporary root password with `su -`.
 
@@ -195,7 +207,7 @@ On an installed system, root starts locked and the `user` account can use `sudo`
 
 **To add Firefox ESR in MeshTor OS**, connect to Global or another Internet with web access. Run `apps` in Terminal and choose **5**. The installer refreshes Debian’s catalog and asks you to approve the package installation. Run `firefox-esr` from Terminal afterward. Web remains the default. Live installs disappear at power off. Use an encrypted installation to keep the browser and updates. Installing any browser alone does not grant it network access. It must support MeshTor's local proxy.
 
-In a Tor session with web access enabled, run `apps` in Terminal, choose **Refresh catalog**, search by package name and choose **Install one package**. Or run these commands as the installed owner or live user on 0.6.9.
+In a Tor session with web access enabled, run `apps` in Terminal, choose **Refresh catalog**, search by package name and choose **Install one package**. Or run these commands as the installed owner or live user on 0.7.0.
 
 ```bash
 sudo apt update

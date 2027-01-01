@@ -6,6 +6,7 @@ from xml.etree import ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from appearance import DEFAULT, THEMES, gtk_css
+from window_roles import APPLICATIONS
 
 DESKS = ("Browse", "Build", "Play")
 PANEL_HEIGHT = 38
@@ -60,7 +61,10 @@ def panel_inks(p):
 
 
 def panel(config, theme):
+    # tint2 draws this button itself, without another clock or polling process.
+    config = config.partition("# MeshTor session button")[0].rstrip()
     values = {
+        "panel_items": "LTSPC",
         "panel_size": f"100% {PANEL_HEIGHT}", "launcher_padding": "6 4 7", "launcher_icon_size": "24",
         "taskbar_mode": "single_desktop", "taskbar_name": "0", "taskbar_name_padding": "7 3", "taskbar_padding": "2 2 3",
         "taskbar_name_active_background_id": "3", "taskbar_name_active_font_color": theme.accent + " 100",
@@ -100,6 +104,11 @@ def panel(config, theme):
     if not pinned:
         raise ValueError("Missing tint2 launchers")
     output.extend(f"{k} = {v}" for k, v in values.items())
+    output.extend(("", "# MeshTor session button", "button = new", "button_text = ⇥",
+                   "button_font = DejaVu Sans Bold 16", f"button_font_color = {theme.text} 100",
+                   "button_padding = 8 4 0", "button_centered = 1", "button_background_id = 0",
+                   "button_tooltip = Log out · Hold Super and tap F9 twice for immediate logout",
+                   "button_lclick_command = /usr/local/bin/mesh-home --logout"))
     return "\n".join(output) + "\n"
 
 
@@ -111,12 +120,11 @@ def profile(root, theme):
 
 
 PIN_ICONS = {"agent-garrett": ("Agent Garrett", "agent-garrett"),
-             "meshtor-web": ("Web", "web"), "meshtor-mail": ("Mail", "mail"), "geany": ("Editor", "editor"),
-             "pcmanfm": ("Files", "files"), "xfce4-terminal": ("Terminal", "terminal")}
+             **{name: APPLICATIONS[name] for name in PINS if name in APPLICATIONS}}
 
 
-def install_frame(root, p):
-    folder = root / "usr/share/themes" / p.system_name
+def install_frame(root, p, *, folder=None, justify="left"):
+    folder = folder or root / "usr/share/themes" / p.system_name
     frame = folder / "openbox-3"
     frame.mkdir(parents=True, exist_ok=True)
     (frame / "themerc").write_text(f"""border.width: 1
@@ -124,7 +132,7 @@ padding.width: 6
 padding.height: 5
 window.client.padding.width: 0
 window.handle.width: 0
-window.label.text.justify: left
+window.label.text.justify: {justify}
 window.active.border.color: {p.edge}
 window.inactive.border.color: {p.edge}
 window.*.client.color: {p.bg}

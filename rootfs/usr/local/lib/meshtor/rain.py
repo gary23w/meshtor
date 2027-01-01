@@ -1,6 +1,8 @@
 """Local digital rain test. Only explicitly started runs use the GPU."""
 import argparse
 from array import array
+from bisect import bisect_right
+from itertools import accumulate
 from ctypes import c_void_p
 from math import ceil, isfinite
 import os
@@ -11,6 +13,7 @@ STREAMS, GLYPHS, DROPS = 280, 24, 1200
 WARMUP, SECONDS = 1, 10
 TARGET = 120
 RATES = (120, 200)
+SCALES = (50, 75, 100, 150, 200)
 
 
 def noise(value):
@@ -71,8 +74,13 @@ def score(intervals, seconds=SECONDS, target=TARGET):
     late = sum(dt > budget * 1.5 for dt in ordered)
     passed = (fps >= .95 * target and p95 <= budget * 1.2 and
               late * 100 <= count and ordered[-1] < 3 * budget)
+    # Match the chronological --timings file. A window can only lose a
+    # frame when its left edge moves past a completed swap.
+    ends = list(accumulate((round(ms * 1000) for ms in intervals), initial=0))
+    low = min((bisect_right(ends, t + 1000000) - i - 1 for i, t in enumerate(ends)
+               if t + 1000000 <= ends[-1]), default=count)
     return dict(passed=passed, fps=fps, p95=p95, p99=p99, worst=ordered[-1],
-                late=late, frames=count)
+                late=late, frames=count, rolling_min=low)
 
 
 def renderer_type(name):
@@ -115,6 +123,8 @@ class Scene:
         self.gl = gl
         self.fence = None
         self.prepared = None
+        self.private = False
+        self.bound_size = None
         self.double_buffer = bool(gl.glGetBooleanv(gl.GL_DOUBLEBUFFER))
         self.kind = renderer_type(gl.glGetString(gl.GL_RENDERER).decode("ascii", "replace"))
         vertex = Path(__file__).with_suffix(".vert").read_text()
@@ -161,13 +171,15 @@ class Scene:
     def prepare(self, width, height):
         """Acquire and clear only the back buffer. Never advance the animation."""
         gl = self.gl
-        gl.glViewport(0, 0, width, height)
-        gl.glClearColor(.002, .01, .008, 1)
+        if not self.private or self.bound_size != (width, height):
+            gl.glViewport(0, 0, width, height)
+            gl.glClearColor(.002, .01, .008, 1)
         gl.glClear(gl.GL_COLOR_BUFFER_BIT)
         self.prepared = (width, height)
 
     def draw(self, width, height, elapsed):
         gl = self.gl
+        begin = time.perf_counter_ns()
         # Allow one frame in flight. Never report a fast stream of GTK
         # callbacks while the GPU is falling farther and farther behind.
         if self.fence is not None:
@@ -176,20 +188,27 @@ class Scene:
             self.fence = None
             if done not in (gl.GL_ALREADY_SIGNALED, gl.GL_CONDITION_SATISFIED):
                 raise RuntimeError("GPU timeout")
+        ready = time.perf_counter_ns()
         if self.prepared != (width, height):
             self.prepare(width, height)
         self.prepared = None
-        gl.glUseProgram(self.program)
-        gl.glBindVertexArray(self.vao)
-        gl.glActiveTexture(gl.GL_TEXTURE0)
-        gl.glBindTexture(gl.GL_TEXTURE_2D, self.tex)
-        gl.glUniform2f(self.size, width, height)
+        # The SDL context belongs to Rain alone. GTK can change state in
+        # its shared fallback context, so rebind on every GTK paint.
+        if not self.private or self.bound_size != (width, height):
+            gl.glUseProgram(self.program)
+            gl.glBindVertexArray(self.vao)
+            gl.glActiveTexture(gl.GL_TEXTURE0)
+            gl.glBindTexture(gl.GL_TEXTURE_2D, self.tex)
+            gl.glUniform2f(self.size, width, height)
+            gl.glEnable(gl.GL_BLEND)
+            gl.glBlendFunc(gl.GL_ONE, gl.GL_ONE)
+            self.bound_size = width, height
         gl.glUniform1f(self.seconds, 12 + elapsed)
-        gl.glEnable(gl.GL_BLEND)
-        gl.glBlendFunc(gl.GL_ONE, gl.GL_ONE)
         gl.glDrawElements(gl.GL_TRIANGLES, self.count, gl.GL_UNSIGNED_SHORT, None)
-        gl.glDisable(gl.GL_BLEND)
+        if not self.private:
+            gl.glDisable(gl.GL_BLEND)
         self.fence = gl.glFenceSync(gl.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
+        self.cost = ((ready-begin)//1000, (time.perf_counter_ns()-ready)//1000)
 
 
 class Canvas:
@@ -211,6 +230,7 @@ class Canvas:
         self.quit = bind("QuitSubSystem", None, c_uint)
         self.pump = bind("PumpEvents", None)
         self.flush = bind("FlushEvents", None, c_uint, c_uint)
+        self.next_pump = 0
         widget = area.get_window()
         if not widget.ensure_native() or not hasattr(widget, "get_xid"):
             raise RuntimeError("No native X11 window")
@@ -241,8 +261,13 @@ class Canvas:
 
     def swap(self):
         self.present(self.window)
-        self.pump()
-        self.flush(0, 65535)
+        # GTK receives input and resize events on its own connection. Drain
+        # SDL's duplicate events periodically, outside most swap deadlines.
+        now = time.monotonic()
+        if now >= self.next_pump:
+            self.pump()
+            self.flush(0, 65535)
+            self.next_pump = now + .04
 
     def close(self):
         if self.context:
@@ -252,7 +277,24 @@ class Canvas:
         self.quit(0x20)
 
 
-def run(once, seconds=SECONDS, target=TARGET, timings=False):
+def phase_report(samples, phases):
+    """Summarize CPU wall time between presents without stalling on GPU queries."""
+    import statistics
+    rows = [(round(dt*1000), *cost, round(dt*1000)-sum(cost)) for dt, cost in zip(samples, phases)]
+    lines = []
+    for name, values in zip(("frame", "fence", "submit", "flush", "swap", "other"), zip(*rows)):
+        lines.append(f"{name} {statistics.median(values)/1000:.2f}/{sorted(values)[ceil(.95*len(rows))-1]/1000:.2f}")
+    worst = max(range(len(rows)), key=lambda i: rows[i][0])
+    return ("CPU wall ms median/p95 " + "  ".join(lines) +
+            f"  |  Slowest #{worst+1} µs " + " ".join(map(str, rows[worst])))
+
+
+def storm_pass(data, target):
+    """Allow one swap on a window boundary, never a hidden long frame."""
+    return data["passed"] and data["rolling_min"] >= target-1 and data["late"] == 0
+
+
+def run(once, seconds=SECONDS, target=TARGET, timings=False, *, meridian=False, storm=False, scale=100):
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
@@ -267,14 +309,17 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import appearance
     palette = appearance.THEMES[appearance.read()]
-    window = Gtk.Window(title="Rain")
+    meridian = meridian or storm
+    title = "Meridian Storm" if storm else "Meridian" if meridian else "Rain"
+    glyph = "storm" if storm else "meridian" if meridian else "rain"
+    window = Gtk.Window(title=title, role=glyph)
     screen = window.get_screen()
     display = window.get_display()
     monitor = display.get_primary_monitor() or display.get_monitor(0)
     bounds = monitor.get_workarea()
     window.set_default_size(min(1220, bounds.width - 48), min(820, bounds.height - 64))
     window.set_position(Gtk.WindowPosition.CENTER)
-    window.set_icon_name("utilities-system-monitor")
+    window.set_icon_from_file(palette.app_icon(glyph))
     css = Gtk.CssProvider()
     css.load_from_data((appearance.gtk_css(palette) + f"""
         #heading {{ font: bold 17px '{palette.heading}'; }}
@@ -288,15 +333,31 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False):
     window.add(layout)
     bar = Gtk.Box(spacing=16, border_width=14)
     layout.pack_start(bar, False, False, 0)
-    bar.pack_start(Gtk.Label(label="Rain", name="heading"), False, False, 0)
+    bar.pack_start(Gtk.Label(label=title, name="heading"), False, False, 0)
     selector = Gtk.ComboBoxText()
     for rate in RATES:
         selector.append_text(f"{rate} FPS")
     selector.set_active(RATES.index(target))
     selector.get_accessible().set_name("Target frame rate")
     bar.pack_start(selector, False, False, 0)
+    if meridian:
+        scales = Gtk.ComboBoxText()
+        for n in SCALES:
+            scales.append_text(f"{n}%")
+        scales.set_active(SCALES.index(scale))
+        scales.get_accessible().set_name("3D render resolution")
+        scales.set_tooltip_text("3D render scale. 200% shades four pixels for every output pixel.")
+        bar.pack_start(scales, False, False, 0)
     status = Gtk.Label(name="state", xalign=1)
-    bar.pack_start(status, True, True, 0)
+    if meridian and bounds.width < 1160:
+        # The longer result and two selectors must fit at 800×600 without
+        # resizing the render target during a measurement.
+        status.set_xalign(.5)
+        layout.pack_start(status, False, False, 5)
+        bar.set_spacing(7)
+        bar.set_border_width(6)
+    else:
+        bar.pack_start(status, True, True, 0)
     again = Gtk.Button(label="Run again")
     bar.pack_end(again, False, False, 0)
     minute = Gtk.Button(label="Run for 60 s")
@@ -316,6 +377,9 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False):
     result = 2
     pending = False
     samples = []
+    phases = []
+    profile = meridian or timings
+    flush_us = swap_us = 0
     extent = None
     next_update = 0
     deadline = 0
@@ -338,17 +402,22 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False):
             GLib.source_remove(tick_id)
         close_timer()
         tick_id, pending, result = None, False, code
+        if storm and scene is not None:
+            scene.release_weather()
         status.set_name("state" if not code else "warning")
         status.set_text(heading)
         details.set_text(text)
         again.set_sensitive(True)
         minute.set_sensitive(True)
         selector.set_sensitive(True)
+        if meridian:
+            scales.set_sensitive(True)
         print(heading, text, flush=True)
         if once:
             GLib.idle_add(Gtk.main_quit)
 
     def draw_frame():
+        nonlocal flush_us, swap_us
         try:
             if not pending:
                 render(area, None)
@@ -357,7 +426,11 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False):
             if pixel_size(area) != extent:
                 finish(2, "Size changed", "Run again at the new window size.")
                 return
+            if profile:
+                before = time.perf_counter_ns()
             canvas.swap()
+            if profile:
+                swap_us = (time.perf_counter_ns()-before)//1000
             painted(None)
             # The private SDL back buffer can hold the next frame while the
             # clock sleeps. Submit the work now instead of starting the GPU
@@ -366,7 +439,11 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False):
                 scene.prepare(*extent)
                 render(area, None)
                 if pending:
+                    if profile:
+                        before = time.perf_counter_ns()
                     GL.glFlush()
+                    if profile:
+                        flush_us = (time.perf_counter_ns()-before)//1000
         except Exception as error:
             finish(2, "Could not present", type(error).__name__)
 
@@ -404,13 +481,17 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False):
 
     def begin(button=None):
         nonlocal start, first, last, tick_id, extent, next_update, deadline, run_seconds
-        nonlocal target, timer
+        nonlocal target, timer, scale
         if tick_id is not None:
             return
         run_seconds = 60 if button is minute else seconds
         target = RATES[selector.get_active()]
         selector.set_sensitive(False)
         samples.clear()
+        phases.clear()
+        if meridian:
+            scale = SCALES[scales.get_active()]
+            scales.set_sensitive(False)
         start = first = last = extent = None
         if scene is not None:
             scene.prepared = None
@@ -439,9 +520,23 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False):
 
     def render(widget, context):
         nonlocal scene, start, extent, pending
+        if storm and tick_id is None:
+            return True
         try:
             if scene is None:
-                scene = Scene(GL)
+                if storm:
+                    from storm_scene import Storm
+                    scene = Storm(GL, scale)
+                elif meridian:
+                    from meridian import Flythrough
+                    scene = Flythrough(GL, scale)
+                else:
+                    scene = Scene(GL)
+                scene.private = canvas is not None
+            if meridian:
+                scene.scale = scale
+            if storm and start is None:
+                scene.start_weather()
             size = pixel_size(widget)
             now = time.monotonic()
             if start is None:
@@ -452,7 +547,10 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False):
             scene.draw(*size, now - start)
             pending = tick_id is not None
         except Exception as error:
-            finish(2, "Could not draw rain", f"Check Graphics in Settings. {type(error).__name__}")
+            print(str(error)[:500], flush=True)
+            text = ("Storm needs more free memory. Close an application and run again."
+                    if storm and isinstance(error, MemoryError) else f"Check Graphics in Settings. {type(error).__name__}")
+            finish(2, f"Could not draw {title}", text)
         return True
 
     def painted(clock):
@@ -468,9 +566,13 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False):
             first = now
         if last is not None:
             samples.append((now - last) * 1000)
+            if profile:
+                phases.append((*scene.cost, flush_us, swap_us))
         last = now
         duration = now - first
         mode = f"{scene.kind}   ·   {'OpenGL swap' if canvas else 'GTK paint'}   ·   {extent[0]} × {extent[1]}"
+        if meridian:
+            mode += f"   ·   3D {extent[0]*scale//100} × {extent[1]*scale//100}"
         if duration >= run_seconds:
             # Include the final in-flight frame in the measured time.
             try:
@@ -481,12 +583,18 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False):
                 finish(2, "Test interrupted", "Could not finish the last frame.")
                 return
             samples[-1] += (time.monotonic() - now) * 1000
+            if profile:
+                print(phase_report(samples, phases), flush=True)
+            if storm:
+                scene.report_weather(samples)
             data = score(samples, run_seconds, target)
             if timings:
                 # Record chronological durations only after the last frame.
                 print("Frame intervals (us)", *(round(ms * 1000) for ms in samples), flush=True)
-            passed = data["passed"]
-            heading = ("Pass" if passed else "Below target") + "   ·   {fps:.1f} FPS".format(**data)
+            passed = storm_pass(data, target) if storm else data["passed"]
+            heading = "{fps:.1f} FPS   ·   Slowest second {rolling_min}".format(**data)
+            if storm:
+                heading = ("Pass   ·   " if passed else "Miss   ·   ") + heading
             finish(0 if passed else 1, heading, mode + (
                 "   ·   p95 {p95:.1f} ms   ·   p99 {p99:.1f} ms   ·   Worst {worst:.1f} ms"
                 "   ·   {late} of {frames} frames over {limit:g} ms").format(limit=1500 / target, **data))
@@ -494,7 +602,8 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False):
             next_update = now + .5
             status.set_text(f"{len(samples) / duration:.1f} FPS   ·   {ceil(run_seconds-duration)} s left"
                             if samples else "Measuring…")
-            details.set_text(mode + f"   ·   Target {target} FPS   ·   Esc closes the test.")
+            load = "   ·   64 MiB wind   ·   24,576 drops" if storm else ""
+            details.set_text(mode + load + f"   ·   Target {target} FPS   ·   Esc closes the test.")
 
     def visibility(widget, event):
         if event.new_window_state & (Gdk.WindowState.ICONIFIED | Gdk.WindowState.WITHDRAWN):
@@ -537,6 +646,10 @@ if __name__ == "__main__":
     parser.add_argument("--once", action="store_true", help="Print the result and close automatically")
     parser.add_argument("--minute", action="store_true", help="Measure a full minute under load")
     parser.add_argument("--timings", action="store_true", help="Print each measured frame interval in microseconds")
+    scenes = parser.add_mutually_exclusive_group()
+    scenes.add_argument("--meridian", action="store_true", help="Run the Meridian 3D chase")
+    scenes.add_argument("--storm", action="store_true", help="Run Meridian Storm with city reflections and CPU weather")
+    parser.add_argument("--scale", type=int, choices=SCALES, default=100, help="Meridian render scale")
     parser.add_argument("--target", type=int, choices=RATES, default=TARGET, help="Requested FPS for this run")
     args = parser.parse_args()
     import sys
@@ -546,5 +659,12 @@ if __name__ == "__main__":
         os.environ["LIBGL_ALWAYS_SOFTWARE"] = "1"
     # Leave CPU time for input, Xorg and other apps on software displays.
     # The driver ignores this option on hardware. Honor an explicit override.
-    os.environ.setdefault("LP_NUM_THREADS", str(max(1, min(4, (os.cpu_count() or 2) // 2))))
-    raise SystemExit(run(args.once, 60 if args.minute else SECONDS, args.target, args.timings))
+    workers = rendering.rain_threads()
+    if workers == "auto":
+        workers = str(max(1, min(4, (os.cpu_count() or 2) // 2)))
+    os.environ.setdefault("LP_NUM_THREADS", workers)
+    if not (args.meridian or args.storm) and args.scale != 100:
+        parser.error("--scale requires --meridian or --storm")
+    duration = 60 if args.minute else (30 if args.meridian or args.storm else SECONDS)
+    raise SystemExit(run(args.once, duration, args.target, args.timings,
+                         meridian=args.meridian, storm=args.storm, scale=args.scale))

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Local build example. Prints the user’s available memory without logging a visit.
+exec awk '/^MemAvailable:/ { printf "Available memory: %.0f MiB\n", $2/1024 }' /proc/meminfo

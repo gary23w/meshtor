@@ -54,9 +54,9 @@ def displays(query):
     return active
 
 
-def xrandr(*args):
+def xrandr(*args, timeout=3):
     return subprocess.run(["xrandr", *args], capture_output=True, text=True,
-                          env={**os.environ, "LC_ALL": "C"}, timeout=3, check=True).stdout
+                          env={**os.environ, "LC_ALL": "C"}, timeout=timeout, check=True).stdout
 
 
 def query(*, current=False):
@@ -124,6 +124,93 @@ def restore(before):
         return False
 
 
+CUSTOM = re.compile(r"(\d{3,4})x(\d{3,4})_mt(\d{2,3})")
+
+
+def virtual_only(screens):
+    return (set(screens) == {"Virtual-1"} and Path("/sys/module/virtio_gpu").exists()
+            and "nomodeset" not in Path("/proc/cmdline").read_text().split())
+
+
+def logout():
+    """Give VirtIO a standard scanout before X hands the display back to fbcon."""
+    previous = None
+    try:
+        if Path("/sys/module/virtio_gpu").exists():
+            screens = displays(xrandr("--current", timeout=.4))
+            if virtual_only(screens):
+                screen = screens["Virtual-1"]
+                # A high-refresh GL surface can leave the text console blank.
+                # Only use advertised timings. Never save a logout-only mode.
+                mode = next((m for size in ("800x600", "1024x768") for m in screen.modes
+                             if m[0] == size and 59 <= float(m[1]) <= 61), None)
+                if screen.current and mode and screen.current != mode:
+                    previous = screens
+                    xrandr(*arguments(screen, mode), timeout=.6)
+    except ERRORS:
+        # A missing or unresponsive display must never prevent logout.
+        pass
+    try:
+        subprocess.run(["loginctl", "terminate-session", "self"], check=True)
+    except ERRORS:
+        if previous:
+            restore(previous)
+        raise
+
+
+def modeline(width, height, hz):
+    """CVT timings from the same library used by Xorg. Only for virtual outputs."""
+    import ctypes as c
+    if not (640 <= width <= 3840 and width % 8 == 0 and 480 <= height <= 2160 and 50 <= hz <= 240):
+        raise ValueError("Invalid virtual mode")
+
+    class Timing(c.Structure):
+        _fields_ = [("width", c.c_uint32), ("height", c.c_uint32), ("rate", c.c_float),
+                    ("sync", c.c_float), ("clock", c.c_uint64),
+                    *[(k, c.c_uint16) for k in ("hs", "he", "ht", "vs", "ve", "vt")],
+                    ("flags", c.c_int)]
+
+    generate = c.CDLL("libxcvt.so.0").libxcvt_gen_mode_info
+    generate.argtypes = [c.c_int, c.c_int, c.c_float, c.c_bool, c.c_bool]
+    generate.restype = c.POINTER(Timing)
+    result = generate(width, height, hz, False, False)
+    if not result:
+        raise ValueError("No CVT timing")
+    try:
+        t = result.contents
+        # Xorg accepts a kHz clock. Keep the CVT blanking intervals but
+        # avoid the 250 kHz clock quantisation intended for physical CRTs.
+        clock = round(t.ht * t.vt * hz / 1000)
+        if (t.width, t.height) != (width, height) or not 0 < clock < 2_147_483:
+            raise ValueError("Unsupported timing")
+        return [f"{width}x{height}_mt{hz}", f"{clock/1000:.3f}",
+                *map(str, (width, t.hs, t.he, t.ht, height, t.vs, t.ve, t.vt)),
+                "+hsync" if t.flags & 1 else "-hsync", "+vsync" if t.flags & 4 else "-vsync"]
+    finally:
+        c.CDLL(None).free(c.cast(result, c.c_void_p))
+
+
+def register(width, height, hz):
+    screens = query()
+    if not virtual_only(screens):
+        raise ValueError("Requires a single VirtIO output")
+    args = modeline(width, height, hz)
+    available = screens["Virtual-1"].modes
+    mode = next((m for m in available if m[0] == args[0]), None)
+    if mode:
+        return mode
+    if sum(bool(CUSTOM.fullmatch(m[0])) for m in available) >= 16:
+        raise ValueError("Too many modes in this session")
+    xrandr("--newmode", *args)
+    try:
+        xrandr("--addmode", "Virtual-1", args[0])
+    except ERRORS:
+        xrandr("--rmmode", args[0])
+        raise
+    active = query().get("Virtual-1")
+    return next((m for m in active.modes if m[0] == args[0]), None) if active else None
+
+
 def configure(virtio):
     """Called only on normal boots. A valid user choice wins over auto-selection."""
     import rendering
@@ -136,6 +223,9 @@ def configure(virtio):
                 mode = choices[screen.name][0]
                 if mode in ("1280x800_120", "1280x800") and not any(m[0] == mode for m in screen.modes):
                     rendering.add_virtual_mode(xrandr, mode)
+                    before = query()
+                elif match := CUSTOM.fullmatch(mode):
+                    register(*map(int, match.groups()))
                     before = query()
             if all(name in before and before[name].current and mode in before[name].modes
                    for name, mode in choices.items()):
@@ -182,6 +272,9 @@ def trial(name, mode, confirm=confirmation):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--logout"]:
+        logout()
+        raise SystemExit(0)
     if len(sys.argv) != 4 or "nomodeset" in Path("/proc/cmdline").read_text().split():
         raise SystemExit(2)
     try:

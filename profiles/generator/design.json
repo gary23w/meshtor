@@ -1,0 +1,10 @@
+{
+  "version": 1, "name": "Proof sheet",
+  "looks": {"web": "print1-430110-135780"},
+  "plugins": {
+    "challenge": {
+      "title": "Blue proof", "prompt": "Print the proof sheet on Mist paper.",
+      "art": {"asset": "proof.lua"}, "rule": 0, "choice": 4
+    }
+  }
+}

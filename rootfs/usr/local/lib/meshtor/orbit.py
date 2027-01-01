@@ -96,6 +96,14 @@ class Orbit:
 
 
 if __name__ == "__main__":
-    root = tk.Tk()
+    root = tk.Tk(className="MeshOrbit")
+    # Studio also copies this file as a standalone example. Only the installed
+    # game has access to the desktop palette and generated icon set.
+    if __file__ == "/usr/local/lib/meshtor/orbit.py":
+        import sys
+        sys.path.insert(0, "/usr/local/lib/meshtor")
+        import appearance
+        icon = appearance.THEMES[appearance.read()].app_icon("orbit")
+        root.iconphoto(True, tk.PhotoImage(master=root, file=icon))
     Orbit(root)
     root.mainloop()

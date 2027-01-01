@@ -5,6 +5,10 @@ uses XTest for real host input and polls the host framebuffer. No network,
 guest clipboard, credentials or persistent profile are involved. Add --rain
 to sample visible motion, then type in a terminal over the same scene.
 Use --rain-minute for a second, minute-long run with 42 seconds of typing.
+The signed harness test types in Terminal for 56 seconds unless using --mixed.
+Use --garrett-chat for unsent strokes in the Chat composer with the same load.
+Use --meridian-chat instead when harness_load.py is running --meridian.
+Use --storm-chat with harness_load.py --storm to label the heavier flight.
 Use --harness after harness_load.py has reported HARNESS READY.
 Use --signed-harness for the official Garrett build, which pauses its
 own animation when unfocused. Use --mixed for 32 seconds of typing,
@@ -44,6 +48,8 @@ def run():
             sys.argv[1:] not in (["--disposable"], ["--disposable", "--rain"], ["--disposable", "--rain-minute"],
                                  ["--disposable", "--apps"], ["--disposable", "--web"], ["--disposable", "--harness"],
                                  ["--disposable", "--signed-harness"], ["--disposable", "--mixed"],
+                                 ["--disposable", "--garrett-chat"], ["--disposable", "--meridian-chat"],
+                                 ["--disposable", "--storm-chat"],
                                  ["--disposable", "--garrett-rain"], ["--disposable", "--garrett-work"],
                                  ["--disposable", "--settings"]) or
             not re.fullmatch(r"/run/meshtor-pair\.[a-zA-Z0-9]{8}/display", str(Path.cwd())) or
@@ -84,6 +90,11 @@ def run():
     def click():
         for v in (1, 0):
             button(d, 1, v, 0)
+            # In the heavy flight, separate the setup press and release so
+            # a busy guest can see both. Timed keystrokes remain unchanged.
+            if v and sys.argv[-1] == "--storm-chat":
+                flush(d)
+                time.sleep(.105)
         flush(d)
 
     def pixels(a, b, w, h):
@@ -129,22 +140,22 @@ def run():
             time.sleep(.35)
 
         try:
-            tap(200, 424)
-            tap(445, 273)
-            current = (345, 290, 230, 26)
-            selection = (991, 321, 95, 23)
+            tap(70, 490)
+            tap(228, 355)
+            current = (185, 367, 230, 24)
+            selection = (716, 403, 78, 22)
             before = pixels(*current)
             initial = pixels(*selection)
             if len(set(before)) < 10 or len(set(initial)) < 10:
                 raise RuntimeError("Display settings did not open")
             tabs, menus = [], []
             for i in range(10):
-                for xx in (812, 1020, 611):
-                    move(xx, 147)
-                    tabs.append(measure((340, 200, 480, 95), click))
+                for xx in (555, 730, 413):
+                    move(xx, 257)
+                    tabs.append(measure((185, 296, 470, 95), click))
                     time.sleep(.10)
-                move(1095, 333)
-                menus.append(measure((997, 400, 98, 225), click))
+                move(796, 415)
+                menus.append(measure((187, 450, 240, 80), click))
                 time.sleep(.08)
                 key("End")
                 time.sleep(.08)
@@ -153,7 +164,7 @@ def run():
                     time.sleep(.06)
                 key("Return")
                 time.sleep(.15)
-                move(870, 330)
+                move(435, 417)
                 if pixels(*current) != before or pixels(*selection) == initial:
                     raise RuntimeError("Display changed or selection failed before Apply")
             summary("Settings tabs", tabs)
@@ -178,19 +189,21 @@ def run():
         # The sampled QEMU region excludes the terminal and pointer and is
         # independent of guest swap or paint measurements.
         time.sleep(2.5)
-        harness = sys.argv[-1] in ("--harness", "--signed-harness", "--mixed")
+        composer = sys.argv[-1] in ("--garrett-chat", "--meridian-chat", "--storm-chat")
+        harness = composer or sys.argv[-1] in ("--harness", "--signed-harness", "--mixed")
         if not harness:
             move(157, 151)
             click()
             time.sleep(.45)
 
-        def motion_sample(name, seconds, terminal=None, rect=(1120, 300, 104, 96), second=None):
+        def motion_sample(name, seconds, terminal=None, rect=(1120, 300, 104, 96), second=None,
+                          has_letter=None):
             last_pixels = pixels(*rect)
             other = pixels(*second) if second else None
             # A VM host may be slewing its clock. Observe the same frames
             # with an independent time base without changing key deadlines.
             raw_clock = getattr(time, "CLOCK_MONOTONIC_RAW", None)
-            raw_times = []
+            raw_times, sent_raw = [], []
             if raw_clock is not None:
                 raw_start = raw_previous = time.clock_gettime(raw_clock)
             start = previous = next_key = time.perf_counter()
@@ -204,7 +217,12 @@ def run():
                     if waiting is not None:
                         responses.append(-1)
                     waiting = pixels(*terminal)
+                    # A previous key may still be in flight. Never accept a
+                    # glyph already on screen as a response to the next key.
+                    armed = has_letter is None or has_letter(waiting, count % 2)
                     sent = time.perf_counter()
+                    if raw_clock is not None:
+                        sent_raw.append(round(time.clock_gettime(raw_clock) * 1e6))
                     key("w" if count % 2 == 0 else "BackSpace")
                     count += 1
                     next_key = sent + .125
@@ -225,13 +243,21 @@ def run():
                         prior, other = now, patch
                 if waiting is not None:
                     changed = pixels(*terminal)
-                    if changed != waiting and sum(a != b for a, b in zip(waiting, changed)) > 120:
-                        responses.append(round((time.perf_counter() - sent) * 1000, 1))
+                    if has_letter and not armed:
+                        armed = has_letter(changed, (count - 1) % 2)
+                    elif (has_letter(changed, count % 2) if has_letter else
+                          changed != waiting and sum(a != b for a, b in zip(waiting, changed)) > 120):
+                        latency = time.perf_counter() - sent
+                        responses.append(round(latency * 1000, 1) if latency <= .125 else -1)
                         waiting = None
                 time.sleep(.002)
             elapsed = time.perf_counter() - start
             if raw_clock is not None:
                 raw_end = time.clock_gettime(raw_clock)
+                if terminal:
+                    # Save raw timestamps after measuring, never input contents.
+                    print("SAMPLES", round(raw_start * 1e6), *(round(t * 1000) for t in raw_times))
+                    print("INPUT", *sent_raw)
                 raw_elapsed = raw_end - raw_start
                 print(name, "CLOCK_MONOTONIC_RAW updates/s", round(len(raw_times) / raw_elapsed, 1),
                       "worst gap ms", round(max(max(raw_times, default=0), (raw_end - raw_previous) * 1000), 1),
@@ -247,9 +273,9 @@ def run():
             if terminal:
                 if waiting is not None:
                     responses.append(-1)
-                summary("terminal under load", responses)
+                summary("Garrett under load" if composer else "terminal under load", responses)
                 if not responses or -1 in responses:
-                    raise RuntimeError("Incomplete terminal response")
+                    raise RuntimeError("Incomplete typing response")
             if second and not gaps and sys.argv[-1] == "--harness":
                 raise RuntimeError("No visible Garrett updates")
             if not times:
@@ -263,11 +289,50 @@ def run():
 
             try:
                 check_desktop()
+                if composer:
+                    # Offline 0.6.8 Loom desktop. Do not send messages. Locate
+                    # actual glyph strokes, excluding the blinking caret.
+                    # A click on the inactive client can just raise the window.
+                    move(804, 18)
+                    click()
+                    # A cold WebKit view can still be mounting its first tab.
+                    # Re-select the same tab before calibrating, never during
+                    # scoring. A missing glyph still fails the measurement.
+                    time.sleep(.9)
+                    move(481, 54)
+                    click()
+                    time.sleep(.42)
+                    move(481, 54)
+                    click()
+                    time.sleep(.38)
+                    move(728, 612)
+                    click()
+                    move(135, 702)
+                    field = (618, 593, 70, 28)
+                    def mask(raw):
+                        return {i for i, r in enumerate(raw[2::4]) if r > 110}
+                    def press_and_read(symbol):
+                        key(symbol)
+                        time.sleep(.22)
+                        return mask(pixels(*field))
+                    base = press_and_read("m")
+                    glyphs = press_and_read("w")
+                    strokes = glyphs - base - press_and_read("BackSpace")
+                    if len(strokes) < 9 or len({i % field[2] for i in strokes}) < 4:
+                        raise RuntimeError("No verified Chat composer letter")
+                    def has_letter(raw, wanted):
+                        fraction = len(mask(raw) & strokes) / len(strokes)
+                        return fraction > .75 if wanted else fraction < .25
+                    scene = {"--storm-chat": "Meridian Storm", "--meridian-chat": "Meridian"}.get(sys.argv[-1], "Rain")
+                    motion_sample(scene + " beside Garrett", 53, field, (98, 255, 90, 120),
+                                  has_letter=has_letter)
+                    check_desktop()
+                    return
                 move(122, 702)
                 key("m")
                 time.sleep(.2)
                 # The load terminal runs cat, so the echo starts at column one.
-                motion_sample("Rain beside Garrett", 32 if "--mixed" in sys.argv else 42, (640, 325, 116, 70),
+                motion_sample("Rain beside Garrett", 32 if "--mixed" in sys.argv else 56, (640, 325, 116, 70),
                               (98, 255, 90, 120), (398, 131, 85, 87))
                 check_desktop()
             finally:

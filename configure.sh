@@ -44,6 +44,8 @@ with tempfile.TemporaryDirectory() as folder:
 PY
 python3 -I -B -c 'import ctypes, cairo, OpenGL.GL, gi; ctypes.CDLL("libSDL2-2.0.so.0"); gi.require_version("Gtk", "3.0"); from gi.repository import Gtk; assert Gtk.GLArea'
 test -x /usr/local/bin/rain
+# Verify the host-built weather library against the actual live userspace.
+python3 -IB -c 'import ctypes; assert ctypes.CDLL("/usr/local/lib/meshtor/storm.so").storm_sample'
 for tool in xrandr wpctl pw-dump pw-play pavucontrol; do command -v "$tool" >/dev/null; done
 test -s /usr/share/sounds/freedesktop/stereo/audio-test-signal.oga
 chmod 700 /usr/local/lib/meshtor/owner /usr/local/lib/meshtor/install-pack
@@ -95,4 +97,13 @@ cp -a /usr/share/themes/MeshTor /usr/share/themes/MeshTorEmber
 cp -a /usr/share/themes/MeshTor /usr/share/themes/MeshTorGarrett
 /usr/bin/python3 -I -B /usr/local/lib/meshtor/layout.py
 gtk-update-icon-cache -f -t /usr/share/icons/hicolor
+# SquashFS stores seconds. Fontconfig records nanoseconds as well, so a
+# cache built against the staging tree otherwise fails on first use. Match
+# the packaged directory times before generating the cache, leaving the
+# fonts and their discovery rules untouched.
+for dir in /usr/{share,local/share}/fonts{,/*,/*/*}; do
+    if [[ -d "$dir" && ! -L "$dir" ]]; then
+        touch -m -d "@$(stat -c %Y "$dir")" "$dir"
+    fi
+done
 fc-cache -f >/dev/null

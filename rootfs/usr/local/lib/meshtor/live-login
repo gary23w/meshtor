@@ -4,7 +4,11 @@
 set -eu
 test "$1" = tty1
 test ! -e /etc/meshtor-installed
-if grep -qw 'meshtor[.]login' /proc/cmdline; then
-    exec /sbin/agetty --noclear "$1" linux
+# Only the first desktop may use autologin. This root-owned marker survives
+# getty restarts, including a logout or an X session ending unexpectedly.
+if grep -qw 'meshtor[.]login' /proc/cmdline || ! mkdir -m 700 /run/meshtor-first-login 2>/dev/null; then
+    # Clear the console left by X before displaying the live login prompt.
+    printf '\033c\033[3J\033[2J\033[H' >/dev/tty1 || :
+    exec /sbin/agetty "$1" linux
 fi
 exec /sbin/agetty --autologin user --noclear "$1" linux

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "name": "Harbour Post",
+  "looks": {
+    "web": "print1-030110-aa381b",
+    "mail": "print1-400110-135780",
+    "chat": "print1-132111-ffc270",
+    "tools": "print1-131110-90d6cd"
+  },
+  "desktop": {
+    "code": "print1-100110-ffc270",
+    "wall": "plate", "edge": "bottom", "clock": "24", "title": "left",
+    "pins": ["web", "chat", "mail", "files", "terminal"],
+    "home": ["web", "chat", "friends", "files", "tools", "games"]
+  },
+  "front": {
+    "template": "gazette", "navigation": "links",
+    "order": ["club", "pages", "directory", "publicPages", "library", "reading", "bundle"],
+    "hide": [], "links": [], "feature": "",
+    "emblem": {"asset": "pennant.art"}, "banner": {"asset": "harbour.art"}
+  },
+  "plugins": {
+    "challenge": {
+      "title": "First ferry", "prompt": "Give the morning crossing a stamp. Set the illustration to Breakwater.",
+      "art": {"asset": "ferry.art"}, "rule": 1, "choice": 0
+    },
+    "stamps": {
+      "mail": ["Night mail", "Use Midnight paper for your correspondence.", "✉", 0, 1],
+      "chat": ["Ship’s log", "Set Chat in Mono.", "⚓", 2, 2],
+      "remix": ["Signal flag", "Edit an imported print and save it for an app.", "⚑", null, null]
+    }
+  }
+}

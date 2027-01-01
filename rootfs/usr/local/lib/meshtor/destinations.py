@@ -7,6 +7,7 @@ import socket
 from urllib.parse import urlsplit
 
 HOME = "http://127.0.0.1:9173/"
+AHMIA = ("http", "juhanurmihxlp77nkq76byazcldy2hlmovfu2epvl5ankdibsot4csyd.onion")
 
 
 def portal_address(uri):
@@ -93,7 +94,7 @@ def verification_frame(uri, *, temporary=False):
         return False
 
 
-def site_policy(scripts, reading=False, third_party=True, *, account=None):
+def site_policy(scripts, reading=False, third_party=True, *, account=None, origin=None):
     # Garrett's private forms and QR code need no third-party widget or page scripts.
     if account is not None and (account not in (GARRETT, DASH) or scripts != (account == DASH)
                                 or third_party or reading):
@@ -120,11 +121,17 @@ def site_policy(scripts, reading=False, third_party=True, *, account=None):
     connect = sources if scripts else "'none'"
     if account == DASH:
         connect += " https://api.cloudflare.com"
+    # The publisher supplies its origin check as an embedded CSS link. Scope
+    # the stylesheet allowance to those exact origins in ordinary site views.
+    # Leave other sites, script sources, text mode and account windows alone.
+    styles = ""
+    if account is None and origin in (AHMIA, ("https", "ahmia.fi")):
+        styles = f"style-src-elem {sources} 'unsafe-inline' data:; "
     return (
         f"default-src 'none'; base-uri 'self'; form-action {forms}; "
         f"frame-src {frames}; worker-src 'none'; object-src 'none'; font-src 'none'; "
         f"img-src {sources} data:; style-src {sources} 'unsafe-inline'; "
-        f"script-src {script}; media-src {media}; connect-src {connect}"
+        f"{styles}script-src {script}; media-src {media}; connect-src {connect}"
     )
 
 

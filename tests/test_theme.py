@@ -82,17 +82,23 @@ class Desktop(unittest.TestCase):
                 check_png(mark, 128)
                 check_png(root / theme.app_icon("agent-garrett").lstrip("/"), 128)
                 variants.add(mark.read_bytes())
-                for name in ("web", "mail", "chat", "games", "friends", "files", "tools", "editor", "terminal"):
+                for name in identity.GLYPHS:
                     check_png(root / theme.app_icon(name).lstrip("/"), 64)
             self.assertEqual(len(variants), len(appearance.THEMES))
 
-    def test_published_onion_addresses(self):
+    def test_published_library_addresses(self):
         data = json.loads((portal.STATIC / "sites.json").read_text())
         self.assertGreaterEqual(len(data), 15)
         self.assertEqual(len({s["url"] for s in data}), len(data))
         for site in data:
             with self.subTest(name=site["name"]):
                 self.assertRegex(site["source"], r"^https://[a-z0-9.-]+(/.*)?$")
+                if site["name"] == "Hacker News":
+                    self.assertEqual(site["category"], "News")
+                    self.assertEqual(site["url"], "https://news.ycombinator.com/")
+                    self.assertEqual(site["source"], site["url"])
+                    self.assertIn("HTTPS over Tor", site["description"])
+                    continue
                 self.assertRegex(site["url"], r"^https?://(www\.)?[a-z2-7]{56}\.onion/[a-z0-9/.-]*$")
                 host = urlsplit(site["url"]).hostname.split(".")[-2]
                 raw = base64.b32decode(host.upper())
@@ -148,7 +154,7 @@ class Desktop(unittest.TestCase):
         self.assertNotRegex(page, r'(?:src|href)="(?:https?:)?//')
         self.assertNotIn("preview.js",page)
         self.assertEqual(portal.FILES["/mark.png"], ("mark.png", "image/png"))
-        self.assertIn('src="/mark.png"', page)
+        self.assertIn(f'd="{identity.GLYPHS["web"]}"', page)
         self.assertIn('href="/mark.png"', page)
         self.assertNotIn("mtlab=", (ROOT / "grub.cfg").read_text())
         self.assertNotIn("vm_probe", (ROOT / "assemble.sh").read_text())

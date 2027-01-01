@@ -8,11 +8,13 @@ MeshTor OS is brought to you by the [Fuck Data Brokers community](https://agent.
 
 **Boot a USB drive and host your own Internet.** MeshTor OS is a Linux desktop that connects people peer to peer over Tor. Open **Web → Create Internet**, name your network and send a friend an invitation. They can open your signed front page, read a sensor at `garden.mesh` or get files from you. You need no MeshTor account, rented server, public domain or router setup.
 
-**[Download MeshTor OS 0.6.9 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.6.9/meshtor-os-0.6.9-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.6.9) · [Tour the desktop](docs/desktop.md)
+**[Download MeshTor OS 0.7.0 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.7.0/meshtor-os-0.7.0-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.7.0) · [Tour the desktop](docs/desktop.md)
 
 [![Loom’s Start panel with Garrett, quick launch and network status in a live MeshTor OS VM](docs/loom-start.png)](docs/desktop.md)
 
-**New in 0.6.9** · Press **Super+G** to connect Agent Garrett with a private key. The sign-in window works without page scripts. If Tor drops, hosted requests stay offline. [See the walkthrough](docs/desktop.md#open-agent-garrett) · [Release notes](docs/release-0.6.9.md)
+**New in 0.7.0** · Open **Web** for the restored globe and Hacker News shortcut. Create a print in [Studio](docs/studio.md), try [Private startup](docs/installation.md#first-boot), or play [Meridian Rush, Vesper Patrol and Luanti](docs/arcade.md). Log out beside the clock.
+
+Press **Super+G** to connect Agent Garrett with a private key. The sign-in window works without page scripts. If Tor drops, hosted requests stay offline. [See the walkthrough](docs/desktop.md#open-agent-garrett) · [Release notes](docs/release-0.7.0.md)
 
 ## How the peers meet
 
@@ -48,9 +50,9 @@ Switch themes under **Start → Settings** and watch the open desk change with t
 | --- | --- |
 | [![Agent Garrett in monochrome](docs/garrett-theme.png)](docs/garrett-theme.png) | [![Amber highlights in 0rcus](docs/orcus-theme.png)](docs/orcus-theme.png) |
 
-| [Browse 22 onion sites](docs/desktop.md#browse-onion-sites) | [Create an email address](docs/desktop.md#mail) |
+| [Browse 23 sites over Tor](docs/desktop.md#browse-onion-sites) | [Create an email address](docs/desktop.md#mail) |
 | --- | --- |
-| [![Web with BBC News, Ahmia and SecureDrop](docs/loom-web.png)](docs/desktop.md#browse-onion-sites) | [![Mail with temporary and two-way inbox options](docs/loom-mail.png)](docs/desktop.md#mail) |
+| [![Web with the globe, BBC News, Hacker News and Ahmia](docs/loom-web.png)](docs/desktop.md#browse-onion-sites) | [![Mail with temporary and two-way inbox options](docs/loom-mail.png)](docs/desktop.md#mail) |
 
 [Start a private room](docs/networks.md#create-a-private-room-for-friends-or-family) · [Publish a page](docs/global-pages.md) · [Change the desktop theme](docs/desktop.md#choose-an-appearance) · [Build the ISO](docs/build.md)
 

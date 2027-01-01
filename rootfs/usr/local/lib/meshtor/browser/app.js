@@ -40,6 +40,7 @@ function tag(name, content, cls) {
   return el;
 }
 function warn(message) {
+  $("notice").removeAttribute("data-success");
   $("notice").textContent = message;
   $("notice").hidden = !message;
 }
@@ -139,6 +140,8 @@ function showSite(site) {
   chosen = site;
   selectedGeneration = state.generation;
   $("publisher").textContent = site.name;
+  $("siteType").textContent = /^https?:\/\/[^/]+\.onion\//.test(site.url)
+    ? "Onion address" : "Public HTTPS site over Tor";
   $("full").textContent = site.url;
   $("source").textContent = site.edition ? site.source : "Address published at " + site.source;
   $("destination").showModal();
@@ -176,7 +179,9 @@ async function loadSites() {
   const response = await fetch("/sites.json",{cache:"no-store", credentials:"omit"});
   if (!response.ok) throw new Error("Local library unavailable.");
   catalogue = (await response.json()).filter(site =>
-    /^https?:\/\/(www\.)?[a-z2-7]{56}\.onion\/[a-z0-9/.-]*$/.test(site.url) && Object.hasOwn(icons,site.category));
+    Object.hasOwn(icons,site.category) &&
+    (/^https?:\/\/(www\.)?[a-z2-7]{56}\.onion\/[a-z0-9/.-]*$/.test(site.url) ||
+     (site.url === "https://news.ycombinator.com/" && site.name === "Hacker News" && site.category === "News")));
   for (const site of catalogue) {
     site.keywords = [site.name,site.description,site.category,site.url].map(part => part.toLowerCase());
   }
@@ -342,6 +347,7 @@ function render() {
   $("title").textContent = page?.label || heading;
   document.body.toggleAttribute("data-long",$("title").textContent.length > 11);
   $("intro").textContent = page ? page.body : s.doc?.intro ?? "This Internet is waiting for a signed front page. Keep the host online and check the invitation. Tor connections can take several minutes.";
+  press.render(s, !!page);
   if (document.activeElement !== $("location")) $("location").value = current;
   const tools = $("tools"), pages = $("pages");
   tools.replaceChildren();
@@ -351,6 +357,8 @@ function render() {
     if (page) tools.append(button("Edit page",() => editPage(current)));
     else tools.append(button("Edit front page",editFront),button("Invite",invite));
   }
+  if (!page && s.owner && (s.stacks?.items.length || s.offered))
+    tools.append(button(s.offered ? "Shared design" : "Share design",shareDesign));
   if (!base) tools.append(button("Leave",() => change("switch",{id:"global"})));
   renderCopy(!base && !offline && !page);
   renderCollection(!base && !offline && !page);
@@ -360,6 +368,13 @@ function render() {
     if (!Object.keys(s.doc.pages).length) pages.append(row("No device pages yet",
       s.owner ? "Add a named page to publish text or a sensor reading." : "Only the owner can publish pages."));
     for (const [name,data] of Object.entries(s.doc.pages)) {
+      if (name === "design.mesh" && s.offered) {
+        const design = s.stacks.items.find(item => item.id === s.offered);
+        const status = s.owner ? "Shared with visitors" : s.designNote || "Downloading design…";
+        pages.append(row(design?.name || "Design stack", status,
+          button(s.owner ? "Change" : "Settings",s.owner ? shareDesign : preferences)));
+        continue;
+      }
       pages.append(row(data.label,name,button("Open",() => openPage(name))));
     }
   }
@@ -379,6 +394,7 @@ function render() {
     s.mode === "private" ? "This boot has no Global directory." :
     "Listings can travel through several peers. Verify the owner ID before joining.") :
     "Owner ID  " + s.active + (s.owner ? "  ·  Hosting stops when you leave. Closing this tab keeps it running." : ""));
+  workshop.render(s,!!page);
 }
 async function refresh() {
   const id = ++serial;
@@ -392,10 +408,16 @@ async function refresh() {
     renderBoard(fresh.board);
     return;
   }
+  if (state && state.stacks?.active !== fresh.stacks?.active) {
+    $("postcard").close();
+    $("studio").close();
+  }
   if (fresh.generation !== state?.generation || !state?.doc || last === "") {
     if (state && fresh.generation !== state.generation) {
       window.scrollTo(0,0);
       $("popup").close();
+      $("postcard").close();
+      $("studio").close();
       $("filter").value = "";
       category = "All";
       expanded = false;
@@ -460,10 +482,72 @@ function remember() {
   if (state.storage) field("Save access keys on this encrypted installation","save","checkbox");
   else note("Session only. Hosting continues after you close the browser. Leave to stop hosting. Unsaved owner keys are lost at shutdown.");
 }
+function designPicker(sharing) {
+  const menu = state.stacks;
+  const selected = sharing ? state.offered : menu.active;
+  const picker = field(sharing ? "Design to share" : "Design stack",sharing ? "design" : "",[]);
+  picker.id = sharing ? "shareDesign" : "designStack";
+  if (!sharing) picker.removeAttribute("name");
+  picker.append(new Option(sharing ? "None" : "My settings",""));
+  for (const item of menu.items) {
+    const source = item.installed ? "built in" : "downloaded";
+    picker.append(new Option(item.name+" · "+source+" · "+item.id.slice(0,8),item.id,false,item.id===selected));
+  }
+  if (sharing) {
+    note("Visitors download a copy automatically. Share the original design and artwork only. Your edits, messages and stamps stay private.");
+    return;
+  }
+  const detail = tag("p");
+  const remove = button("Manage downloads",() => {
+    const downloads = state.stacks.items.filter(x=>!x.installed);
+    modal("Downloaded designs","Remove download",async d => {
+      await change("forget-stack",{id:d.id,previous:state.stacks.active},editGeneration);
+    });
+    const choice = field("Choose a design","id",[]);
+    for (const item of downloads)
+      choice.append(new Option(item.name+" · "+item.id.slice(0,8),item.id));
+    note("Switch away from a design and stop sharing it before removing it. Your own edits stay on this device.");
+  },"link");
+  remove.hidden = !menu.items.some(item=>!item.installed);
+  function describe() {
+    const item = state.stacks.items.find(x=>x.id===picker.value);
+    const labels = {web:"Web",chat:"Chat",mail:"Mail",tools:"Games & Tools",desktop:"desktop",front:"front page",
+      challenge:"print challenge",gallery:"gallery",stamps:"stamp book"};
+    detail.textContent = item ? "Includes "+item.parts.map(k=>labels[k]).join(", ")+". Reopen apps to see changes." :
+      "Use your own prints and desktop. Switching keeps each design’s edits separate.";
+  }
+  picker.onchange = async () => {
+    const previous = state.stacks.active;
+    picker.disabled = remove.disabled = true;
+    $("error").textContent = "";
+    try {
+      await api("select-stack",{id:picker.value,previous},editGeneration);
+      await refresh();
+    } catch (err) {
+      picker.value = previous;
+      $("error").textContent = err.message;
+    } finally {
+      picker.disabled = remove.disabled = false;
+      describe();
+    }
+  };
+  describe();
+  $("fields").append(detail,remove);
+}
+function shareDesign() {
+  const version = state.doc.version;
+  modal("Shared design","Publish choice",d => {
+    if (d.design === state.offered) return $("popup").close();
+    return change("share-stack",{design:d.design,version},editGeneration);
+  });
+  designPicker(true);
+  note("Uses one page named design.mesh. Choosing None stops sharing. Visitors keep their copies.");
+}
 function create() {
   modal("Create Internet","Create & open",d => change("create",d,editGeneration));
   field("Internet name","title").required = true;
   field("Page accent","color",colors,"amber");
+  if (state.stacks?.items.length) designPicker(true);
   field("Passphrase · optional, 14+ characters","password","password","",256).minLength = 14;
   field("Repeat passphrase","confirmation","password","",256);
   listing(false);
@@ -477,6 +561,7 @@ function join(item) {
   if (state.mode === "offline") field("Host's local IPv4 address","address","text","",15).required = true;
   if (!item || item.locked) field(item ? "Passphrase" : "Passphrase if required","password","password","",256).required = !!item;
   note("Verify the invitation with its owner. Opening this Internet stops hosting your current one. External web access starts off.");
+  note("The owner’s design, up to 8 KiB, is saved in Settings. You choose when to use it.");
   remember();
 }
 function editFront() {
@@ -503,6 +588,7 @@ function editPage(name) {
 function preferences() {
   const s = state;
   modal("Personal settings","Apply settings",d => change("preferences",d,editGeneration));
+  if (s.stacks?.items.length) designPicker(false);
   // Leave this control unnamed so it never travels with network preferences.
   const label = tag("label","Desktop theme");
   const picker = tag("select");
@@ -604,12 +690,26 @@ $("settings").onclick = () => state && preferences();
 $("about").onclick = () => state && about();
 let timer, polling = false;
 const started = performance.now();
+async function pollStatus() {
+  // A site has its own isolated WebKit context. While Internets is hidden,
+  // check access and appearance without fetching the directory or reader.
+  if (document.hidden && state && window.webkit?.messageHandlers?.mesh) {
+    const id = serial;
+    const gate = await api("browser-gate", {appearance:true});
+    if (id !== serial || busy) return;
+    if (document.hidden && gate.generation === state.generation &&
+        gate.web === !!allowed() && gate.waiting === !!canWait() &&
+        gate.theme === state.theme && gate.revision === state.revision &&
+        gate.design === state.stacks?.active && gate.access?.every((v,i) => v === state.access[i])) return;
+  }
+  await refresh();
+}
 async function poll() {
   if (polling) return;
   clearTimeout(timer);
   polling = true;
   if (!busy) {
-    try { await refresh(); }
+    try { await pollStatus(); }
     catch (err) {
       if (state) {
         state.board = state.edition = state.collection = null;

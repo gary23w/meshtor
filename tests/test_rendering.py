@@ -16,6 +16,48 @@ import vm_clipboard
 
 
 class Rendering(unittest.TestCase):
+    @patch("live_pair.subprocess.run")
+    def test_wsl_egl_requires_exact_hardware_match(self, run):
+        env = {"GALLIUM_DRIVER": "d3d12", "DISPLAY": ":0"}
+        probe = b"direct rendering: yes\naccelerated: yes\nopengl renderer string: "
+        for gpu in (b"Adapter A", b"Other Integrated Graphics"):
+            name = b"D3D12 (" + gpu + b")"
+            run.return_value = subprocess.CompletedProcess([], 0, stdout=name + b"\n")
+            with patch("sys.stdout"):
+                candidate = live_pair.bridge_environment(env, probe + name.lower())
+            self.assertEqual(candidate["GALLIUM_DRIVER"], "d3d12")
+            self.assertEqual(candidate["LIBGL_ALWAYS_SOFTWARE"], "1")
+            self.assertEqual(run.call_args.kwargs["env"], candidate)
+            self.assertNotIn("LIBGL_ALWAYS_SOFTWARE", env)
+        for result in (b"llvmpipe", b"D3D12 (Other GPU)", b"", b"unexpected\n" + name):
+            run.return_value = subprocess.CompletedProcess([], 0, stdout=result)
+            self.assertIs(live_pair.bridge_environment(env, probe + name), env)
+        run.side_effect = subprocess.TimeoutExpired("egl_check", 4)
+        self.assertIs(live_pair.bridge_environment(env, probe + name), env)
+        run.reset_mock()
+        for other in (None, b"", probe + b"native", probe + b"D3D12 (Microsoft Basic Render Driver)",
+                      probe + b"D3D12 (llvmpipe)", probe.replace(b"yes", b"no") + name):
+            self.assertIs(live_pair.bridge_environment(env, other), env)
+        manual = dict(env, LIBGL_ALWAYS_SOFTWARE="0")
+        self.assertIs(live_pair.bridge_environment(manual, probe + name), manual)
+        run.assert_not_called()
+
+    @patch.dict(os.environ, {"DISPLAY": ":2"}, clear=True)
+    @patch("rendering.os.access", return_value=False)
+    @patch("rendering.subprocess.run")
+    def test_xorg_can_supply_a_render_descriptor(self, run, access):
+        info = b"direct rendering: Yes\nAccelerated: yes\nOpenGL renderer string: "
+        for name, active in ((b"virgl (device)", True), (b"hardware", True),
+                             (b"llvmpipe", False), (b"virgl (Microsoft Basic Render Driver)", False)):
+            run.return_value = subprocess.CompletedProcess([], 0, stdout=info + name)
+            self.assertEqual(rendering.session_gl(), (active, name.decode()))
+        run.reset_mock()
+        with patch.dict(os.environ, {"MESHTOR_SOFTWARE_RENDERING": "1"}):
+            self.assertEqual(rendering.session_gl(), (False, None))
+        with patch.dict(os.environ, {"DISPLAY": "remote:2"}):
+            self.assertEqual(rendering.session_gl(), (False, None))
+        run.assert_not_called()
+
     @unittest.skipUnless(hasattr(os, "posix_fadvise"), "Linux VM staging")
     def test_staging_releases_only_private_media_and_keeps_last_partial_block(self):
         with tempfile.TemporaryDirectory() as tmp:

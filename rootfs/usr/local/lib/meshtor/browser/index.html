@@ -8,17 +8,25 @@
 <link rel="icon" href="/mark.png">
 <link rel="stylesheet" href="/theme.css">
 <link rel="stylesheet" href="/bulletins.css">
+<link rel="stylesheet" href="/studio.css">
+<link rel="stylesheet" href="/workshop.css">
 <script defer src="/bulletins.js"></script>
 <script defer src="/collection.js"></script>
+<script defer src="/studio.js"></script>
+<script defer src="/workshop.js"></script>
 <script defer src="/app.js"></script>
 </head>
 <body>
 <header>
   <div class="wrap bar">
-    <button id="home" aria-label="Front page"><img width="29" height="29" src="/mark.png" alt="">Internets</button>
+    <button id="home" aria-label="Front page">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M3 12h18 M12 3c-5 4-5 14 0 18 5-4 5-14 0-18Z"/></svg>
+      Internets
+    </button>
     <nav aria-label="Shortcuts">
       <a id="toSites" href="#library">Onion library</a>
       <a id="toPeers" href="#directory">Discover</a>
+      <button id="openStudio" aria-haspopup="dialog">Studio</button>
       <button id="about">Privacy</button>
     </nav>
     <button id="settings" title="Personal settings" aria-label="Personal settings"><svg viewBox="0 0 24 24"><path d="M3 7h8m6 0h4M3 17h3m6 0h9"/><circle cx="14" cy="7" r="3"/><circle cx="9" cy="17" r="3"/></svg></button>
@@ -28,10 +36,14 @@
   <div id="notice" role="status" hidden></div>
   <section id="network" aria-labelledby="title">
     <div class="wrap stage">
+      <img id="frontPrint" alt="" hidden>
+      <div id="handBanner" hidden></div>
       <div class="copy">
+        <div id="houseMark" hidden></div>
         <div class="eyebrow" id="kind"></div>
         <h1 id="title">Internets</h1>
         <p id="intro">Opening your front page…</p>
+        <button type="button" class="link" id="hostPrint" hidden>Preview owner’s print</button>
       </div>
       <div class="actions">
         <button class="primary" id="create">Create Internet</button>
@@ -58,6 +70,7 @@
         <button aria-label="Open page">Open</button>
       </form>
     </div>
+    <div id="club" hidden></div>
     <section id="bundle" hidden aria-label="Shared collection">
       <div class="heading"><h2>Shared collection</h2><button id="publishBundle" hidden>Publish files</button></div>
       <div id="bundleContent" hidden>
@@ -89,7 +102,7 @@
         <h2>Onion library<span id="total"></span></h2>
         <label class="search">
           <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-          <input type="search" id="filter" aria-label="Filter onion sites" placeholder="Find a site" autocomplete="off" spellcheck="false" maxlength="90">
+          <input type="search" id="filter" aria-label="Filter sites" placeholder="Find a site" autocomplete="off" spellcheck="false" maxlength="90">
           <kbd>/</kbd>
         </label>
       </div>
@@ -117,6 +130,7 @@
         </div>
       </div>
       <div id="subscriptions" aria-label="Site subscriptions"></div>
+      <button class="link" id="onlyPrints" hidden>Show prints only</button>
       <div id="publicList"></div>
       <article id="publicReader" hidden aria-labelledby="publicTitle">
         <div class="heading"><h3 id="publicTitle"></h3><button id="clearGlobal" type="button">Clear</button></div>
@@ -128,15 +142,107 @@
         <p id="publicStatus" role="status"></p>
         <div id="publicActions"></div>
         <div id="publicText" tabindex="0" dir="auto"></div>
+        <div id="receivedPrint" hidden></div>
         <div id="publicImage"></div>
       </article>
     </section>
     <footer id="hint"></footer>
   </div>
 </main>
+<dialog id="studio" aria-labelledby="studioTitle">
+  <div class="pressHead">
+    <h2 id="studioTitle">Studio</h2>
+    <nav aria-label="Studio">
+      <button id="designTab" aria-pressed="true">Design</button>
+      <button id="shelfTab">Collection</button>
+      <button id="frontTab">Pages</button>
+      <button id="peopleTab">Profiles</button>
+      <button id="desktopTab">Desktop</button>
+      <button id="albumTab" aria-pressed="false">Stamps</button>
+      <button id="exchangeTab" aria-pressed="false">Exchange</button>
+    </nav>
+    <button id="closeStudio" aria-label="Close Studio">×</button>
+  </div>
+  <div id="workArea" hidden></div>
+  <div class="pressBody">
+    <div id="proof">
+      <div class="postcard">
+        <div class="edition"><span id="proofKind"></span><span id="proofPin"></span></div>
+        <img id="proofArt" alt="">
+        <div class="proofCopy">
+          <h3 id="proofTitle"></h3>
+          <div id="proofText"></div>
+        </div>
+        <div id="proofList"></div>
+      </div>
+      <div class="pressCaption"><span id="pressName"></span><button class="link" id="shuffle">Shuffle</button></div>
+    </div>
+    <div id="plateEditor">
+      <div id="designSheet">
+        <label>Apply to<select id="destinationLook"></select></label>
+        <div id="printSets" role="group" aria-label="Starting print"></div>
+        <button id="claimTab" hidden>Check club challenge</button>
+        <div class="inkRow">
+          <label>Paper<select id="paper"></select></label>
+          <div><label for="ink">Ink</label><div class="colorField"><input type="color" id="mix" aria-label="Pick an ink color">
+            <input id="ink" aria-label="Hex ink color" maxlength="7" autocomplete="off" spellcheck="false"></div></div>
+        </div>
+        <div class="inkRow">
+          <label>Illustration<select id="scene"></select></label>
+          <label>Type<select id="face"></select></label>
+          <label>Text size<select id="letter"></select></label>
+          <label>Spacing<select id="leading"></select></label>
+        </div>
+        <label id="arrange">Library layout<select id="layout"></select></label>
+        <p id="pressScope"></p>
+      </div>
+      <div id="albumSheet" hidden>
+        <h3 id="bookCount">Stamp book</h3>
+        <p>Choose a stamp to try its task. When you’ve earned it, pin it to your own prints.</p>
+        <label class="pressCheck"><input type="checkbox" id="collect">Collect on this device</label>
+        <div id="albumList"></div>
+        <p>No names, contacts or messages are recorded. Switching off hides your pin and pauses collecting.</p>
+        <button id="clearAlbum" class="link">Erase stamp book</button>
+      </div>
+      <div id="exchangeSheet" hidden>
+        <h3>Pass a print along</h3>
+        <p>Copy this design into a chat or email. The code leaves out your stamp, messages and Internet invitation.</p>
+        <label>Print code<input id="exportCode" readonly></label>
+        <button id="copyPrint">Copy print</button>
+        <button id="showPostcard">Show postcard</button>
+        <button id="globalTab" hidden>Offer on Global</button>
+        <button id="galleryTab" hidden>Curate club gallery</button>
+        <button id="challengeTab" hidden>Create a challenge</button>
+        <label>Try a friend’s print<input id="importCode" maxlength="60" spellcheck="false" autocomplete="off" placeholder="print1-…"></label>
+        <button id="tryPrint">Preview print</button>
+        <div id="sharePanel" hidden>
+          <h3>Offer this print to visitors</h3>
+          <p id="shareNote"></p>
+          <button id="sharePrint">Publish style.mesh</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="pressFoot">
+    <div id="pressStatus" role="status"></div>
+    <button class="link" id="savedPrint">Reload saved</button>
+    <button id="restoreLook">Use original</button>
+    <button class="primary" id="saveLook">Apply print</button>
+  </div>
+</dialog>
+<dialog id="postcard" aria-label="Shareable print postcard">
+  <div id="postcardFace">
+    <div class="edition"><span>MeshTor OS</span><span id="printNo"></span></div>
+    <img id="cardArt" alt="">
+    <h2 id="printTitle"></h2>
+    <div id="printLine">Web → Studio → Exchange</div>
+    <div id="printCode"></div>
+  </div>
+  <button class="link" id="backToPrint">Back to Studio</button>
+</dialog>
 <dialog id="destination" aria-labelledby="publisher">
   <div class="heading">
-    <span class="eyebrow">Onion address</span>
+    <span class="eyebrow" id="siteType">Onion address</span>
     <button id="dismiss" aria-label="Close">×</button>
   </div>
   <h2 id="publisher"></h2>

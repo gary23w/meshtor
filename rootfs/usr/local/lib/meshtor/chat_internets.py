@@ -177,7 +177,7 @@ class Internets:
     def confirm_join(self, row, generation, action, args, sender):
         join = action == "join"
         w = tk.Toplevel(self.root)
-        init(w, "Review Internet", 548, 392)
+        init(w, "Review Internet", 548, 392, "web")
         w.transient(self.root)
         panel = box(w, padx=22, pady=16)
         panel.pack(fill="both", expand=True)

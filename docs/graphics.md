@@ -8,6 +8,12 @@ Use the size you normally work at. After the first run, resize the window if nee
 
 See [display, graphics and sound](graphics-settings.md) for changing the renderer, refresh rate and VM audio.
 
+### WSL display verification
+
+The VM launcher checks the selected renderer at startup. On a WSL bridge with a verified D3D12 renderer and no X11 DRI3 extension, it tries a small EGL window, checks a pixel and swaps buffers. The alternative window path is used only if the draw succeeds and EGL reports the same hardware adapter as GLX. If that test fails, the previous path stays in place. Explicit environment settings and the 2D option remain available.
+
+The verified WSL path sets `LIBGL_ALWAYS_SOFTWARE=1` together with `GALLIUM_DRIVER=d3d12` for that QEMU process. The first option selects the [Mesa EGL fallback](https://docs.mesa3d.org/egl.html). The second requests the [Gallium D3D12 driver](https://docs.mesa3d.org/drivers/d3d12.html). Verify the effective result with `glxinfo -B` in the guest and check the adapter, acceleration flag and desktop session report. Direct rendering alone can also occur on CPU renderers. None of these bridge settings is written to the ISO.
+
 ## Reading the result
 
 The test draws 280 streams of 24 glyphs plus 1,200 streaks using a single indexed OpenGL draw and a local font atlas. Its own GTK window exercises the desktop separately from Garrett. The amount of work stays fixed during a run. The clock controls motion so slow frames don't slow down the simulation.
@@ -28,6 +34,27 @@ Choose 120 FPS for normal runs or 200 FPS for a stress test. The size and worklo
 | Longest frame | Less than 25 ms | Less than 15 ms |
 
 These are local engineering goals. The 99th percentile shows the time that 99% of frames met or beat. A single long freeze can fail a run with a high average. A result over 100 FPS on a 60 Hz monitor measures rendering throughput. The panel can still show only 60 distinct refreshes each second.
+
+## Meridian Storm
+
+Search Home for **Meridian Storm benchmark** or open it under **Settings → System**. The first run lasts 30 seconds after warmup. For a repeatable one-minute run from a graphical terminal, use `rain --storm --once --minute --timings --target 120 --scale 100`. Press Esc to stop. Nothing runs in the background when the benchmark is closed.
+
+| Work per frame | Meridian | Meridian Storm |
+| --- | ---: | ---: |
+| Aircraft, including the lead glider | 97 | 385 |
+| Solid geometry passes | 1 | 2 |
+| Submitted triangles, including rain | 88,210 | 639,140 |
+| Wind field sampled by the CPU | — | 64 MiB |
+| Moving drops sent to the GPU | — | 24,576 |
+| Dynamic weather upload | — | 768 KiB |
+
+The extra pass draws the reflected skyline, traffic and elevated tracks. The road shader distorts and filters that image. The CPU samples a deterministic wind field for every drop. The storm fronts, moon and glare are procedural. Submitted triangles include surfaces outside the view. The upload count is the amount given to OpenGL, independent of how a driver transfers it.
+
+Start at **100%**. Increase to **150%** or **200%** to raise pixel work while keeping the aircraft, geometry and weather count fixed. At 200% each offscreen pass covers four times as many pixels. The renderer rejects targets above 8,388,608 pixels and warns if less than 128 MiB is available when starting the weather simulation. It releases the wind field at the end of each run. It never reduces the workload to improve the score.
+
+Storm applies the ordinary thresholds above and two extra checks. At 120 FPS at least 119 swaps must finish in **every rolling second**, allowing one boundary frame, and zero intervals may exceed **12.5 ms**. At 200 FPS the corresponding limits are 199 and 7.5 ms. The terminal reports the slowest frame, weather simulation CPU and elapsed time, and the process peak resident memory on Linux. The peak covers the process lifetime, including previous runs in the same window. The swap count cannot tell you how many updates reached the monitor.
+
+To reproduce the mixed workload in the disposable offline UI guest, run `python3 tests/harness_load.py --disposable --apps --storm --scale 100 --timings --cpu-reference --cpu-hz 16`. Pair it with `tests/display_input.py --disposable --storm-chat` on the dedicated host test display. Web, Mousepad and Terminal stay open. The guest checks Garrett health and available memory while the host measures visible key echoes. Keep only one virtual machine running and compare equal render sizes, vCPU counts and display paths. A short average key delay can hide a missed input, so record missed echoes and the longest delay separately.
 
 ## Display selection
 

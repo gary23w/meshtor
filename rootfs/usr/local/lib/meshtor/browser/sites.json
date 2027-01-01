@@ -14,6 +14,13 @@
     "source": "https://www.comparitech.com/blog/vpn-privacy/best-onion-sites-dark-web/"
   },
   {
+    "name": "Hacker News",
+    "category": "News",
+    "description": "Technology and discussion · HTTPS over Tor",
+    "url": "https://news.ycombinator.com/",
+    "source": "https://news.ycombinator.com/"
+  },
+  {
     "name": "The Guardian",
     "category": "News",
     "description": "Independent reporting",

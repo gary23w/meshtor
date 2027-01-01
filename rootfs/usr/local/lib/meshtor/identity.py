@@ -19,8 +19,13 @@ GLYPHS = {
     "tools": "M3 7h18 M3 17h18 M7 4v6 M17 14v6",
     "editor": "M5 3h10l4 4v14H5Z M14 3v5h5 M9 12h6 M9 16h4",
     "terminal": "M3 5h18v14H3Z M7 9v6 M11 15h5",
+    "wifi": "M2 8a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8 16a6 6 0 0 1 8 0M12 20h.1",
     "orbit": "M3 14a9 9 0 0 0 17-5M3 10a9 9 0 0 1 12-6 M12 8a4 4 0 1 0 .1 0Z M17 5a2 2 0 1 0 4 0 2 2 0 0 0-4 0Z",
     "rain": "M4 3v7m0 4v3M9 6v9m0 4v2M15 3v3m0 4v8M20 5v8m0 4v3",
+    "meridian": "M2 19 10 5l5 9 3-5 4 10Z M7 11l3 2 3-2",
+    "storm": "M14 2 5 14h6l-1 8 9-13h-6Z",
+    "rush": "M12 2 21 20l-9-4-9 4Z M12 10v6",
+    "patrol": "M12 2 21 7v7l-9 8-9-8V7Z M7 14l5-6 5 6-5-2Z",
     "book": "M12 6C9 4 5 4 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
     "screen": "M3 4h18v13H3Z M12 17v3M8 20h8",
     "calc": "M5 2h14v20H5Z M8 6h8 M8 10h.3m3.6 0h.3m3.6 0h.3 M8 14h.3m3.6 0h.3m3.6 0h.3 M8 18h4m4 0h.3",
@@ -132,7 +137,7 @@ def install(root):
     for p in THEMES.values():
         raster(silhouette(edges[p.variant]), root / p.icon.lstrip("/"), 128)
         raster(garrett_mark(edges[p.variant]), root / p.app_icon("agent-garrett").lstrip("/"), 128)
-        for name in ("chat", "games", "friends", "tools", "web", "files", "terminal", "editor", "mail"):
+        for name in GLYPHS:
             ink = p.secondary if p.variant == "standard" and name in ("mail", "files", "editor") else p.accent
             raster(glyph(GLYPHS[name], ink), root / p.app_icon(name).lstrip("/"), 64)
 

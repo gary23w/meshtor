@@ -13,11 +13,15 @@ from pathlib import Path
 from tkinter import filedialog, messagebox
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+if __name__ == "__main__":
+    import desk
+    desk.use_print("chat")
 from desk import *
 from shelf import Shelf, ALL
 from discussions import CREDENTIAL, HANDLE, Discussions, Message, line
 from chat_internets import Internets, invitation
 from chat_feed import Feed
+import chat_style
 import networks
 
 CONTROL = "/run/meshtor/control"
@@ -196,7 +200,7 @@ class Chat:
         self.private = mode is not None
         self.room_name = "Private room" if self.private else "Public chat"
         self.host = mode and mode.split(" ")[0] in ("HOST", "NEW")
-        init(root, "Chat", 1024, 662, "chat")
+        init(root, "Chat · Private" if self.private else "Chat", 1024, 662, "chat")
         root.minsize(724, 454)
         self.me = self.invite = self.name = ""
         self.peers = {}
@@ -223,8 +227,24 @@ class Chat:
         self.mark = root._icon.subsample(2)
         label(masthead, "", image=self.mark).pack(side="left", padx=(0, 9))
         label(masthead, "Chat", TEXT, 16, True).pack(side="left")
+        if LOOK and LOOK.pin:
+            label(masthead, LOOK.pin, MINT, 16).pack(side="right")
+        self.style = chat_style.RoomStyle(self)
+        style_button = button(masthead, "Style", self.style.editor)
+        style_button.configure(padx=6, pady=4)
+        style_button.pack(side="right", padx=3)
+        root.bind("<Control-Shift-S>", lambda _: self.style.editor())
         self.count = label(self.left, "Starting…", DIM, 9)
         self.count.pack(fill="x", pady=(4, 16))
+        picture = illustration(self.left, 196)
+        if picture:
+            def resize(event):
+                if event.widget is root:
+                    if event.height >= 604 and not picture.winfo_manager():
+                        picture.pack(after=self.count, fill="x", pady=(0, 12))
+                    elif event.height < 604 and picture.winfo_manager():
+                        picture.pack_forget()
+            root.bind("<Configure>", resize, add="+")
         self.nav = {}
         routes = [("chat", self.room_name, lambda: self.select(ALL))]
         if not self.private:
@@ -306,12 +326,15 @@ class Chat:
                             bd=0, padx=4, pady=6, highlightthickness=0, yscrollcommand=scroll.set,
                             font=(FONT, 11), spacing3=3, state="disabled")
         self.text.pack(fill="both", expand=True)
+        if LOOK and LOOK.code:
+            self.text.configure(font=(LOOK.face, 10 + LOOK.size), spacing3=(1, 3, 6)[LOOK.spacing])
+            self.compose.configure(font=(LOOK.face, 10 + LOOK.size))
         scroll.configure(command=self.text.yview)
         for name, color in [("You", MINT), ("Peer", BLUE), ("MeshTor", GOLD)]:
             self.text.tag_configure(name, foreground=color, font=(FONT, 10, "bold"))
         self.text.tag_configure("time", foreground=DIM, font=(MONO, 9))
         self.text.tag_configure("link", foreground=MINT, font=(FONT, 9), underline=True)
-        for kind in ("peer", "reply", "visit"):
+        for kind in ("peer", "reply", "visit", "profile"):
             self.text.tag_bind(kind, "<Enter>", lambda _: self.text.configure(cursor="hand2"))
             self.text.tag_bind(kind, "<Leave>", lambda _: self.text.configure(cursor="xterm"))
             self.text.tag_bind(kind, "<Button-1>", lambda e, k=kind: self.activate_message(e, k))
@@ -371,9 +394,13 @@ class Chat:
             return False
         return True
 
+    def set_name(self, value):
+        self.name = value
+        self.identity.configure(text="My identity" + ("   ·   @" + value[:8] if value else ""))
+
     def show_id(self):
         w = tk.Toplevel(self.root)
-        init(w, "My identity", 548, 374 if not self.private else 272)
+        init(w, "My identity", 548, 374 if not self.private else 272, "friends")
         w.transient(self.root)
         panel = box(w, padx=23, pady=18)
         panel.pack(fill="both", expand=True)
@@ -400,8 +427,7 @@ class Chat:
                 if value and not HANDLE.fullmatch(value):
                     note.configure(text="Use 1–16 letters A–Z, digits or underscores, or leave it blank.", fg=WARN)
                     return
-                self.name = value
-                self.identity.configure(text="My identity" + ("   ·   @" + value[:8] if value else ""))
+                self.set_name(value)
             w.destroy()
 
         button(panel, "Done", save, True).pack(side="bottom", anchor="e")
@@ -411,7 +437,7 @@ class Chat:
 
     def save_network(self):
         w = tk.Toplevel(self.root)
-        init(w, "Save network", 520, 290)
+        init(w, "Save network", 520, 290, "friends")
         w.transient(self.root)
         panel = box(w, padx=22, pady=18)
         panel.pack(fill="both", expand=True)
@@ -451,7 +477,7 @@ class Chat:
 
     def show_code(self):
         w = tk.Toplevel(self.root)
-        init(w, "Private network code", 536, 234)
+        init(w, "Network code", 536, 234, "privacy")
         panel = box(w, padx=20, pady=18)
         panel.pack(fill="both", expand=True)
         label(panel, "Only share through a trusted channel", GOLD, 14, True).pack(fill="x")
@@ -653,6 +679,8 @@ class Chat:
                 self.save_draft(self.draft_key(), self.compose.get())
             self.compose.delete(0, "end")
         self.page, self.current, self.topic = page, destination, topic
+        if hasattr(self, "style"):
+            self.style.apply()
         self.ready = None
         self.status("")
         if page in ("threads", "internets"):
@@ -781,7 +809,13 @@ class Chat:
         if message.invitation or message.listing:
             action = "Review invite" if message.invitation else "View listing"
             self.text.insert("end", "      " + action, ("link", "visit"))
-        self.text.insert("end", "\n" + message.body + "\n\n", ())
+        member = chat_style.profile(message.body)
+        if member:
+            self.text.insert("end", "      View profile", ("link", "profile"))
+            body = " · ".join(filter(None, ("@" + member["name"], member["status"], member["bio"])))
+        else:
+            body = message.body
+        self.text.insert("end", "\n" + body + "\n\n", ())
 
     def activate_message(self, event, kind):
         row = int(self.text.index(f"@{event.x},{event.y}").split(".")[0])
@@ -789,6 +823,8 @@ class Chat:
             if row == 1:
                 if kind == "reply" and message.topic:
                     self.open_thread(message.topic)
+                elif kind == "profile":
+                    chat_style.show(self.root, chat_style.profile(message.body))
                 elif kind == "visit" and (message.listing or message.invitation):
                     self.internets.review(message.listing, message.invitation, message.peer)
                 elif kind == "peer" and message.peer:
@@ -1013,7 +1049,7 @@ class Chat:
             self.files_window.lift()
             return
         w = self.files_window = tk.Toplevel(self.root)
-        init(w, "Private files", 728, 466)
+        init(w, "Private files", 728, 466, "files")
         panel = box(w, padx=18, pady=14)
         panel.pack(fill="both", expand=True)
         label(panel, "Shared files", TEXT, 17, True).pack(fill="x")
@@ -1099,8 +1135,9 @@ class Chat:
 
 
 if __name__ == "__main__":
-    root = tk.Tk(className="MeshChat")
-    if sys.argv[1:] == ["friends"]:
+    friends = sys.argv[1:] == ["friends"]
+    root = tk.Tk(className="MeshFriends" if friends else "MeshChat")
+    if friends:
         chooser(root)
     else:
         Chat(root)

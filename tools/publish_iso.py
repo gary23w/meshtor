@@ -38,6 +38,8 @@ def main():
     validate(draft, args.iso, digest)
     subprocess.run([sys.executable, "-I", "-B", Path(__file__).with_name("garrett_release.py"),
                     "verify", args.iso], check=True)
+    subprocess.run([sys.executable, "-I", "-B", Path(__file__).with_name("verify_runtime.py"),
+                    args.iso, "--commit", draft["tag_name"]], check=True)
     # Recheck the draft after the network and image checks. Never publish a changed upload.
     with args.iso.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != digest:

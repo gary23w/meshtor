@@ -12,6 +12,23 @@ from destinations import address, HOME, portal_address, site_key, site_policy, s
 
 
 class Web(unittest.TestCase):
+    def test_public_news_and_embedded_publisher_stylesheet(self):
+        items = json.loads((LIB / "browser/sites.json").read_text())
+        news = next(i for i in items if i["name"] == "Hacker News")
+        self.assertEqual((news["category"], news["url"]), ("News", "https://news.ycombinator.com/"))
+        onion = site_key(next(i["url"] for i in items if i["name"] == "Ahmia"))
+        for origin in (onion, ("https", "ahmia.fi")):
+            for scripts in (False, True):
+                policy = site_policy(scripts, origin=origin)
+                parts = [part.strip() for part in policy.split(";")]
+                self.assertTrue(any(s.startswith("style-src-elem ") and s.endswith(" data:") for s in parts))
+                self.assertEqual([s for s in parts if not s.startswith("style-src-elem ")],
+                                 [s.strip() for s in site_policy(scripts).split(";")])
+            self.assertEqual(site_policy(False, True, origin=origin), site_policy(False, True))
+        for other in (("http", "ahmia.fi"), ("https", "ahmia.fi.example.org"),
+                      ("http", "x." + onion[1])):
+            self.assertEqual(site_policy(True, origin=other), site_policy(True))
+
     def test_entire_local_library(self):
         for item in json.loads((LIB / "browser/sites.json").read_text()):
             with self.subTest(site=item["name"]):

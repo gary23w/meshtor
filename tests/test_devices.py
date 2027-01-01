@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "rootfs/usr/local/lib/meshtor"))
 sys.path.insert(0, str(ROOT / "tools"))
 import display_modes as display
+import backgrounds
 import live_pair
 import rendering
 import sound
@@ -42,7 +43,96 @@ class Preferences(unittest.TestCase):
             self.enterContext(patch("durable.sync_folder"))
 
 
+class Background(Preferences):
+    def test_placement_including_portrait_and_crop(self):
+        place = backgrounds.placement
+        self.assertEqual(place(400, 300, 1280, 800, "fill"), (0, -80, 1280, 960))
+        self.assertEqual(place(400, 300, 1280, 800, "fit"), (106, 0, 1067, 800))
+        self.assertEqual(place(400, 300, 1280, 800, "stretch"), (0, 0, 1280, 800))
+        self.assertEqual(place(300, 900, 1280, 800, "center"), (490, -50, 300, 900))
+
+    def test_only_local_images_and_normalised_ids(self):
+        self.assertEqual(backgrounds.current(), backgrounds.DEFAULT)
+        for name in ("../../file", "/tmp/another", "photo-4", "photo-" + "a"*23 + "/"):
+            with self.assertRaises(ValueError):
+                backgrounds.image(name)
+        for key in backgrounds.BUILTINS:
+            image = ROOT / "rootfs" / backgrounds.image(key).relative_to("/")
+            with image.open("rb") as f:
+                self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n")
+        name = "photo-" + "a"*24
+        saved = backgrounds.image(name)
+        saved.parent.mkdir(parents=True)
+        saved.write_bytes(b"example")
+        backgrounds.save(name, "fit")
+        self.assertEqual(backgrounds.current(), (name, "fit"))
+        self.assertIn(name, backgrounds.choices())
+        saved.unlink()
+        self.assertEqual(backgrounds.current(), backgrounds.DEFAULT)
+        with self.assertRaises(ValueError):
+            backgrounds.save("theme", "invalid")
+
+    def test_thread_budget_is_portable(self):
+        self.assertEqual(rendering.rain_threads(), "auto")
+        with patch("rendering.os.cpu_count", return_value=4):
+            rendering.save_threads("3")
+            self.assertEqual(rendering.rain_threads(), "3")
+            with self.assertRaises(ValueError):
+                rendering.save_threads("32")
+        with patch("rendering.os.cpu_count", return_value=2):
+            self.assertEqual(rendering.rain_threads(), "auto")
+
+
 class Display(Preferences):
+    def test_logout_resets_only_single_virtio_without_saving(self):
+        text = BEFORE.split("DP-1")[0] + "   800x600 60.32\n"
+        with patch.object(Path, "exists", return_value=True), \
+                patch.object(Path, "read_text", return_value="quiet"), \
+                patch.object(display, "xrandr", return_value=text) as randr, \
+                patch.object(display, "save") as save, patch.object(subprocess, "run") as run:
+            display.logout()
+            randr.assert_called_with("--output", PORT, "--mode", "800x600",
+                                     "--rate", "60.32", "--pos", "0x0", timeout=.6)
+            run.assert_called_once_with(["loginctl", "terminate-session", "self"], check=True)
+            for query in (text + SECOND, text.replace(PORT, "eDP-1"), BEFORE):
+                randr.reset_mock()
+                randr.return_value = query
+                display.logout()
+                randr.assert_called_once_with("--current", timeout=.4)
+            save.assert_not_called()
+
+    def test_logout_survives_failed_query_and_restores_on_rejection(self):
+        text = BEFORE.split("DP-1")[0] + "   1024x768 60.00\n"
+        with patch.object(Path, "exists", return_value=True), \
+                patch.object(Path, "read_text", return_value="quiet"), \
+                patch.object(display, "xrandr", side_effect=[OSError(), text, ""]), \
+                patch.object(display, "restore") as restore, patch.object(subprocess, "run") as run:
+            display.logout()
+            run.assert_called_once_with(["loginctl", "terminate-session", "self"], check=True)
+            run.side_effect = subprocess.CalledProcessError(1, "loginctl")
+            with self.assertRaises(subprocess.CalledProcessError):
+                display.logout()
+            restore.assert_called_once_with(display.displays(text))
+        self.assertFalse(display.path().exists())
+
+    @patch("display_modes.xrandr", return_value=BEFORE + SECOND)
+    def test_no_generated_timings_for_physical_or_multiple_outputs(self, xrandr):
+        for listing in (BEFORE + SECOND, BEFORE.replace("Virtual-1", "eDP-1")):
+            xrandr.return_value = listing
+            with self.assertRaises(ValueError):
+                display.register(1024, 768, 120)
+        self.assertEqual([args.args for args in xrandr.call_args_list], [("--query",)] * 2)
+        for args in ((801, 600, 120), (800, 400, 120), (4096, 2160, 200), (800, 600, 400)):
+            with self.assertRaises(ValueError):
+                display.modeline(*args)
+
+    @patch("display_modes.virtual_only", return_value=True)
+    @patch("display_modes.xrandr", return_value=BEFORE.replace("1280x800_120", "1280x800_mt120"))
+    @patch("display_modes.modeline", return_value=["1280x800_mt120"])
+    def test_reuse_registered_mode(self, generate, xrandr, virtual):
+        self.assertEqual(display.register(1280, 800, 120), ("1280x800_mt120", "120.00"))
+        xrandr.assert_called_once_with("--query")
+
     @patch("display_modes.xrandr", return_value=BEFORE)
     def test_passive_listing_does_not_probe_hardware(self, xrandr):
         current = display.query(current=True)

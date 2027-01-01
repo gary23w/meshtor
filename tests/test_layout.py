@@ -64,6 +64,10 @@ class Layout(unittest.TestCase):
         for theme in layout.THEMES.values():
             panel = layout.panel(sample, theme)
             self.assertEqual(layout.panel(panel, theme), panel)
+            self.assertIn("panel_items = LTSPC", panel)
+            self.assertIn("button_text = ⇥", panel)
+            self.assertNotIn("button_text = Log out", panel)
+            self.assertEqual(panel.count("button_lclick_command = /usr/local/bin/mesh-home --logout"), 1)
             self.assertIn("taskbar_mode = single_desktop", panel)
             self.assertIn("taskbar_name = 0", panel)
             self.assertIn("task_centered = 0", panel)

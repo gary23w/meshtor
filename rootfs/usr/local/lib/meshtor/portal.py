@@ -11,10 +11,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import appearance
 import pages
+import studio
+import cabinet
+import desktop_print
+import stacks
 from hub import BAD_DATA, Hub
 
 STATIC = Path(__file__).resolve().parent / "browser"
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+         "/studio.js": ("studio.js", "text/javascript"), "/studio.css": ("studio.css", "text/css"),
+         "/workshop.js": ("workshop.js", "text/javascript"), "/workshop.css": ("workshop.css", "text/css"),
          "/collection.js": ("collection.js", "text/javascript"),
          "/bulletins.js": ("bulletins.js", "text/javascript"),
          "/bulletins.css": ("bulletins.css", "text/css"),
@@ -40,9 +46,23 @@ class LocalServer(ThreadingHTTPServer):
 
     def __init__(self, hub, port=9173):
         self.hub = hub
+        # Leave capacity for the desktop, Chat and ordinary status requests.
+        self.gate_waiters = threading.BoundedSemaphore(4)
+        self.selected = stacks.selection()
+        self.studio = studio.read(self.selected)
+        self.drawer = cabinet.read()
+        self.revision = 0
         self.token = secrets.token_urlsafe(32)
         super().__init__(("127.0.0.1", port), Handler)
         self.host = f"127.0.0.1:{self.server_port}"
+
+    def sync_design(self):
+        selected = stacks.selection()
+        if selected[0] != self.selected[0]:
+            self.selected = selected
+            self.studio = studio.read(selected)
+            self.revision += 1
+        return selected[1]
 
     def process_request(self, request, client_address):
         if not self.slots.acquire(False):
@@ -97,6 +117,8 @@ class Handler(BaseHTTPRequestHandler):
             data = data.replace(b"__REQUEST_KEY__", self.server.token.encode())
             # Paint the saved palette before the first state request completes.
             data = data.replace(b"<body>", f'<body data-theme="{appearance.read()}">'.encode())
+        if self.path == "/studio.js":
+            data = data.replace(b"__PRINT_CATALOG__", pages.wire(studio.catalog()).encode())
         self.reply(200, data, mime)
 
     def do_POST(self):
@@ -117,14 +139,107 @@ class Handler(BaseHTTPRequestHandler):
                              "global-publish": "/public-page"}.get(data["action"], "/api"):
                 return self.reply(400)
             if data["action"] == "browser-gate":
-                return self.json(self.server.hub.browser_gate())
+                if data.get("wait") is True and self.server.gate_waiters.acquire(False):
+                    try:
+                        status = self.server.hub.wait_browser_gate()
+                    finally:
+                        self.server.gate_waiters.release()
+                    return self.json(status)
+                status = self.server.hub.browser_gate()
+                if data.get("appearance") is True:
+                    # A hidden local page still needs to notice a change
+                    # to the visible browser's theme. No directory data.
+                    status.update(theme=appearance.read(), access=appearance.access(),
+                                  revision=self.server.revision, design=stacks.selection()[0])
+                return self.json(status)
             if data["action"] == "indicator":
                 return self.json(self.server.hub.indicator())
             if data["action"] == "chat-directory":
                 return self.json(self.server.hub.chat_directory())
+            if data["action"] == "private-choices":
+                hub = self.server.hub
+                with hub.lock:
+                    pages.require(hub.mode == "private" and hub.active == "global")
+                    saved = [[k, r.get("alias") or r["name"]] for k, r in hub.records.items()
+                             if k in hub.saved and k != "global" and "owner" not in r]
+                    return self.json(dict(generation=hub.generation, saved=saved, storage=hub.storage))
+            if data["action"] in ("select-stack", "forget-stack"):
+                hub = self.server.hub
+                with hub.lock:
+                    self.server.sync_design()
+                    pages.require(data.get("generation") == hub.generation and
+                                  data.get("previous") == self.server.selected[0],
+                                  "Settings changed. Open Settings again.")
+                    try:
+                        if data["action"] == "select-stack":
+                            stacks.select(data["id"])
+                        else:
+                            pages.require(not any(stacks.offered(r.get("doc")) == data["id"]
+                                                  for r in hub.records.values()),
+                                          "Stop sharing this design before removing it.")
+                            stacks.forget(data["id"])
+                        self.server.sync_design()
+                    except ValueError as err:
+                        raise pages.Problem(str(err)) from None
+                    except OSError:
+                        raise pages.Problem("Could not save local designs.") from None
+                return self.json({})
             if data["action"] == "state":
-                return self.json(dict(self.server.hub.state(), theme=appearance.read(),
+                hub = self.server.hub
+                with hub.lock:
+                    design = self.server.sync_design()
+                    plugins = design.get("plugins", {})
+                    cards = {key: plugins[key] for key in ("challenge", "gallery") if key in plugins}
+                    if "front" in design:
+                        cards["front"] = design["front"]
+                    if hub.active != "global":
+                        cards.update(cabinet.cards(hub.effective_doc()))
+                    front = self.server.drawer["home"] if hub.active == "global" else hub.record.get("front")
+                    pin = self.server.drawer["pin"]
+                    result = dict(hub.state(), studio=self.server.studio, revision=self.server.revision,
+                                  localLook=hub.record.get("look", ""), localFront=front,
+                                  clubPin=self.server.drawer["badges"].get(pin, ""),
+                                  cards=cards, stacks=stacks.menu(), stamps=plugins.get("stamps"))
+                return self.json(dict(result, theme=appearance.read(), access=appearance.access(),
                                       themes=list(appearance.CHOICES.items())))
+            if data["action"] in ("open-drawer", "drawer", "desktop-print"):
+                hub = self.server.hub
+                with hub.lock:
+                    design = self.server.sync_design()
+                    pages.require(data.get("generation") == hub.generation, "Internet changed. Open Studio again.")
+                    if data["action"] != "open-drawer":
+                        pages.require(data.get("revision") == self.server.revision,
+                                      "Another tab changed your choices. Close and reopen Studio.")
+                        try:
+                            if data["action"] == "desktop-print":
+                                desktop_print.save(data["item"])
+                            else:
+                                pages.require(data.get("slot") != "home" or hub.active == "global")
+                                self.server.drawer = cabinet.change(self.server.drawer, data, hub.effective_doc(),
+                                                                    design.get("plugins", {}).get("challenge"))
+                        except (ValueError, KeyError, TypeError):
+                            raise pages.Problem("Check the name, challenge or collection limit. Nothing was saved.") from None
+                        except OSError:
+                            return self.json({"error": "Local storage unavailable."}, 500)
+                        self.server.revision += 1
+                    result = dict(drawer=self.server.drawer, desktop=desktop_print.read(),
+                                  revision=self.server.revision)
+                return self.json(result)
+            if data["action"] == "studio":
+                hub = self.server.hub
+                with hub.lock:
+                    self.server.sync_design()
+                    pages.require(data.get("generation") == hub.generation and
+                                  data.get("revision") == self.server.revision,
+                                  "Settings changed in another tab. Reopen Studio.")
+                    try:
+                        self.server.studio = studio.save(self.server.studio, data, self.server.selected)
+                    except ValueError:
+                        raise pages.Problem("Check your print and stamp choices.") from None
+                    except OSError:
+                        return self.json({"error": "Could not save your local style."}, 500)
+                    self.server.revision += 1
+                return self.json({})
             if data["action"] == "appearance":
                 try:
                     appearance.write(data["theme"])

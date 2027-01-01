@@ -4,9 +4,9 @@ from pathlib import Path
 import sys
 sys.path.insert(0, "/usr/local/lib/meshtor")
 
-if sys.argv[1:] == ["--toggle"]:
+if sys.argv[1:] in (["--toggle"], ["--logout"]):
     import start_panel
-    start_panel.toggle()
+    start_panel.toggle(logout=sys.argv[1] == "--logout")
     raise SystemExit(0)
 
 # VirtIO pays for many small XRender operations per page, especially across

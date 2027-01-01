@@ -16,10 +16,8 @@ async function test() {
     await page.goto(pathToFileURL(ui).href);
     page.setDefaultTimeout(2500);
     await page.waitForSelector(".site");
-    assert.equal(await page.locator("#home img").evaluate(async img => {
-      await img.decode();
-      return img.naturalWidth;
-    }), 256);
+    const globe = page.locator("#home svg");
+    await globe.waitFor({state:"visible"});
     assert.equal(await page.locator("body").getAttribute("data-theme"),"Standard");
     for (const [width,height] of [[1280,800],[800,540],[360,740],[320,568]]) {
       await page.setViewportSize({width,height});
@@ -38,7 +36,11 @@ async function test() {
     }
     await page.setViewportSize({width:1100,height:700});
     const names = await page.locator(".site strong").allTextContents();
-    for (const name of ["BBC News","SecureDrop","Ahmia"]) assert(names.includes(name));
+    for (const name of ["BBC News","Hacker News","Ahmia"]) assert(names.includes(name));
+    await page.click(".site:has-text('Hacker News')");
+    assert.equal(await page.textContent("#siteType"),"Public HTTPS site over Tor");
+    assert.equal(await page.textContent("#full"),"https://news.ycombinator.com/");
+    await page.click("#dismiss");
     await page.evaluate(async () => { demo.connected=false; await refresh(); });
     await page.click("#publishGlobal");
     await page.fill("#popup [name=title]","My draft");
@@ -57,9 +59,10 @@ async function test() {
     assert.equal(page.context().pages().length,1);
     await page.fill("#filter","");
     await page.click("#expand");
-    assert.equal(await page.locator(".site").count(),22);
+    assert.equal(await page.locator(".site").count(),23);
+    assert.equal(await page.locator(".site strong:text-is('SecureDrop')").count(),1);
     await page.click("#categories button:text-is('News')");
-    assert.equal(await page.locator(".site").count(),5);
+    assert.equal(await page.locator(".site").count(),6);
     await page.hover("#categories button:text-is('Search')");
     const underlined = await page.locator("#categories button").evaluateAll(buttons =>
       buttons.filter(button => getComputedStyle(button).borderBottomColor !== "rgba(0, 0, 0, 0)")
@@ -78,6 +81,10 @@ async function test() {
     for (const theme of ["Agent Garrett","0rcus","Standard"]) {
       await picker.selectOption(theme);
       await page.waitForSelector(`body[data-theme="${theme}"]`);
+      assert.equal(await globe.evaluate(svg => {
+        const style = getComputedStyle(svg);
+        return style.fill === "none" && style.stroke === getComputedStyle(svg.parentElement).color;
+      }),true,`Web icon should match the Internets label in ${theme}`);
       assert.equal(await page.inputValue('[name="alias"]'),"Unsaved name");
       assert.equal(await page.evaluate(()=>new FormData(document.getElementById("editor")).has("theme")),false);
       if (theme==="Agent Garrett") {

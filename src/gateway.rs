@@ -349,7 +349,7 @@ where
         };
         match result {
             Ok(stream) => Some((stream, epoch)),
-            Err(kind) if retryable(kind, false) && monitor.failed(epoch, Instant::now()) => {
+            Err(kind) if retryable(kind, false) && monitor.setup_failed(epoch, Instant::now()) => {
                 let next = epoch + 1;
                 open(next, true).await.ok().map(|stream| (stream, next))
             }
@@ -366,6 +366,7 @@ struct FirstStream {
     host: Arc<str>,
     port: u16,
     routes: Option<Arc<Routes>>,
+    onion_load: Option<Arc<Load>>,
     claim: Arc<std::sync::Mutex<Option<oneshot::Sender<Delivery>>>>,
     // At most one extra attempt across all subsequent onion connections
     // on this lease, even when many images fail together.
@@ -557,6 +558,7 @@ async fn prepare_first(
         host: host.clone(),
         port: *port,
         routes,
+        onion_load: global.filter(|_| host.ends_with(".onion")).cloned(),
         claim: Arc::new(std::sync::Mutex::new(Some(offer))),
         onion_retry: Arc::new(AtomicBool::new(true)),
     }))
@@ -684,6 +686,8 @@ async fn connect(
             .monitor
             .relay(epoch, &mut s, stream, PAGE_DOWNLINK)
             .await?;
+    } else if let Some(load) = ticket.and_then(|t| t.onion_load.as_deref()) {
+        load.relay_onion(&mut s, stream, PAGE_DOWNLINK).await?;
     } else if initial {
         tokio::io::copy_bidirectional_with_sizes(&mut s, &mut stream, 8192, PAGE_DOWNLINK).await?;
     } else {
@@ -906,6 +910,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn parallel_resources_can_follow_one_failed_setup_without_more_switches() {
+        let monitor = Monitor::new(Arc::default());
+        let ready = tokio::sync::Barrier::new(6);
+        let resource = || async {
+            let mut attempts = Vec::new();
+            let result = adaptive_dial(&monitor, FIRST_HTTPS, |epoch, retry| {
+                attempts.push((epoch, retry));
+                let ready = &ready;
+                async move {
+                    if retry {
+                        return Ok(());
+                    }
+                    ready.wait().await;
+                    Err(arti_client::ErrorKind::CircuitCollapse)
+                }
+            })
+            .await;
+            (result, attempts)
+        };
+        let (a, b, c, d, e, f) = tokio::join!(
+            resource(),
+            resource(),
+            resource(),
+            resource(),
+            resource(),
+            resource()
+        );
+        let group = [a, b, c, d, e, f];
+        assert_eq!(
+            group.iter().filter(|(result, _)| result.is_some()).count(),
+            6
+        );
+        for (result, attempts) in group {
+            assert_eq!(attempts, [(0, false), (1, true)]);
+            assert_eq!(result, Some(((), 1)));
+        }
+        assert_eq!(monitor.current().0, 1);
+    }
+
+    #[tokio::test]
     async fn global_setup_respects_refusals_and_caps_transient_recovery() {
         use arti_client::ErrorKind::*;
         let monitor = Monitor::new(Arc::default());
@@ -1039,6 +1083,7 @@ mod tests {
             host: Arc::from("test.org"),
             port: 443,
             routes: None,
+            onion_load: None,
             claim: Arc::new(std::sync::Mutex::new(Some(claim))),
             onion_retry: Arc::new(AtomicBool::new(true)),
         };
@@ -1157,6 +1202,7 @@ mod tests {
             host: Arc::from("example.org"),
             port: 443,
             routes: None,
+            onion_load: None,
             claim: Arc::new(std::sync::Mutex::new(Some(offer))),
             onion_retry: Arc::new(AtomicBool::new(true)),
         };

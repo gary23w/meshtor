@@ -108,14 +108,40 @@ class StartPanel(unittest.TestCase):
             self.assertLessEqual(x + w, width - 8)
             self.assertEqual(y + h + layout.PANEL_HEIGHT, height - 8)
 
-    def test_private_socket_accepts_just_toggle(self):
+    def test_logout_needs_distinct_presses_in_a_single_super_hold(self):
+        taps = start_panel.DoubleTap()
+        self.assertFalse(taps.event(True, 0xfffffff0))
+        self.assertFalse(taps.event(False, 0xfffffff6))
+        self.assertTrue(taps.event(True, 41))
+        self.assertFalse(taps.event(False, 80))
+        self.assertFalse(taps.event(True, 150))
+        self.assertFalse(taps.event(True, 420))
+        self.assertFalse(taps.event(False, 430))
+        taps.release_super()
+        self.assertFalse(taps.event(True, 480))
+        self.assertFalse(taps.event(False, 530))
+        self.assertFalse(taps.event(True, 1600))
+        self.assertFalse(taps.event(False, 1690))
+        self.assertTrue(taps.event(True, 1770))
+        self.assertFalse(taps.event(True, 1880))
+
+    def test_private_socket_accepts_only_toggle_and_logout(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, XDG_RUNTIME_DIR=tmp):
             glib, switch = Mock(), Mock()
-            with start_panel.listen(glib, switch) as server:
+            logout = Mock()
+            with start_panel.listen(glib, switch, logout) as server:
                 read = glib.io_add_watch.call_args.args[-1]
                 with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sender:
                     sender.sendto(b"toggle anything", start_panel.endpoint())
                 read()
+                switch.assert_not_called()
+                with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sender:
+                    sender.sendto(b"logout now", start_panel.endpoint())
+                read()
+                logout.assert_not_called()
+                start_panel.toggle(logout=True)
+                read()
+                logout.assert_called_once_with()
                 switch.assert_not_called()
                 for i in (1, 2):
                     start_panel.toggle()

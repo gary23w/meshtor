@@ -1,6 +1,6 @@
 # MeshTor OS guides
 
-[Download MeshTor OS](../README.md) · [Release notes for 0.6.9](release-0.6.9.md) · [Previous release](release-0.6.8.md)
+[Download MeshTor OS](../README.md) · [Release notes for 0.7.0](release-0.7.0.md) · [Previous release](release-0.6.9.md)
 
 [![Tour the violet and mint Loom desktop](loom-start.png)](desktop.md)
 
@@ -9,7 +9,13 @@
 - [Verify the ISO, make a bootable USB or start a VM](installation.md)
 - [Install on an encrypted disk](installation.md#encrypted-installation) or [update an existing system](installation.md#updating-a-system)
 - [Use the desktop, change the theme and browse the web](desktop.md)
+- [Make a print for Internets, Chat and Mail in Studio](studio.md)
+- [Build a club, draw a profile and arrange your desktop](workshop.md)
 - [Create an address or send and receive email](desktop.md#mail)
+- [Join a Private Internet and use design stacks](designs.md)
+- [Launch offline games and graphics tests](arcade.md)
+- [Web timing and transfer checks](web-surfing.md)
+
 - [Change resolution, graphics and sound](graphics-settings.md)
 - [Play a video and check site permissions](desktop.md#play-a-video)
 - [Copy and paste between apps or transfer text to a VM](desktop.md#copy-and-paste)

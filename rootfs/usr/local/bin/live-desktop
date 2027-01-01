@@ -9,12 +9,16 @@ import time
 
 sys.path.insert(0, "/usr/local/lib/meshtor")
 import appearance
+import desktop_print
 import display_modes
 import layout
 import wallpaper
 import rendering
 
 virtio = Path("/sys/module/virtio_gpu").exists()
+boot = Path("/proc/cmdline").read_text().split()
+offline = "meshtor.offline" in boot
+ask_private = "meshtor.private" in boot and not offline
 if "nomodeset" not in Path("/proc/cmdline").read_text().split():
     display_modes.configure(virtio)
 # Check the session once, before spawning the panel, WM or launcher. Keep
@@ -62,16 +66,29 @@ while True:
             backing_display = None
         backing = requested
     theme = appearance.read()
-    changed = theme != applied
+    custom = desktop_print.active()
+    changed = (theme, custom) != applied
     if changed:
-        palette = appearance.THEMES[theme]
+        palette = desktop_print.palette(theme, custom)
+        profiles = None
+        if custom:
+            try:
+                profiles = desktop_print.files(Path("/"), Path.home(), theme, custom, offline=offline)
+            except (OSError, ValueError):
+                palette = appearance.THEMES[theme]
         appearance.publish_desk(runtime, palette)
-        os.environ["GTK_THEME"] = palette.system_name + ":dark"
-        rc, bar = layout.profile(Path("/"), palette)
-        replace_file(config, rc)
-        replace_file(panel_config, bar)
+        os.environ["GTK_THEME"] = (desktop_print.THEME if profiles else palette.system_name) + ":dark"
+        if profiles:
+            for target, raw in zip((config, panel_config), profiles):
+                temporary = target.with_suffix(".next")
+                temporary.write_bytes(raw)
+                temporary.replace(target)
+        else:
+            rc, bar = layout.profile(Path("/"), palette)
+            replace_file(config, rc)
+            replace_file(panel_config, bar)
         wallpaper.apply(palette)
-        applied = theme
+        applied = theme, custom
     if wm is None or wm.poll() is not None:
         wm = subprocess.Popen(["openbox", "--config-file", config])
     elif changed:
@@ -85,4 +102,7 @@ while True:
         panel.send_signal(signal.SIGUSR1)
     if launcher is None or launcher.poll() is not None:
         launcher = rendering.launch_home(renderer if virtio else None)
+    if ask_private:
+        ask_private = False
+        subprocess.Popen(["/usr/bin/python3", "-I", "/usr/local/lib/meshtor/private_start.py"])
     time.sleep(0.5)

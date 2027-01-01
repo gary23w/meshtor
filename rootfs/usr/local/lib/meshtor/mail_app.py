@@ -12,6 +12,7 @@ from gi.repository import Gdk, GLib, Gtk, Pango
 
 import appearance
 import feedback
+import studio
 from mail_client import Mailbox, MailError
 
 # name, capability, explanation, key label, action, attribution/help
@@ -116,7 +117,7 @@ def css(p):
 
 class Mail:
     def __init__(self):
-        self.window = Gtk.Window(title="Mail")
+        self.window = Gtk.Window(title="Mail", role="mail")
         feedback.watch(self.window)
         self.window.set_position(Gtk.WindowPosition.CENTER)
         area = self.window.get_screen().get_display().get_monitor(0).get_workarea()
@@ -125,11 +126,12 @@ class Mail:
         self.window.connect("destroy", self.quit)
         self.window.connect("key-press-event", self.keypress)
         self.window.connect("delete-event", self.before_close)
-        palette = appearance.THEMES[appearance.read()]
-        self.window.set_icon_from_file(palette.app_icon("mail"))
-        style = Gtk.CssProvider()
-        style.load_from_data(css(palette).encode())
-        Gtk.StyleContext.add_provider_for_screen(self.window.get_screen(), style,
+        self.style = Gtk.CssProvider()
+        self.paper = None
+        self.look = self.brand = self.plate_box = self.reader_text = None
+        self.apply_print()
+        self.window.connect("focus-in-event", self.apply_print)
+        Gtk.StyleContext.add_provider_for_screen(self.window.get_screen(), self.style,
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.accounts = []
         self.active = None
@@ -150,6 +152,43 @@ class Mail:
         self.window.show_all()
         self.timer = GLib.timeout_add_seconds(90, self.poll)
 
+    def apply_print(self, *_):
+        # Restyle existing controls in place. Reopening an inbox would lose its
+        # session and rebuilding a composer would throw away the current draft.
+        look = studio.Look("mail", code=self.paper)
+        if self.look and (look.code, look.pin, look.size) == (self.look.code, self.look.pin, self.look.size):
+            return
+        self.look = look
+        self.plate = look.picture(186)
+        self.window.set_icon_from_file(look.palette.app_icon("mail"))
+        rules = css(look.palette)
+        if look.code:
+            space = (5, 10, 14)[look.spacing]
+            rules += f"""
+                textview, textview text {{font: {13 + 2 * look.size}px '{look.face}';}}
+                button#choice, button#selected {{padding:{space}px 12px;}}
+                #subject {{font-family:'{look.face}';}}
+                #provider, #brand {{color:{look.palette.accent};}}
+            """
+        self.style.load_from_data(rules.encode())
+        if self.brand:
+            self.brand.set_text(self.brand_text())
+        if self.reader_text:
+            self.reader_text.set_pixels_below_lines((0, 3, 6)[look.spacing])
+        self.show_plate()
+
+    def brand_text(self):
+        return "Mail" + ("  " + self.look.pin if self.look.pin else "")
+
+    def show_plate(self):
+        if self.plate_box:
+            self.plate_box.set_from_pixbuf(self.plate)
+            self.plate_box.set_visible(self.plate is not None)
+
+    def plate_in(self, parent):
+        self.plate_box = add(parent, Gtk.Image(no_show_all=True))
+        self.show_plate()
+
     def before_close(self, *_):
         if self.sending:
             self.tell("Waiting for a send confirmation. Closing now could leave delivery uncertain.", True)
@@ -157,6 +196,7 @@ class Mail:
         if self.page != "compose":
             return False
         dlg = Gtk.MessageDialog(transient_for=self.window, modal=True, message_type=Gtk.MessageType.QUESTION,
+                                title="Discard draft", icon=self.window.get_icon(),
                                 buttons=Gtk.ButtonsType.NONE, text="Discard this draft and close Mail?")
         dlg.add_button("Keep editing", Gtk.ResponseType.CANCEL)
         dlg.add_button("Discard", Gtk.ResponseType.OK)
@@ -189,12 +229,16 @@ class Mail:
 
     def reset(self, page):
         feedback.dismiss()
+        self.plate_box = self.reader_text = self.brand = None
+        if self.paper:
+            self.paper = None
+            self.apply_print()
         self.page = page
         clear(self.bar)
         clear(self.area)
         logo = add(self.bar, Gtk.Image.new_from_icon_name("loom-mail-symbolic", Gtk.IconSize.LARGE_TOOLBAR))
         logo.set_name("symbol")
-        add(self.bar, label("Mail", "brand"))
+        self.brand = add(self.bar, label(self.brand_text(), "brand"))
         self.tell("")
 
     def tell(self, message, error=False):
@@ -249,6 +293,7 @@ class Mail:
         providers = box(gap=4)
         providers.set_size_request(195, -1)
         add(panel, scroll(providers)).set_min_content_width(197)
+        self.plate_in(providers)
         add(providers, label("CHOOSE A SERVICE", "tag"))
         self.choices = []
         for index, (name, detail, *_) in enumerate(PROVIDERS):
@@ -344,7 +389,10 @@ class Mail:
         refresh.get_accessible().set_name("Refresh")
         feedback.hint(refresh, "Refresh (F5)")
         self.listing = box(gap=3)
-        add(left, scroll(self.listing), True).set_min_content_width(236)
+        column = box(gap=8)
+        self.plate_in(column)
+        add(column, self.listing)
+        add(left, scroll(column), True).set_min_content_width(236)
         add(left, button("Close inbox", self.remove_account))
         right = add(panel, box(gap=14, name="separator"), True)
         line = add(right, box(False))
@@ -366,6 +414,7 @@ class Mail:
 
     def remove_account(self):
         dlg = Gtk.MessageDialog(transient_for=self.window, modal=True, message_type=Gtk.MessageType.QUESTION,
+                                title="Close inbox", icon=self.window.get_icon(),
                                 buttons=Gtk.ButtonsType.NONE, text="Close this inbox?")
         dlg.format_secondary_text("Mail will forget this session. You may lose access to a temporary inbox. "
                                   "This does not delete mail at the provider.")
@@ -389,6 +438,7 @@ class Mail:
         self.tell("Address copied. Other apps can read the clipboard.")
 
     def placeholder(self):
+        self.reader_text = None
         clear(self.reader)
         self.current = None
         add(self.reader, label("Select a message" if self.items else "Waiting for mail", "heading"))
@@ -448,7 +498,9 @@ class Mail:
                                             "address", select=True))
             feedback.hint(sender, message.sender)
             add(self.reader, label(message.date))
-            content = text_area()
+            self.reader_text = content = text_area()
+            if self.look.code:
+                content.set_pixels_below_lines((0, 3, 6)[self.look.spacing])
             content.get_buffer().set_text(text)
             add(self.reader, scroll(content), True)
             if self.active.can_send and not message.sent:
@@ -470,7 +522,34 @@ class Mail:
         add(self.bar, button("Discard", lambda: self.inbox(self.sent)))
         add(self.bar, button("Send", self.send, "primary", "mail-send-symbolic"))
         editor = add(self.area, box(margin=18), True)
-        add(editor, label("From  " + self.active.email, "address", select=True))
+        origin = add(editor, box(False))
+        add(origin, label("From  " + self.active.email, "address", select=True), True)
+        import cabinet
+        prints = cabinet.read()["prints"]
+        if prints:
+            paper = add(origin, Gtk.ComboBoxText())
+            paper.get_accessible().set_name("Local stationery")
+            paper.append_text("Mail default")
+            for name in prints:
+                paper.append_text(name)
+            paper.get_cells()[0].set_property("ellipsize", Pango.EllipsizeMode.END)
+            paper.get_cells()[0].set_property("width-chars", 15)
+            paper.set_active(0)
+
+            def choose(widget):
+                self.paper = prints[widget.get_active_text()] if widget.get_active() > 0 else None
+                self.apply_print()
+                insert.set_sensitive(bool(self.paper))
+                self.tell("Stationery is local. Insert code adds only the print code to the message.")
+
+            def include():
+                if self.paper:
+                    self.body.get_buffer().insert_at_cursor(self.paper)
+                    self.body.grab_focus()
+
+            insert = add(origin, button("Insert code", include))
+            insert.set_sensitive(False)
+            paper.connect("changed", choose)
         self.to = add(editor, Gtk.Entry(placeholder_text="To", text=recipient, max_length=254))
         self.to.get_accessible().set_name("Recipient")
         self.subject = add(editor, Gtk.Entry(placeholder_text="Subject", max_length=250))
@@ -478,7 +557,9 @@ class Mail:
         if message:
             prefix = "" if message.subject.lower().startswith("re:") else "Re: "
             self.subject.set_text((prefix + message.subject)[:250])
-        self.body = text_area(True)
+        self.reader_text = self.body = text_area(True)
+        if self.look.code:
+            self.body.set_pixels_below_lines((0, 3, 6)[self.look.spacing])
         self.body.get_accessible().set_name("Message")
         add(editor, scroll(self.body), True)
         self.tell("Plain text  ·  Check the recipient before sending.")
@@ -502,5 +583,6 @@ class Mail:
 
 if __name__ == "__main__":
     GLib.set_prgname("MeshTorMail")
+    Gdk.set_program_class("MeshTorMail")
     window = Mail()
     Gtk.main()

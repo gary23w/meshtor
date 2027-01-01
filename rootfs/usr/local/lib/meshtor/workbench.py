@@ -163,8 +163,9 @@ class Indicator:
         data = self._status(b'{"action":"indicator"}')
         return data if type(data.get("peers")) is int else {}
 
-    def gate(self):
-        data = self._status(b'{"action":"browser-gate"}')
+    def gate(self, wait=False):
+        data = self._status(b'{"action":"browser-gate","wait":true}' if wait
+                            else b'{"action":"browser-gate"}')
         if (set(data) != {"generation", "web", "waiting"}
                 or not isinstance(data["generation"], str)
                 or not re.fullmatch(r"[a-f0-9]{24}", data["generation"])

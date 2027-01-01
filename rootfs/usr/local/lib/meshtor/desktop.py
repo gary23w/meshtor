@@ -14,11 +14,13 @@ from gi.repository import Gdk, GdkPixbuf, GdkX11, Gio, GLib, Gtk, Pango
 
 import accounts
 import appearance
+import desktop_print
 import feedback
 import rendering
 import start_panel
 import wallpaper
 from layout import DESKS
+from window_roles import APPLICATIONS, terminal
 from workbench import PACKS, TEMPLATES, Indicator, create_project, digest, installed_packs
 
 HOME = Path.home()
@@ -40,14 +42,8 @@ DEVICES = (("Display", "video-display-symbolic", "resolution screen refresh rate
 
 # Match the shipped utilities to the small, single-colour drawings in Home.
 # Other desktop entries keep their icon themes and launch actions.
-APP_GLYPHS = {
-    "meshtor-mail": "mail",
-    "atril": "book", "pcmanfm-desktop-pref": "screen", "galculator": "calc",
-    "geany": "editor", "htop": "load", "jstest-gtk": "games", "org.xfce.mousepad": "text",
-    "nvim": "code", "org.xfce.ristretto": "photo", "org.xfce.mousepad-settings": "settings",
-    "tint2conf": "panel", "debian-uxterm": "terminal", "debian-xterm": "terminal",
-    "org.pulseaudio.pavucontrol": "sound", "xarchiver": "archive", "xfce4-terminal-settings": "tools",
-}
+APP_GLYPHS = {app: glyph for app, (_, glyph) in APPLICATIONS.items()}
+LAUNCHER_NAMES = {app + ".desktop": name for app, (name, _) in APPLICATIONS.items()}
 
 
 def app_glyph(app):
@@ -214,7 +210,8 @@ class Desktop:
         self.window.set_skip_pager_hint(True)
         self.window.set_keep_above(True)
         screen = self.window.get_screen()
-        x, y, self.width, self.height = start_panel.geometry(screen.get_width(), screen.get_height())
+        self.custom = desktop_print.active()
+        x, y, self.width, self.height = self.panel_geometry(screen)
         self.compact = self.width < 900 or self.height < 600
         self.window.set_default_size(self.width, self.height)
         self.window.move(x, y)
@@ -248,7 +245,7 @@ class Desktop:
         for name, icon in NAV:
             self.nav[name] = pack(rail, button(name, lambda n=name: self.go(n), icon, "nav"))
         pack(rail, column(), True)
-        pack(rail, button("Wi-Fi", lambda: self.term("wifi"), "network-wireless-symbolic", "nav"))
+        pack(rail, button("Wi-Fi", lambda: self.term("wifi"), "loom-wifi-symbolic", "nav"))
         if INSTALLED:
             pack(rail, button("Lock", lambda: self.run("xset", "s", "activate"), "system-lock-screen-symbolic", "nav"))
         pack(rail, button("Shut down", self.power, "system-shutdown-symbolic", "nav"))
@@ -293,11 +290,15 @@ class Desktop:
         frame.show_all()
         GLib.timeout_add(1100, self.poll)
 
+    def panel_geometry(self, screen):
+        return start_panel.geometry(screen.get_width(), screen.get_height(),
+                                    top=bool(self.custom and self.custom["edge"] == "top"))
+
     def resolution(self, screen):
         # Keep in-progress forms, verification jobs and selections intact.
-        self.pool.submit(wallpaper.apply, appearance.THEMES[self.theme],
+        self.pool.submit(wallpaper.apply, self.palette,
                          (screen.get_width(), screen.get_height()))
-        x, y, self.width, self.height = start_panel.geometry(screen.get_width(), screen.get_height())
+        x, y, self.width, self.height = self.panel_geometry(screen)
         self.compact = self.width < 900 or self.height < 600
         self.rail.set_size_request(149 if self.compact else 182, -1)
         self.location.set_size_request(102 if self.compact else 150, -1)
@@ -319,12 +320,15 @@ class Desktop:
         if hasattr(self, "cached"):
             self.cached.clear()
         large, contrast = self.prefs
-        palette = appearance.THEMES[name]
-        os.environ["GTK_THEME"] = palette.system_name + ":dark"
+        self.custom = desktop_print.active()
+        palette = desktop_print.palette(name, self.custom)
+        os.environ["GTK_THEME"] = (desktop_print.THEME if self.custom else palette.system_name) + ":dark"
         if contrast:
             palette = palette._replace(bg="#000000", panel="#080808", raised="#151515", edge="#f6f6f6",
                                        accent="#ffe151", secondary="#ffffff", text="#ffffff", muted="#ffffff")
         self.palette = palette
+        if hasattr(self, "app_windows"):
+            self.app_windows.theme(palette)
         bg, panel, raised, edge = palette.bg, palette.panel, palette.raised, palette.edge
         accent, fg, soft = palette.accent, palette.text, palette.muted
         size = (15 if self.compact else 17) if large else (12 if self.compact else 14)
@@ -433,8 +437,11 @@ class Desktop:
             return True
         self.sync_home_backing()
         name = appearance.read()
-        if name != self.theme:
+        if name != self.theme or desktop_print.active() != self.custom:
             self.apply(name)
+            if self.page == "Home":
+                self.go("Home")
+            self.window.move(*self.panel_geometry(self.window.get_screen())[:2])
         if not self.indicator_pending:
             self.indicator_pending = True
             self.later(self.source.read, self.update)
@@ -479,7 +486,8 @@ class Desktop:
             update_label(self.flag, f"{flag} · {peers.upper()}")
 
     def message(self, title, text, confirm=False):
-        dialog = Gtk.MessageDialog(transient_for=self.window, modal=True,
+        dialog = Gtk.MessageDialog(title=title.rstrip("?"), transient_for=self.window, modal=True,
+                                   icon=self.window.get_icon(),
                                    message_type=Gtk.MessageType.QUESTION if confirm else Gtk.MessageType.INFO,
                                    buttons=Gtk.ButtonsType.YES_NO if confirm else Gtk.ButtonsType.OK,
                                    text=title)
@@ -496,19 +504,32 @@ class Desktop:
             self.run("systemctl", "poweroff")
 
     def logout(self):
-        if self.message("Sign out?", "Save your work first. All apps will close. The disk stays unlocked.", True):
-            self.run("loginctl", "terminate-session", "self")
+        if getattr(self, "logging_out", False) or Gtk.grab_get_current():
+            return
+        self.logging_out = True
+        try:
+            note = ("The encrypted disk will stay unlocked." if INSTALLED else
+                    "Sign in again as user with the password you set at startup.")
+            if self.message("Log out to the text console?",
+                            "All apps will close. Save your work first. " + note, True):
+                self.end_session()
+        finally:
+            self.logging_out = False
+
+    def end_session(self):
+        # Only a physical double tap bypasses the button's confirmation.
+        self.run("/usr/bin/python3", "-I", "-B", "/usr/local/lib/meshtor/display_modes.py", "--logout")
 
     def toggle(self):
         if self.window.get_visible():
             self.minimize()
             return
         name = appearance.read()
-        if name != self.theme:
+        if name != self.theme or desktop_print.active() != self.custom:
             self.apply(name)
         self.go("Home")
         screen = self.window.get_screen()
-        x, y, _, _ = start_panel.geometry(screen.get_width(), screen.get_height())
+        x, y, _, _ = self.panel_geometry(screen)
         self.window.move(x, y)
         # A toggle arrives over a socket, outside the GTK event stream.
         # An old event time leaves keyboard focus on the previous application.
@@ -545,7 +566,7 @@ class Desktop:
             self.message("Unable to open", "Check that this program is installed.")
 
     def term(self, *cmd):
-        self.run("xfce4-terminal", "--disable-server", *(["--execute", *cmd] if cmd else []))
+        self.run(*terminal(*cmd, palette=self.palette))
 
     def keys(self, _, event):
         name = Gdk.keyval_name(event.keyval)
@@ -659,21 +680,29 @@ class Desktop:
         self.network = pack(heading, label("", "title"))
         self.detail = pack(heading, label("", "fine", True))
         if self.width >= 775 and not self.prefs[1]:
-            scene = Gtk.DrawingArea()
-            scene.set_size_request(204 if self.compact else 330, 82 if self.compact else 118)
-            scene.connect("draw", lambda area, cr: weave(area, cr, self.palette))
+            width = 204 if self.compact else 330
+            if self.custom:
+                plate = desktop_print.illustration(self.custom, width)
+                scene = Gtk.Image.new_from_pixbuf(plate) if plate else Gtk.Box()
+            else:
+                scene = Gtk.DrawingArea()
+                scene.set_size_request(width, 82 if self.compact else 118)
+                scene.connect("draw", lambda area, cr: weave(area, cr, self.palette))
             pack(banner, scene)
         self.connection()
         pack(self.content, label("QUICK LAUNCH", "key"))
         options = [
             ("Web", "Internets and onion sites", "loom-web-symbolic", lambda: self.run("web")),
-            (("Notes", "Local text editor", "loom-editor-symbolic", lambda: self.run("mousepad")) if OFFLINE else
+            (("Text editor", "Local notes", "loom-text-symbolic", lambda: self.run("mousepad")) if OFFLINE else
              ("Chat", "People and threads", "loom-chat-symbolic", lambda: self.run("chat"))),
             ("Games", "Arcade and puzzles", "loom-games-symbolic", lambda: self.run("games")),
-            (("Network", "Wi-Fi or Ethernet", "network-wired-symbolic", lambda: self.term("wifi")) if OFFLINE else
+            (("Wi-Fi", "Wi-Fi or Ethernet", "loom-wifi-symbolic", lambda: self.term("wifi")) if OFFLINE else
              ("Friends", "Private groups", "loom-friends-symbolic", lambda: self.run("friends"))),
             ("Files", "Home and downloads", "loom-files-symbolic", lambda: self.run("pcmanfm", str(HOME))),
             ("Tools", "Share and manage", "loom-tools-symbolic", lambda: self.run("tools"))]
+        if self.custom:
+            by_name = dict(zip(desktop_print.HOME, options))
+            options = [by_name[name] for name in self.custom["home"]]
         self.shortcuts = [self.shortcut(*item, index=i) for i, item in enumerate(options, 1)]
         shortcuts = pack(self.content, Gtk.Grid(column_homogeneous=True, column_spacing=24))
         for i, item in enumerate(self.shortcuts):
@@ -699,7 +728,8 @@ class Desktop:
         sections = (
             ("Desktop", (("Toggle Start", "Super+Space"), ("Open Agent Garrett", "Super+G"), ("Open Web", "Super+B"),
                          ("Open Files", "Super+E"), ("Open Terminal", "Ctrl+Alt+T"),
-                         ("Switch windows", "Alt+Tab"), ("Screen reader", "Super+Alt+S"))),
+                         ("Switch windows", "Alt+Tab"), ("Screen reader", "Super+Alt+S"),
+                         ("Log out immediately", "Hold Super + F9 twice"))),
             ("Windows and workspaces", (
                 ("Tile left or right", "Super+Left or Right"), ("Maximize or restore", "Super+Up"),
                 ("Minimize", "Super+Down"), ("Close window", "Alt+F4"),
@@ -755,7 +785,7 @@ class Desktop:
                                                        "meshtor-web.desktop", "xfce4-terminal.desktop",
                                                        "pcmanfm.desktop"):
                     continue
-                title = "Editor" if ident == "geany.desktop" else app.get_display_name()
+                title = LAUNCHER_NAMES.get(ident, app.get_display_name())
                 index.append((title, app, ident.startswith("sgt-"),
                               f"{title} {app.get_display_name()} {app.get_executable()} {app.get_description() or ''}".casefold()))
             return sorted(index, key=lambda row: row[0].casefold())
@@ -799,6 +829,10 @@ class Desktop:
                 matches[0][1]()
 
     def launch_app(self, app):
+        if (app.get_executable() in ("nvim", "htop")
+                and app.get_filename() == "/usr/share/applications/" + app.get_executable() + ".desktop"):
+            self.term(app.get_executable())
+            return
         try:
             app.launch([], Gdk.Display.get_default().get_app_launch_context())
             self.minimize()
@@ -811,10 +845,15 @@ class Desktop:
         device_match = None
         for title, command, icon in [
             ("Web", ["web"], "loom-web-symbolic"),
-            ("Terminal", ["xfce4-terminal"], "loom-terminal-symbolic"),
+            ("Terminal", terminal(palette=self.palette), "loom-terminal-symbolic"),
             ("Games", ["games"], "loom-games-symbolic"),
+            ("Meridian Rush", ["python3", "-I", "-B", "/usr/local/lib/meshtor/flight_game.py", "rush"], "loom-rush-symbolic"),
+            ("Vesper Patrol", ["python3", "-I", "-B", "/usr/local/lib/meshtor/flight_game.py", "patrol"], "loom-patrol-symbolic"),
+            ("Luanti · Minetest", ["python3", "-I", "-B", "/usr/local/lib/meshtor/blocks.py"], "loom-games-symbolic"),
             ("Orbit catch", ORBIT, "loom-orbit-symbolic"),
             ("Rain benchmark", ["rain"], "loom-rain-symbolic"),
+            ("Meridian 3D benchmark", ["rain", "--meridian"], "loom-meridian-symbolic"),
+            ("Meridian Storm benchmark", ["rain", "--storm"], "loom-storm-symbolic"),
             ("Files", ["pcmanfm", str(HOME)], "loom-files-symbolic"),
             ("Tools", ["tools"], "loom-tools-symbolic"),
             *((("Chat", ["chat"], "loom-chat-symbolic"),
@@ -923,7 +962,7 @@ class Desktop:
                 elif isinstance(result, OSError):
                     self.message("Could not save", "Check the Projects folder and available disk space.")
                 else:
-                    self.run("xfce4-terminal", "--working-directory=" + str(result.parent))
+                    self.run(*terminal(directory=result.parent, palette=self.palette))
                     self.run("geany", str(result))
                     if form.get_parent():
                         name.set_text("")
@@ -937,10 +976,10 @@ class Desktop:
         pack(self.content, label("TOOLS", "key"))
         grid(self.content, 2, [
             button("Projects", self.open_projects, "loom-files-symbolic"),
-            button("Python console", lambda: self.term("python3"), "loom-terminal-symbolic"),
-            button("Neovim", lambda: self.term("nvim"), "accessories-text-editor-symbolic"),
+            button("Python console", lambda: self.term("python3"), "loom-code-symbolic"),
+            button("Neovim", lambda: self.term("nvim"), "loom-code-symbolic"),
             button("Agent Garrett", lambda: self.run("/usr/local/bin/agent-garrett"), "agent-garrett"),
-            button("Geany", lambda: self.run("geany"), "loom-editor-symbolic"),
+            button("Editor", lambda: self.run("geany"), "loom-editor-symbolic"),
             button("Terminal", self.term, "loom-terminal-symbolic"),
             button("Play Orbit catch", lambda: self.run(*ORBIT), "loom-orbit-symbolic"),
             button("File integrity", lambda: self.go("Privacy"), "loom-privacy-symbolic")])
@@ -1020,7 +1059,8 @@ class Desktop:
             if expected and not re.fullmatch("[0-9a-f]{64}", expected):
                 state.set_text("Enter all 64 hexadecimal characters.")
                 return
-            chooser = Gtk.FileChooserDialog(title="Select a local file", transient_for=self.window,
+            chooser = Gtk.FileChooserDialog(title="Select a local file", transient_for=self.window, modal=True,
+                                            icon=self.window.get_icon(),
                                             action=Gtk.FileChooserAction.OPEN)
             chooser.set_local_only(True)
             chooser.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Verify", Gtk.ResponseType.OK)
@@ -1071,7 +1111,7 @@ class Desktop:
     def mark_theme(self):
         # Keep keyboard focus and scroll position when either picker changes.
         for key, item in self.content.themes.items():
-            selected = key == self.theme
+            selected = key == self.theme and not self.custom
             ctx = item.get_style_context()
             ctx.remove_class("action" if selected else "primary")
             ctx.add_class("primary" if selected else "action")
@@ -1085,12 +1125,36 @@ class Desktop:
             self.content.themes = {}
             DevicePanel(self, device)
             return
+        import stacks
+        library = stacks.menu()
+        if library["items"]:
+            line = pack(self.content, row())
+            pack(line, label("Design stack", "heading"))
+            picker = pack(line, Gtk.ComboBoxText(), True)
+            picker.get_accessible().set_name("Design stack")
+            picker.append("personal", "My settings")
+            for item in library["items"]:
+                suffix = " · built in" if item["installed"] else " · downloaded"
+                picker.append(item["id"], item["name"] + suffix + " · " + item["id"][:8])
+            picker.set_active_id(library["active"] or "personal")
+
+            def choose(widget):
+                key = widget.get_active_id()
+                try:
+                    stacks.select("" if key == "personal" else key)
+                    self.apply(self.theme)
+                except (ValueError, OSError):
+                    self.message("Appearance", "That design is unavailable. Reopen Settings.")
+            picker.connect("changed", choose)
+            pack(self.content, label("Reopen apps for new prints. My settings restores your own designs.", "muted", True))
         pack(self.content, label("Desktop theme", "heading"))
 
         def theme(name):
-            if self.theme == name:
+            if self.theme == name and not self.custom:
                 return
             try:
+                if self.custom:
+                    desktop_print.save(None)
                 appearance.write(name)
                 self.apply(name)
             except OSError:
@@ -1100,9 +1164,15 @@ class Desktop:
             for key, title in appearance.CHOICES.items()}
         self.mark_theme()
         grid(self.content, 3, self.content.themes.values())
+        pack(self.content, label("Web → Studio → Desktop for custom prints and pinned apps. "
+                                 "Choosing a theme here restores the standard desktop.", "muted", True))
         pack(self.content, label("DEVICES", "key"))
         grid(self.content, 3, [button(title, lambda t=title: self.go("Settings", device=t), icon)
                                for title, icon, _ in DEVICES])
+        def background():
+            import backgrounds
+            backgrounds.select(self)
+        pack(self.content, button("Desktop background", background, "image-x-generic-symbolic"))
         if INSTALLED:
             pack(self.content, label("LOCAL LOGIN", "key"))
             grid(self.content, 2, [
@@ -1131,10 +1201,12 @@ class Desktop:
             button("Keyboard shortcuts", lambda: self.go("Shortcuts"), "loom-keys-symbolic")])
         pack(self.content, label("SYSTEM", "key"))
         grid(self.content, 2, [
-            button("Wi-Fi", lambda: self.term("wifi"), "network-wireless-symbolic"),
+            button("Wi-Fi", lambda: self.term("wifi"), "loom-wifi-symbolic"),
             button("Controller", lambda: self.run("jstest-gtk"), "loom-games-symbolic"),
             button("Rain benchmark", lambda: self.run("rain"), "loom-rain-symbolic"),
-            button("Performance", lambda: self.term("htop"), "loom-load-symbolic")])
+            button("System monitor", lambda: self.term("htop"), "loom-load-symbolic"),
+            button("Meridian 3D benchmark", lambda: self.run("rain", "--meridian"), "loom-meridian-symbolic"),
+            button("Meridian Storm benchmark", lambda: self.run("rain", "--storm"), "loom-storm-symbolic")])
 
 
 def main(session_renderer=None):
@@ -1142,5 +1214,11 @@ def main(session_renderer=None):
     GLib.set_application_name("Home")
     Gdk.set_program_class("MeshHome")
     desktop = Desktop(session_renderer)
-    desktop.start_socket = start_panel.listen(GLib, desktop.toggle)
-    Gtk.main()
+    from app_windows import AppWindows
+    desktop.app_windows = AppWindows(desktop.palette)
+    desktop.start_socket = start_panel.listen(GLib, desktop.toggle, desktop.logout)
+    desktop.logout_key = start_panel.bind_logout(GLib, desktop.end_session)
+    try:
+        Gtk.main()
+    finally:
+        desktop.app_windows.close()

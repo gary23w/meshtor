@@ -42,6 +42,40 @@ const REVERSE_AFTER: Duration = Duration::from_millis(3800);
 const WAIT: Duration = Duration::from_secs(40);
 const GREETING: &[u8] = b"mt-live-1\n";
 const PORT: u16 = 9002;
+
+fn data_frame(src: Addr, dst: Addr, direct: bool, line: &str) -> Option<Vec<u8>> {
+    let content = social::wire_message(line)?;
+    let mut body = Vec::with_capacity(content.len() + 3);
+    body.push(packet::CHAT);
+    if direct {
+        body.extend([0, b'D']);
+    }
+    body.extend_from_slice(&content);
+    Some(packet::build_ipv6(src, dst, &body))
+}
+
+// Drain only frames already waiting for this peer. Bound each burst so a
+// busy download yields to probes and directory updates. Never wait for a batch.
+fn queued_data(
+    rx: &mut mpsc::Receiver<(bool, String)>,
+    src: Addr,
+    dst: Addr,
+    first: usize,
+) -> impl Iterator<Item = Vec<u8>> + '_ {
+    let (mut bytes, mut slots) = (first, 3);
+    std::iter::from_fn(move || {
+        while slots > 0 && bytes < 48 * 1024 {
+            slots -= 1;
+            let (direct, line) = rx.try_recv().ok()?;
+            if let Some(data) = data_frame(src, dst, direct, &line) {
+                bytes += data.len();
+                return Some(data);
+            }
+        }
+        None
+    })
+}
+
 struct Peer {
     onion: String,
     tx: mpsc::Sender<(bool, String)>,
@@ -269,11 +303,14 @@ impl Network {
                     body.extend(capability);
                     let hello = packet::build_ipv6(me.id.addr(), peer, &body);
                     if !matches!(
-                        timeout(WAIT, write.send(FrameType::Data, &hello)).await,
+                        timeout(WAIT, write.send_buffered(FrameType::Data, &hello)).await,
                         Ok(Ok(()))
                     ) {
                         return;
                     }
+                }
+                if !matches!(timeout(WAIT, write.flush()).await, Ok(Ok(()))) {
+                    return;
                 }
             }
             let mut tick = tokio::time::interval(Duration::from_secs(45));
@@ -340,15 +377,22 @@ impl Network {
                     },
                     line=rx.recv()=> {
                         let Some((direct,line))=line else{break};
-                        let mut b=vec![packet::CHAT];
-                        if direct{b.extend([0,b'D'])}
-                        let Some(content) = social::wire_message(&line) else {continue};
+                        let Some(data) = data_frame(me.id.addr(), peer, direct, &line) else {continue};
                         active = true;
-                        b.extend_from_slice(&content);
-                        (FrameType::Data,packet::build_ipv6(me.id.addr(),peer,&b))
+                        (FrameType::Data,data)
                     }
                 };
-                if !matches!(timeout(WAIT, write.send(t, &data)).await, Ok(Ok(()))) {
+                let send = async {
+                    if t != FrameType::Data {
+                        return write.send(t, &data).await;
+                    }
+                    write.send_buffered(t, &data).await?;
+                    for next in queued_data(&mut rx, me.id.addr(), peer, data.len()) {
+                        write.send_buffered(FrameType::Data, &next).await?;
+                    }
+                    write.flush().await
+                };
+                if !matches!(timeout(WAIT, send).await, Ok(Ok(()))) {
                     break;
                 }
             }
@@ -1331,6 +1375,30 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn queued_frames_preserve_order_direct_flags_and_control_opportunities() {
+        let (tx, mut rx) = mpsc::channel(8);
+        let (src, dst) = ([7; 16], [9; 16]);
+        assert!(queued_data(&mut rx, src, dst, 0).next().is_none());
+        for (i, line) in ["one", "two", "three", "four"].iter().enumerate() {
+            tx.try_send((i == 1, line.to_string())).unwrap();
+        }
+        let frames: Vec<_> = queued_data(&mut rx, src, dst, 42).collect();
+        assert_eq!(frames.len(), 3);
+        assert_eq!(&frames[0][41..], b"one");
+        assert_eq!(&frames[1][41..], b"\x00Dtwo");
+        assert_eq!(&frames[2][41..], b"three");
+        assert_eq!(queued_data(&mut rx, src, dst, 48 * 1024).count(), 0);
+        assert_eq!(rx.try_recv().unwrap().1, "four");
+        tx.try_send((true, "\0G[\"global1\",\"piece\",bad]".into()))
+            .unwrap();
+        tx.try_send((false, "valid".into())).unwrap();
+        assert_eq!(
+            &queued_data(&mut rx, src, dst, 1).next().unwrap()[41..],
+            b"valid"
+        );
+    }
+
     #[test]
     fn hints_and_text() {
         assert!(onion(&format!("{}.onion", "b".repeat(56))));

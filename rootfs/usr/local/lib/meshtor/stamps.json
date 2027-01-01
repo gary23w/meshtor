@@ -1,0 +1,44 @@
+{
+  "web": [
+    "North star",
+    "Put the night train on All Internets.",
+    "✦",
+    1,
+    1
+  ],
+  "chat": [
+    "Night song",
+    "Set Chat in Mono type.",
+    "♬",
+    2,
+    2
+  ],
+  "mail": [
+    "Air post",
+    "Set Mail in Book type.",
+    "✉",
+    2,
+    0
+  ],
+  "tools": [
+    "Rook",
+    "Use Carbon paper for Games & Tools.",
+    "♜",
+    0,
+    5
+  ],
+  "set": [
+    "Clover",
+    "Use one print across all four.",
+    "♣",
+    null,
+    null
+  ],
+  "remix": [
+    "Daybreak",
+    "Change an imported print and save it for an app.",
+    "☀",
+    null,
+    null
+  ]
+}

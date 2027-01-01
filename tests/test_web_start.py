@@ -22,7 +22,14 @@ class WebStart(unittest.TestCase):
         self.module = module
         b = self.b = module.Browser.__new__(module.Browser)
         b.history = module.SiteHistory()
+        b.chrome = MagicMock()
         b.initial = b.initial_timer = b.site = b.generation = b.pending = b.requested = None
+        b.wait_source = b.first_document = None
+        b.location_source = None
+        b.queued_at = b.route_at = b.navigation_at = b.clock_start = b.page_finished = None
+        b.timing = MagicMock()
+        b.timing.get_visible.return_value = False
+        b.images, b.wait_images = True, MagicMock()
         for field in ("pool", "cancel", "entry", "spinner", "tell", "style", "drop_site",
                       "update", "portal", "views", "outside"):
             setattr(b, field, MagicMock())
@@ -270,12 +277,12 @@ class WebStart(unittest.TestCase):
         data = {"web": True, "generation": "f"*24, "waiting": False}
         future.cancelled.return_value = False
         future.exception.return_value = None
-        future.result.return_value = data
+        future.result.return_value = (data, "Standard", None)
         gate.attach(page)
         gate.attach(second)
         gate.detach(page)
         self.assertEqual(submit.call_count, 1)
-        with patch("appearance.read", return_value="Standard"):
+        with patch("appearance.read") as appearance_read:
             gate.result(future, (page,))
             page.gate_result.assert_not_called()
             second.gate_result.assert_not_called()
@@ -285,7 +292,8 @@ class WebStart(unittest.TestCase):
             self.assertEqual(submit.call_count, 3)
             gate.result(future, (second, fresh))
             self.assertEqual(submit.call_count, 3)
-            fresh.gate_result.assert_called_once_with(data, "Standard")
+            fresh.gate_result.assert_called_once_with(data, "Standard", None)
+            appearance_read.assert_not_called()
             self.glib.timeout_add.assert_called_once_with(1800, gate.refresh)
             gate.detach(fresh)
             gate.detach(second)
@@ -303,6 +311,79 @@ class WebStart(unittest.TestCase):
         b.gate_result(None, "0rcus")
         b.home.assert_called_once()
         self.assertFalse(b.enabled)
+
+    def test_only_an_explicit_waiting_tab_requests_a_gateway_wakeup(self):
+        b = self.b
+        with patch.object(self.module, "ThreadPoolExecutor"):
+            gate = self.module.WindowGate()
+        b.initial = None
+        gate.attach(b)
+        gate.pool.submit.assert_called_once_with(gate.snapshot, False)
+        gate.pending = False
+        b.chrome.gate = gate
+        b.submit("example.org")
+        gate.pool.submit.assert_called_with(gate.snapshot, True)
+        b.cancel_initial()
+        self.assertNotIn(b, gate.pages)
+        b.gate_result(dict(web=True, waiting=False, generation=b.generation), "Standard")
+        b.pool.submit.assert_not_called()
+        self.assertFalse(b.enabled)
+
+    def test_portal_queued_address_keeps_generation_check_on_wakeup(self):
+        b = self.b
+        b.submit("example.org")
+        b.gate_result(dict(web=True, waiting=False, generation="b"*24), "Standard")
+        b.pool.submit.assert_not_called()
+        self.assertIsNone(b.initial)
+        b.chrome.gate.detach.assert_called_with(b)
+
+    def test_location_bursts_paint_once_and_do_not_clobber_typing(self):
+        b = self.b
+        b.site = site = MagicMock()
+        b.entry.is_focus.return_value = False
+        b.location_changed(site)
+        b.location_changed(site)
+        self.glib.idle_add.assert_called_once()
+        site.get_uri.return_value = "https://example.org/last"
+        b.entry.set_text.assert_not_called()
+        self.assertFalse(b.flush_location(site))
+        b.entry.set_text.assert_called_once_with("https://example.org/last")
+        b.entry.set_text.reset_mock()
+        b.entry.is_focus.return_value = True
+        b.flush_location(site)
+        b.entry.is_focus.return_value = False
+        b.site = MagicMock()
+        b.flush_location(site)
+        b.entry.set_text.assert_not_called()
+
+    def test_speed_panel_counts_wait_once_and_clears_timings_on_next_load(self):
+        b = self.b
+        b.timing_label = MagicMock()
+        self.glib.get_monotonic_time.return_value = 2_000_000
+        b.submit("example.org")
+        b.route_details()
+        b.timing_label.set_text.assert_called_with("Waiting for Tor access…")
+        self.glib.get_monotonic_time.return_value = 3_200_000
+        b.network(b.generation, True, False)
+        self.assertIsNone(b.queued_at)
+        self.assertEqual(b.clock_start, 2_000_000)
+        b.site, b.scripts, b.pending = MagicMock(), True, None
+        self.glib.get_monotonic_time.return_value = 3_500_000
+        b.load("https://example.org/")
+        b.first_document, b.page_finished = 4_000_000, 4_500_000
+        b.route_details()
+        label = b.timing_label.set_text.call_args.args[0]
+        for marker in ("1.20 s", "1.50 s", "2.00 s", "2.50 s"):
+            self.assertIn(marker, label)
+        self.assertNotIn("example.org", label)
+        self.glib.get_monotonic_time.return_value = 5_000_000
+        b.load("https://example.org/next")
+        self.assertEqual(b.elapsed(5_019_000), "19 ms")
+        b.route_details()
+        label = b.timing_label.set_text.call_args.args[0]
+        self.assertNotIn("Route requested", label)
+        self.assertNotIn("Sent to WebKit", label)
+        self.assertNotIn("2.50 s", label)
 
     def test_search_needs_a_separate_explicit_action(self):
         b = self.b
@@ -434,6 +515,29 @@ class WebStart(unittest.TestCase):
         b.open.assert_called_with("https://two.org/", travelling=True)
         self.assertFalse(b.history.future)
 
+    def test_restored_get_survives_site_change_but_does_not_authorize_a_form(self):
+        history, view, url = self.b.history, MagicMock(), "https://one.org/a"
+        view.get_uri.return_value = url
+        item = self.commit(view, url)
+        listing = view.get_back_forward_list()
+        listing.get_nth_item.side_effect = {0: item}.get
+        history.begin()
+        history.committed(view)
+        history.archive(view)
+        self.assertEqual(list(history.past), [url])
+        decision = MagicMock()
+        decision.get_request().get_http_method.return_value = "POST"
+        decision.get_response().get_uri.return_value = url
+        history.received(decision)
+        history.committed(view)
+        self.assertNotIn(item, history.items)
+        history.committed(view)
+        self.assertNotIn(item, history.items)
+        other = self.commit(view, url)
+        view.get_uri.return_value = url + "?code=private"
+        history.committed(view)
+        self.assertNotIn(other, history.items)
+
     def test_history_drops_forms_credentials_and_new_branches(self):
         b = self.b
         b.site = view = MagicMock()
@@ -539,6 +643,112 @@ class WebStart(unittest.TestCase):
             decision.is_main_frame_main_resource.return_value = True
             b.decide(b.site, decision, web.WK.PolicyDecisionType.RESPONSE, False)
             decision.ignore.assert_called_once_with()
+
+    def test_connection_notice_only_fills_a_blank_wait_and_never_steals_focus(self):
+        b = self.b
+        b.wait_box, b.wait_text, b.excerpt = MagicMock(), MagicMock(), MagicMock()
+        b.enabled = True
+        b.open("https://www.debian.org/")
+        self.glib.timeout_add.assert_called_with(1200, b.show_wait)
+        b.wait_box.show.assert_not_called()
+        b.wait_box.get_visible.return_value = False
+        self.assertFalse(b.show_wait())
+        b.wait_box.show.assert_called_once()
+        b.wait_box.grab_focus.assert_not_called()
+        b.wait_box.get_visible.return_value = True
+        self.assertFalse(b.show_wait())
+        b.wait_box.get_visible.return_value = False
+        b.first_document = 123
+        self.assertFalse(b.show_wait())
+        b.wait_box.show.assert_called_once()
+        b.wait_source = 45
+        b.clear_wait()
+        self.glib.source_remove.assert_called_with(45)
+        self.assertIsNone(b.wait_source)
+        b.wait_box.hide.assert_called_once()
+
+    def test_skip_images_keeps_the_tor_route_and_does_not_restart_webkit(self):
+        b = self.b
+        b.enabled = True
+        b.pictures = MagicMock()
+        b.wait_box = MagicMock()
+        b.restart = MagicMock()
+        b.open("https://www.debian.org/")
+        b.site = MagicMock()
+        b.site.get_opacity.return_value = 0
+        owner = b.pending
+        b.toggle_wait_images(b.wait_images)
+        b.pictures.set_active.assert_called_once_with(False)
+        for value in (False, True):
+            b.pictures.get_active.return_value = value
+            b.images_changed(b.pictures)
+            b.site.get_settings().set_auto_load_images.assert_called_with(value)
+            self.assertEqual(b.images, value)
+            self.assertIs(owner, b.pending)
+            b.restart.assert_not_called()
+        b.first_document = 123
+        b.toggle_wait_images(b.wait_images)
+        b.pictures.set_active.assert_called_once_with(False)
+
+    def test_live_history_is_only_for_regular_site_views(self):
+        b, web = self.b, self.module
+        b.scope, b.scripts, b.image_pack = ("https", "www.debian.org"), True, None
+        self.assertTrue(b.allow_restore())
+        for field, new in (("scope", None), ("scope", ("https", web.GARRETT)),
+                           ("scope", ("https", web.DASH)), ("scripts", False),
+                           ("reading", True), ("image_pack", ("pack",)), ("account_route", True),
+                           ("tabs", MagicMock(managed=True))):
+            with self.subTest(field=field), patch.object(b, field, new):
+                self.assertFalse(b.allow_restore())
+
+    def test_sensitive_responses_disable_live_history_until_the_view_is_destroyed(self):
+        b, web = self.b, self.module
+        b.site, b.image_pack = MagicMock(), None
+        kind = web.WK.PolicyDecisionType.RESPONSE
+        change = b.site.get_settings().set_enable_page_cache
+        for method, query, code, cache, allowed in (
+                ("GET", "", 200, "private, max-age=0, must-revalidate", True),
+                ("POST", "", 200, "", False),
+                ("GET", "?code=123", 200, "", False),
+                ("GET", "", 403, "", False),
+                ("GET", "", 200, "private, NO-STORE", False),
+                ("GET", "", 200, "no-cache", False),
+                ("GET", "", 200, "public", True)):
+            with self.subTest(method=method, query=query, status=code, cache=cache):
+                decision = MagicMock()
+                decision.get_request().get_http_method.return_value = method
+                response = decision.get_response()
+                response.get_uri.return_value = "https://www.debian.org/" + query
+                response.get_status_code.return_value = code
+                response.get_http_headers().get_list.return_value = cache
+                change.reset_mock()
+                self.assertFalse(b.decide(b.site, decision, kind, False))
+                if allowed:
+                    change.assert_not_called()
+                else:
+                    change.assert_called_once_with(False)
+
+    def test_enter_does_not_restart_a_submitted_get_before_commit(self):
+        for target in ("https://www.debian.org/", self.module.SEARCH_PAGE):
+            with self.subTest(target=target):
+                b = self.b
+                b.pending = b.site = b.requested = None
+                b.submitted_get = False
+                b.enabled = True
+                b.pool.submit.reset_mock()
+                b.open(target)
+                b.open(target)
+                b.pool.submit.assert_called_once()
+                b.pending, b.site = None, MagicMock()
+                b.scope, b.scripts = self.module.site_key(target), True
+                b.load(target)
+                b.open(target)
+                b.site.load_uri.assert_called_once_with(target)
+                b.site.is_loading.return_value = False
+                b.open(target)
+                self.assertEqual(b.site.load_uri.call_count, 2)
+                b.open(target, reset=True)
+                self.assertEqual(b.pool.submit.call_count, 2)
 
     def test_only_last_submitted_path_uses_the_pending_onion_connection(self):
         b, site = self.b, self.module.SEARCH_PAGE

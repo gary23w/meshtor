@@ -20,8 +20,6 @@ body[data-color="mint"]{--page:#76f2c7}
 body[data-color="sky"]{--page:#96caff}
 body[data-color="lilac"]{--page:#cbb1fc}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "DejaVu Sans",sans-serif;overflow-wrap:anywhere}
-body[data-theme="0rcus"] #home img{filter:grayscale(1) sepia(1) saturate(4) hue-rotate(330deg)}
-body[data-theme="Agent Garrett"] #home img{filter:grayscale(1) brightness(1.35)}
 .wrap{max-width:1192px;padding-inline:clamp(16px,4vw,46px);margin:auto}
 h1,h2,p{margin:0}
 #bundle{margin:24px 0}
@@ -74,7 +72,8 @@ header,.strip{border-bottom:1px solid var(--line);background:var(--panel)}
 .bar,.bar nav,#home,.stage,.actions,.connections,.heading,.more,.search,#privateNav,#address,#tools,.row,.site,.categories,#networks{display:flex;align-items:center}
 .bar{min-height:54px;gap:18px}
 #home,.bar nav button,#settings,.link,#dismiss,#close{background:none;border:0;padding:0}
-#home{font-size:18px;gap:10px}
+#home{font-size:18px;gap:8px}
+#home svg{width:24px;height:24px;stroke-width:1.5}
 .bar nav{margin-left:auto;gap:clamp(12px,2vw,28px)}
 .bar nav,.more{color:var(--mut)}
 .bar a:hover,.bar button:hover:not(:disabled),.link:hover:not(:disabled){background:none;color:var(--accent)}

@@ -2,6 +2,8 @@ import os
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import desk
+desk.use_print("tools")
 from desk import *
 import rendering
 import wallpaper
@@ -40,15 +42,15 @@ for i in range(3):
 items = [
     ("Files", "Browse files and downloads", lambda: launch("pcmanfm", str(Path.home()))),
     ("Text editor", "Write notes or scripts", lambda: launch("mousepad")),
-    ("Software", "Browsers and Debian packages", lambda: term("apps", title="Software")),
+    ("Software", "Browsers and Debian packages", lambda: term("apps")),
     ("Friends", "Create or join a private room", lambda: launch("friends")),
     ("Share files", "Open a private group", lambda: launch("share")),
-    ("Python 3", "Interactive console", lambda: term("python3", title="Python")),
-    ("Host a room", "Start a chat in Terminal", lambda: term("room", title="Host a room")),
-    ("Join a room", "Room ID and password", lambda: term("chat", "-", "-", title="Join a room")),
-    ("System monitor", "Activity and memory", lambda: term("htop", title="System monitor")),
-    ("Serve", "Private engine network", lambda: term("serve", title="Serve a network")),
-    ("Connect", "Engine ID and password", lambda: term("connect", "-", "-", title="Connect")),
+    ("Python console", "Interactive Python 3", lambda: term("python3")),
+    ("Host a room", "Start a chat in Terminal", lambda: term("room")),
+    ("Join a room", "Room ID and password", lambda: term("chat", "-", "-")),
+    ("System monitor", "Activity and memory", lambda: term("htop")),
+    ("Serve a network", "Private engine network", lambda: term("serve")),
+    ("Connect", "Engine ID and password", lambda: term("connect", "-", "-")),
     ("Terminal", "Git, nano, jq, curl and more", lambda: term()),
 ]
 for i, (title, note, action) in enumerate(items):

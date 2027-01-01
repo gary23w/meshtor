@@ -12,6 +12,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 import networks
+import studio
+import cabinet
 
 PROFILE = "internets.json"
 COLORS = ("mint", "sky", "amber", "lilac")
@@ -112,7 +114,7 @@ def create(title, color, listed, offline, password):
         nonce = secrets.token_bytes(12)
         box = nonce + AESGCM(key_for(pub, password)).encrypt(nonce, secret, prefix.encode() + pub)
     token = prefix + encode(pub + box)
-    doc = document(dict(GLOBAL, title=title, intro="Welcome to " + text(title, 48) + ".", color=color))
+    doc = document(dict(GLOBAL, pages={}, title=title, intro="Welcome to " + text(title, 48) + ".", color=color))
     return {"token": token, "owner": encode(private.private_bytes_raw()), "secret": secret.hex(),
             "listed": bool(listed and not offline), "mesh": bool(listed and not offline),
             "doc": doc, "name": title, "host": ""}
@@ -183,6 +185,8 @@ def check_profile(key, record, offline):
         return
     data = details(record["token"])
     require(data["id"] == key and data["offline"] == offline)
+    require("look" not in record or studio.valid(record["look"]))
+    require("front" not in record or cabinet.front(record["front"]))
     require(re.fullmatch("[0-9a-f]{32}", record["secret"]) and type(record["listed"]) is bool)
     text(record["name"], 48)
     if "owner" in record:
@@ -216,5 +220,10 @@ def load(offline):
         return {}
     require(isinstance(items, dict) and len(items) <= 32)
     for key, record in items.items():
+        # A damaged cosmetic preference must not lock the owner out of their keys.
+        if isinstance(record, dict) and "look" in record and not studio.valid(record["look"]):
+            del record["look"]
+        if isinstance(record, dict) and "front" in record and not cabinet.front(record["front"]):
+            del record["front"]
         check_profile(key, record, offline)
     return items

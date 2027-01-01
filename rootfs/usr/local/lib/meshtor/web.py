@@ -12,6 +12,7 @@ import subprocess
 os.environ["TZ"] = "UTC"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import appearance
+import desktop_print
 from rendering import accelerated
 COMPOSITE = accelerated()
 if not COMPOSITE:
@@ -30,7 +31,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango, WebKit2 as WK
 import feedback
 if _local_paint:
     del os.environ["GDK_RENDERING"]
-from destinations import GARRETT, HOME, address, portal_address, site_key, site_policy, site_route, verification_frame, viewport
+from destinations import DASH, GARRETT, HOME, address, portal_address, site_key, site_policy, site_route, verification_frame, viewport
 
 GLib.set_prgname("MeshTorWeb")
 
@@ -45,7 +46,8 @@ def start_sites():
 
 # Use DuckDuckGo's server-rendered form on its exact v3 service. The full
 # search shell can finish loading without ever rendering search results.
-SEARCH_PAGE = start_sites()["DuckDuckGo"]
+SHORTCUTS = start_sites()
+SEARCH_PAGE = SHORTCUTS["DuckDuckGo"]
 
 GARRETT_DOWNLOADS = "https://gary23w.github.io/agent-garrett/"
 GARRETT_PAGES = (GARRETT_DOWNLOADS, GARRETT_DOWNLOADS + "?upgrade=meshtor")
@@ -118,7 +120,7 @@ def blocked_features():
                  if (item := features.get(i)).get_identifier() in BLOCKED_FEATURES)
 
 
-def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=False, *, account=None):
+def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=False, *, account=None, origin=None):
     if not local and not proxy_uri:
         raise RuntimeError("No private site route")
     # Never share the portal's loopback exception, renderer or script bridge.
@@ -173,7 +175,7 @@ def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=F
             settings.set_feature_enabled(feature, False)
         view = WK.WebView(web_context=context, settings=settings,
                           default_content_security_policy=site_policy(scripts, reading, third_party,
-                                                                      account=account))
+                                                                      account=account, origin=origin))
         if reading:
             sheet = WK.UserStyleSheet.new(READ_CSS, WK.UserContentInjectedFrames.TOP_FRAME,
                                           WK.UserStyleLevel.USER, None, None)
@@ -286,12 +288,20 @@ class WindowGate:
         if not self.pages:
             self.cancel_timer()
 
+    def awaiting_route(self):
+        return any(p.waiting is True and p.initial for p in self.pages)
+
+    def snapshot(self, wait):
+        # Preferences can reside on slow storage. Read them once per window
+        # on the existing worker, with no GTK or WebKit objects on that thread.
+        return self.read(wait), appearance.read(), desktop_print.active()
+
     def refresh(self):
         self.timer = None
         if not self.pending and self.pages:
             self.pending = True
             batch = tuple(self.pages)
-            self.pool.submit(self.read).add_done_callback(
+            self.pool.submit(self.snapshot, self.awaiting_route()).add_done_callback(
                 lambda f: GLib.idle_add(self.result, f, batch))
         return False
 
@@ -299,18 +309,22 @@ class WindowGate:
         self.pending = False
         if not self.pages:
             return False
-        data = None if future.cancelled() or future.exception() else future.result()
-        theme = appearance.read()
+        data, theme, custom = ((None, None, None) if future.cancelled() or future.exception()
+                               else future.result())
         for page in batch:
             if page in self.pages:
-                page.gate_result(data, theme)
+                page.gate_result(data, theme, custom)
         if self.pages.difference(batch):
             # Tabs opened during a probe need a fresh decision.
             self.refresh()
         elif self.pages:
             now = GLib.get_monotonic_time()
-            starting = any(not p.enabled and now - p.started < 45_000_000 for p in self.pages)
-            self.timer = GLib.timeout_add(275 if starting else 1800, self.refresh)
+            starting = any(not p.portal and not p.enabled and now - p.started < 45_000_000
+                           for p in self.pages)
+            # The hub waits for readiness in the worker thread. Keep a small
+            # backoff for a busy or older hub that returns immediately.
+            self.timer = GLib.timeout_add(60 if self.awaiting_route() else 275 if starting else 1800,
+                                          self.refresh)
         return False
 
     def close(self):
@@ -423,9 +437,14 @@ class SiteHistory:
         self.future = deque(maxlen=self.LIMIT)
         # A form submission may use the same URL as an earlier GET.
         self.items = {}
+        self.begin()
+
+    def begin(self):
+        self.saw_response = False
         self.response = None
 
     def received(self, decision):
+        self.saw_response = True
         self.response = None
         if decision.get_request().get_http_method() != "GET":
             return
@@ -440,15 +459,31 @@ class SiteHistory:
         except ValueError:
             pass
 
+    def restorable(self, response):
+        if not self.response or response.get_status_code() != 200:
+            return False
+        headers = response.get_http_headers()
+        if headers is None:
+            return False
+        control = (headers.get_list("Cache-Control") or "").lower()
+        return "no-store" not in control and "no-cache" not in control
+
     def committed(self, view):
         item = view.get_back_forward_list().get_current_item()
         if item:
+            # WebKit restores a live history entry without a response event.
+            # Retain only this exact previously approved GET. An actual
+            # response, including a POST to the same URL, always supersedes it.
+            if (not self.saw_response and item in self.items
+                    and self.items[item] == item.get_uri() == view.get_uri()
+                    and view.get_settings().get_enable_page_cache()):
+                return
             self.items.pop(item, None)
             if self.response and item.get_uri() == self.response:
                 self.items[item] = self.response
                 if len(self.items) > self.LIMIT:
                     del self.items[next(iter(self.items))]
-        self.response = None
+        self.begin()
 
     def archive(self, view, backward=False):
         # Nearest item goes on top. Preserve the order of native entries
@@ -464,7 +499,7 @@ class SiteHistory:
         (self.future if backward else self.past).extend(reversed(urls))
 
     def release(self):
-        self.response = None
+        self.begin()
         self.items.clear()
 
 
@@ -477,7 +512,10 @@ class Browser:
         self.closed = False
         self.quick_panel = self.portal = None
         self.history = SiteHistory()
+        self.queued_at = self.route_at = self.navigation_at = None
         self.clock_start = self.first_document = self.page_finished = None
+        self.wait_source = None
+        self.location_source = None
         self.generation = None
         self.enabled = False
         self.waiting = False
@@ -506,7 +544,7 @@ class Browser:
             self.chrome.css = Gtk.CssProvider()
             Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.chrome.css, 700)
         self.box = box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.window = tabs.window if tabs else Gtk.Window(title="Web")
+        self.window = tabs.window if tabs else Gtk.Window(title="Web", role="web")
         if not tabs:
             feedback.watch(self.window)
             size_web_window(self.window)
@@ -516,7 +554,7 @@ class Browser:
         bar = Gtk.Box(spacing=5, name="toolbar")
         box.pack_start(bar, False, False, 0)
         if self.chrome.palette is None:
-            self.style(appearance.read())
+            self.style(appearance.read(), desktop_print.active())
 
         def button(icon, title, action):
             b = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.SMALL_TOOLBAR) if icon else Gtk.Button(label=title)
@@ -676,11 +714,16 @@ class Browser:
         self.excerpt.set_no_show_all(True)
         column.pack_start(self.excerpt, False, False, 0)
         self.wait_box.pack_start(column, False, False, 0)
+        self.wait_images = Gtk.Button(label="Skip images")
+        self.wait_images.set_focus_on_click(False)
+        self.wait_images.connect("clicked", self.toggle_wait_images)
+        self.wait_box.pack_start(self.wait_images, False, False, 0)
         stop = Gtk.Button(label="Stop")
         stop.connect("clicked", lambda _: self.stop())
         self.wait_box.pack_start(stop, False, False, 0)
         stage.add_overlay(self.wait_box)
         self.wait_box.show_all()
+        self.wait_images.hide()
         self.wait_box.set_no_show_all(True)
         self.wait_box.hide()
         self.outside = Gtk.Overlay()
@@ -722,7 +765,7 @@ class Browser:
             links = Gtk.Grid(column_spacing=9, row_spacing=9, column_homogeneous=True, halign=Gtk.Align.CENTER)
             symbols = ("edit-find-symbolic", "text-x-generic-symbolic", "help-browser-symbolic",
                        "edit-find-symbolic", "text-x-generic-symbolic", "folder-symbolic")
-            for i, (name, uri) in enumerate(start_sites().items()):
+            for i, (name, uri) in enumerate(SHORTCUTS.items()):
                 item = Gtk.Button(label=name, name="onion-link", always_show_image=True)
                 item.set_image(Gtk.Image.new_from_icon_name(symbols[i], Gtk.IconSize.MENU))
                 feedback.hint(item, name + " · Onion service")
@@ -739,10 +782,11 @@ class Browser:
         self.started = GLib.get_monotonic_time()
         self.chrome.gate.attach(self)
 
-    def gate_result(self, data, theme):
-        if self.closed or self.portal:
+    def gate_result(self, data, theme, custom=None):
+        if self.closed or (self.portal and not self.initial):
             return
-        self.style(theme)
+        if theme is not None:
+            self.style(theme, custom)
         if data:
             self.network(data["generation"], data["web"], data["waiting"])
         elif self.generation:
@@ -752,7 +796,8 @@ class Browser:
             self.route_badge()
 
     def install_portal(self):
-        self.chrome.gate.detach(self)
+        if not self.initial:
+            self.chrome.gate.detach(self)
         if self.quick_panel is not None:
             self.quick_panel.destroy()
             self.quick_panel = None
@@ -764,33 +809,49 @@ class Browser:
         self.portal.load_uri(HOME)
 
     def route_details(self):
-        label = "Tor site session" if self.site else "Local page"
-        if self.site:
+        if self.initial:
+            label = "Waiting for Tor access…"
+        elif self.pending:
+            label = "Setting up the site connection…"
+        elif self.site:
+            label = "Tor site session"
             label += "\nScripts " + ("enabled" if self.scripts else "blocked")
             label += "\nImages " + ("enabled" if self.images and not self.reading else "blocked")
-        if self.clock_start is not None and self.site:
-            label += "\n\nFirst document     " + self.elapsed(self.first_document)
-            label += "\nPage finished       " + self.elapsed(self.page_finished)
-            label += "\n\nLocal navigation timing. No history."
+        else:
+            label = "Local page"
+        if self.clock_start is not None and (self.site or self.pending):
+            label += "\n\nElapsed for this page"
+            if self.route_at is not None:
+                if self.route_at != self.clock_start:
+                    label += "\nRoute requested    " + self.elapsed(self.route_at)
+                label += "\nSent to WebKit      " + self.elapsed(self.navigation_at)
+            label += "\nFirst document      " + self.elapsed(self.first_document)
+            label += "\nPage finished         " + self.elapsed(self.page_finished)
+            label += "\n\nTimings stay in this tab."
         self.timing_label.set_text(label)
-        self.timing.popup()
+        if not self.timing.get_visible():
+            self.timing.popup()
 
     def elapsed(self, when):
-        return f"{(when - self.clock_start)/1e6:.2f} s" if when else "—"
+        if when is None:
+            return "—"
+        delta = max(0, when - self.clock_start)
+        return f"{delta/1000:.0f} ms" if delta < 1_000_000 else f"{delta/1e6:.2f} s"
 
-    def style(self, theme):
-        if self.chrome.palette == theme:
+    def style(self, theme, custom):
+        if self.chrome.palette == theme and getattr(self.chrome, "custom", None) == custom:
             return
         self.chrome.palette = theme
-        palette = appearance.THEMES[theme]
+        self.chrome.custom = custom
+        palette = desktop_print.palette(theme, custom)
         self.window.set_icon_from_file(palette.app_icon("web"))
         bg, fg, line, panel = palette.bg, palette.accent, palette.edge, palette.panel
         self.chrome.css.load_from_data((appearance.gtk_css(palette) + f"""
             #toolbar button, #toolbar entry, #pages tab {{ transition:none; }}
             #pages, #pages header, #pages tabs {{ background:{bg}; color:{palette.text}; border:0; }}
             #pages tab {{ background:{bg}; color:{palette.muted}; padding:3px 10px; border:0; box-shadow:none; }}
-            #pages tab:hover {{ background:{line};color:#fff; }}
-            #pages tab:checked {{ background:{panel}; color:#fff; box-shadow: inset 0 2px {fg}; }}
+            #pages tab:hover {{ background:{palette.raised if custom else line};color:{palette.text if custom else '#fff'}; }}
+            #pages tab:checked {{ background:{panel}; color:{palette.text if custom else '#fff'}; box-shadow: inset 0 2px {fg}; }}
             #pages header > button {{ padding:4px 9px; }}
             #pages header button {{ padding:2px; min-width:20px; min-height:20px; background:transparent; border:0; box-shadow:none; color:{palette.text}; }}
             #pages header button:hover {{ background:{panel}; color:{fg}; }}
@@ -846,11 +907,21 @@ class Browser:
         allocation.width, allocation.height = w, h
         return True
 
+    def allow_restore(self):
+        # Only a regular site's ephemeral context can keep a live history page.
+        # A different origin or network drops the entire view and its lease.
+        return bool(self.scope and self.scope[1] not in (GARRETT, DASH)
+                    and self.scripts and not self.reading and not self.image_pack
+                    and not self.account_route and not (self.tabs and self.tabs.managed))
+
     def attach(self, local, proxy=None):
-        view = make_view(local, proxy, self.scripts, not local and self.reading, self.third_party)
+        view = make_view(local, proxy, self.scripts, not local and self.reading, self.third_party,
+                         origin=self.scope if not local and not (self.tabs and self.tabs.managed) else None)
         if not (self.tabs and self.tabs.managed):
             text_menu(view, links=not local, open_tab=self.new_tab if self.tabs else None)
         if not local:
+            if self.allow_restore():
+                view.get_settings().set_enable_page_cache(True)
             view.get_back_forward_list().connect("changed", self.history_changed)
             if self.key_bar and not self.reading and self.scope == ("https", GARRETT):
                 self.key_bar.attach(view)
@@ -866,7 +937,8 @@ class Browser:
         view.connect("load-failed", self.failed)
         view.connect("load-changed", self.changed)
         view.connect("web-process-terminated", self.crashed)
-        view.connect("notify::uri", lambda *_: self.update())
+        if not local:
+            view.connect("notify::uri", self.location_changed)
         view.connect("notify::is-loading", lambda *_: self.update())
         view.connect("notify::estimated-load-progress", self.progress)
         view.get_context().connect("download-started", self.download)
@@ -913,12 +985,20 @@ class Browser:
     def images_changed(self, button):
         self.images = button.get_active()
         if self.site and not self.reading:
-            if not self.images:
+            if not self.images and self.site.get_opacity() > 0:
                 # Images that already painted remain visible until a clean reload.
                 self.restart(self.scripts)
                 return
-            self.site.get_settings().set_auto_load_images(True)
+            # Before the first document arrives we can change this setting
+            # in place. Keep the pending rendezvous and submitted GET intact.
+            self.site.get_settings().set_auto_load_images(self.images)
+        self.wait_images.set_label("Skip images" if self.images else "Show images")
         self.update()
+
+    def toggle_wait_images(self, button):
+        if (self.wait_box.get_visible() and button.get_visible()
+                and self.first_document is None and not self.reading and not self.image_pack):
+            self.pictures.set_active(not self.images)
 
     def settings(self):
         active = bool(self.site)
@@ -932,7 +1012,8 @@ class Browser:
             self.mode.set_text("Text" if self.reading else "Page" if self.allow_scripts else "Scripts off")
             self.settings_title.set_text(self.scope[1] if active else "Website settings")
             self.pictures.set_active(self.images and not self.reading)
-            self.pictures.set_sensitive(not self.reading and not self.pending)
+            can_adjust = not (self.image_pack or self.account_route or self.tabs and self.tabs.managed)
+            self.pictures.set_sensitive(not self.reading and (not self.pending or can_adjust))
             self.reader.set_sensitive(not self.pending)
             self.reader.set_active(self.reading)
             permitted = not self.pending and not self.reading and not (self.tabs and self.tabs.managed)
@@ -1016,7 +1097,7 @@ class Browser:
                     self.excerpt.show()
                     self.wait_box.show()
             return
-        self.style(data["theme"])
+        self.style(data["theme"], desktop_print.active())
         self.network(data["generation"], data["web"] is True, data.get("waiting") is True)
 
     def network(self, generation, enabled, waiting):
@@ -1069,7 +1150,11 @@ class Browser:
         self.entry.set_text(target)
         self.entry.set_position(0)
         self.initial = target
+        self.queued_at = GLib.get_monotonic_time()
         self.initial_timer = GLib.timeout_add(45000, self.expire_initial)
+        # A submitted address can wake on the gateway's reply even when
+        # Internets is hidden or an idle tab has backed off its polling.
+        self.chrome.gate.attach(self)
         self.tell()
         self.update()
 
@@ -1077,6 +1162,9 @@ class Browser:
         if self.initial is None:
             return
         self.initial = None
+        self.queued_at = None
+        if self.portal:
+            self.chrome.gate.detach(self)
         if self.initial_timer is not None:
             GLib.source_remove(self.initial_timer)
             self.initial_timer = None
@@ -1159,6 +1247,10 @@ class Browser:
             if (not local and not (self.tabs and self.tabs.managed)
                     and decision.is_main_frame_main_resource()):
                 self.history.received(decision)
+                # A form, sensitive URL or non-cacheable response opts this
+                # entire view out. Never re-enable it on a later navigation.
+                if not self.history.restorable(decision.get_response()):
+                    view.get_settings().set_enable_page_cache(False)
             if not local and self.image_pack and decision.is_main_frame_main_resource():
                 self.image_response(view, decision)
             response_uri = decision.get_response().get_uri() if not local else None
@@ -1231,6 +1323,7 @@ class Browser:
         return False
 
     def open(self, text, *, reset=False, scripts=None, hops=0, travelling=False):
+        queued = self.queued_at if self.initial and self.initial == text else None
         self.cancel_initial()
         if text == HOME:
             return self.home()
@@ -1243,22 +1336,30 @@ class Browser:
         if not self.enabled:
             self.tell("Web access is off or Tor is connecting. Check the status in Internets.")
             return
-        self.hops = hops
-        self.tell()
         scripts = (self.allow_scripts if scripts is None else scripts) and not self.reading
         account_route = (scope == ("https", GARRETT) and scripts and self.third_party
                          and not (self.tabs and self.tabs.managed)
                          and urlsplit(target).path.lstrip("/").partition("/")[0] in ("login", "auth", "oauth"))
         key = None
-        if scope[1].endswith(".onion") and not (reset or hops or travelling or (self.tabs and self.tabs.managed)):
+        if not (reset or hops or travelling or account_route or (self.tabs and self.tabs.managed)):
             key = (self.generation, scope, scripts, self.third_party, self.reading)
+        # R can arrive well before the document. Keep the submitted GET alive
+        # if Enter is pressed again. Reload and a real retry remain explicit.
+        if (key and not self.pending and self.site and self.submitted_get and not self.retry_route
+                and self.requested == target and self.scope == scope and self.scripts == scripts
+                and self.site.is_loading()):
+            return
+        self.hops = hops
+        self.tell()
         # Until R the gateway only knows the origin. Repeated Enter must
         # not restart a slow rendezvous. Only the last explicit submission
         # reaches WebKit, even if the route worker has not returned yet.
-        if self.pending and key and self.pending_key == key:
+        if (self.pending and key and self.pending_key == key
+                and (scope[1].endswith(".onion") or self.preparing == target)):
             if self.preparing != target:
                 self.clear_wait()
                 self.preparing = target
+                self.wait_source = GLib.timeout_add(1200, self.show_wait)
             if self.entry.get_text() != target:
                 self.entry.set_text(target)
             return
@@ -1277,12 +1378,15 @@ class Browser:
             if self.site:
                 self.history.archive(self.site)
         self.drop_site()
-        self.clock_start = GLib.get_monotonic_time()
+        self.route_at = GLib.get_monotonic_time()
+        self.clock_start = queued if queued is not None else self.route_at
         if self.entry.get_text() != target:
             self.entry.set_text(target)
         self.entry.set_position(0)
         self.views.set_visible_child(self.outside)
         self.preparing, self.pending_key = target, key
+        if not (account_route or (self.tabs and self.tabs.managed)):
+            self.wait_source = GLib.timeout_add(1200, self.show_wait)
         # Only start the submitted origin. Editing, opening a blank tab or
         # looking through the library must never generate network traffic.
         if account_route:
@@ -1335,6 +1439,7 @@ class Browser:
 
     def load(self, target):
         if self.requested is not None:
+            self.route_at = None
             self.clock_start = GLib.get_monotonic_time()
             self.first_document = self.page_finished = None
         self.requested = target
@@ -1348,7 +1453,12 @@ class Browser:
             if self.entry.get_text() != target:
                 self.entry.set_text(target)
             self.entry.set_position(0)
+        # A public HTTPS stream can still be connecting at this point.
+        # This marker describes browser dispatch, never a circuit RTT.
+        self.navigation_at = GLib.get_monotonic_time()
         self.site.load_uri(target)
+        if self.timing.get_visible():
+            self.route_details()
         self.update()
 
     def new_session(self, *_):
@@ -1387,8 +1497,25 @@ class Browser:
         self.tell("Site closed. The Internet or its Tor connection changed.")
         return False
 
+    def show_wait(self):
+        self.wait_source = None
+        if (self.closed or self.first_document is not None or self.wait_box.get_visible()
+                or not (self.pending or self.site and self.site.is_loading())):
+            return False
+        # The first view is still blank. Leave focus in the address bar and
+        # never cover a committed page or replace a publisher's excerpt.
+        self.wait_text.set_text("Connecting over Tor…" if self.pending else "Waiting for the site…")
+        self.wait_images.set_label("Skip images" if self.images else "Show images")
+        self.wait_images.set_visible(not self.reading and not self.image_pack)
+        self.wait_box.show()
+        return False
+
     def clear_wait(self):
+        if self.wait_source is not None:
+            GLib.source_remove(self.wait_source)
+            self.wait_source = None
         self.wait_box.hide()
+        self.wait_images.hide()
         self.excerpt.hide()
         self.excerpt.set_text("")
 
@@ -1403,10 +1530,14 @@ class Browser:
 
     def drop_site(self):
         feedback.dismiss()
+        if self.location_source is not None:
+            GLib.source_remove(self.location_source)
+            self.location_source = None
         self.history.release()
         self.image_sheet = self.image_pack = self.prepared_style = None
         self.preparing = self.pending_key = None
         self.hide_find()
+        self.route_at = self.navigation_at = None
         self.clock_start = self.first_document = self.page_finished = None
         self.link_list = (None, None, [])
         self.timing.popdown()
@@ -1474,7 +1605,6 @@ class Browser:
             self.badge.set_label(badge)
 
     def update(self):
-        view = self.current()
         self.back.set_sensitive(bool(self.history.past or self.site and self.site.can_go_back()))
         self.forward.set_sensitive(bool(self.history.future or self.site and self.site.can_go_forward()))
         self.settings()
@@ -1494,11 +1624,28 @@ class Browser:
             else:
                 self.spinner.stop()
                 self.entry.set_progress_fraction(0)
-        if not self.initial and not self.pending and not self.entry.is_focus():
-            shown = (view.get_uri() or self.requested or "") if self.site else ""
-            if self.entry.get_text() != shown:
-                self.entry.set_text(shown)
-                self.entry.set_position(0)
+        self.sync_location()
+
+    def location_changed(self, view, *_):
+        # A scrolling page can replace its URL many times within one paint.
+        # Only defer the entry repaint. Policy, key trust and history checks
+        # stay synchronous, and a real load also updates the entry directly.
+        if view == self.site and self.location_source is None and not self.closed:
+            self.location_source = GLib.idle_add(self.flush_location, view, priority=GLib.PRIORITY_HIGH_IDLE)
+
+    def flush_location(self, view):
+        self.location_source = None
+        if view == self.site and not self.closed:
+            self.sync_location()
+        return False
+
+    def sync_location(self):
+        if self.initial or self.pending or self.entry.is_focus():
+            return
+        shown = (self.site.get_uri() or self.requested or "") if self.site else ""
+        if self.entry.get_text() != shown:
+            self.entry.set_text(shown)
+            self.entry.set_position(0)
 
     def reload(self):
         if self.pending:
@@ -1548,7 +1695,7 @@ class Browser:
             if view == self.site:
                 if event == WK.LoadEvent.STARTED:
                     feedback.dismiss()
-                    self.history.response = None
+                    self.history.begin()
                     if self.image_sheet is not None:
                         view.get_user_content_manager().remove_style_sheet(self.image_sheet)
                         self.image_sheet = None
@@ -1569,14 +1716,15 @@ class Browser:
                 now = GLib.get_monotonic_time()
                 if event == WK.LoadEvent.STARTED and (self.page_finished or not self.clock_start):
                     self.clock_start, self.first_document, self.page_finished = now, None, None
+                    self.route_at = self.navigation_at = None
                 elif event == WK.LoadEvent.COMMITTED:
                     self.requested = view.get_uri()
                     self.retry_route = False
                     self.first_document = now
                 elif event == WK.LoadEvent.FINISHED and self.first_document:
                     self.page_finished = now
-                    if self.timing.get_visible():
-                        self.route_details()
+                if self.timing.get_visible():
+                    self.route_details()
             self.update()
 
     def progress(self, view, _):
@@ -1613,7 +1761,8 @@ class Browser:
             return
 
         def choose(item, filename):
-            picker = Gtk.FileChooserDialog(title="Save download", parent=self.window,
+            picker = Gtk.FileChooserDialog(title="Save download", transient_for=self.window, modal=True,
+                                           icon=self.window.get_icon(),
                                            action=Gtk.FileChooserAction.SAVE)
             picker.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Save", Gtk.ResponseType.OK)
             picker.set_current_folder(str(Path.home() / "Downloads"))
@@ -1687,7 +1836,10 @@ class WebTabs:
 
     def __init__(self, initial=None, quick=False, managed=False):
         self.managed = managed
-        self.window = Gtk.Window(title="Web  ·  Agent Garrett" if managed else "Web")
+        self.window = Gtk.Window(title="Web · Control" if managed else "Web",
+                                 role="garrett-browser" if managed else "web")
+        if managed:
+            self.window.get_accessible().set_description("Browser tabs controlled by Agent Garrett")
         feedback.watch(self.window)
         size_web_window(self.window)
         self.window.connect("destroy", self.finish)
@@ -1807,6 +1959,7 @@ class WebTabs:
 
 
 if __name__ == "__main__":
+    Gdk.set_program_class("MeshTorWeb")
     focus = sys.argv[1:] == ["--focus-address"]
     initial = sys.argv[1] if not focus and len(sys.argv) > 1 else None
     browser = WebTabs(initial, quick=focus or bool(initial and initial != HOME))

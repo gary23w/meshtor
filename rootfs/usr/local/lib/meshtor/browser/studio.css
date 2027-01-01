@@ -1,0 +1,135 @@
+/* Keep the editor in the user's desktop palette until a print is applied. */
+#studio {
+  width:min(936px,96vw);padding:0;max-height:94vh;max-height:94dvh;
+  background:var(--bg);color:var(--ink);border:1px solid var(--line);
+  font:14px/1.45 "DejaVu Sans",sans-serif;
+}
+#studio[open]{display:flex;flex-direction:column}
+#studio button,#studio input,#studio select{font-size:14px}
+#studio h2,#studio h3,#studio label,#studio p{margin:0}
+.pressHead,.pressFoot,.pressCaption,.edition,.pressHead nav,.colorField,#printSets{display:flex;align-items:center}
+.pressHead,.pressFoot{padding:12px 24px;gap:24px;background:var(--panel)}
+.pressHead{border-bottom:1px solid var(--line)}
+.pressHead nav{gap:22px}
+.pressHead h2{font-size:21px}
+.pressHead button,#printSets button,#studio .link{border:0;background:none;padding:0;color:var(--mut)}
+.pressHead button,#printSets button{border-bottom:2px solid transparent;border-radius:0}
+.pressHead button[aria-pressed=true],#printSets button[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+#studio .link,.pressHead button:hover,#printSets button:hover{color:var(--accent)}
+#studio #closeStudio{margin-left:auto;font-size:24px;line-height:1;width:30px}
+.pressBody{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);min-height:0;overflow:auto}
+#proof{
+  padding:clamp(16px,3vw,34px);display:flex;flex-direction:column;justify-content:center;
+  color:var(--ink);background-color:var(--raised);
+  background-image:radial-gradient(var(--line) .7px,transparent .9px);background-size:6px 6px;
+}
+.postcard{background:var(--panel);padding:19px;border:1px solid var(--line);box-shadow:4px 5px 0 var(--line)}
+.edition,.pressCaption{justify-content:space-between;gap:10px}
+.edition{color:var(--accent);font:700 12px/1.3 "DejaVu Sans Mono",monospace;letter-spacing:.13em;text-transform:uppercase;
+  padding-bottom:11px;border-bottom:3px double var(--ink);min-height:30px}
+#proofPin{font:22px/1 "DejaVu Sans",sans-serif;min-height:22px}
+#proofArt{width:100%;height:auto;display:block;margin-top:12px}
+.proofCopy{font:var(--letter)/1.44 var(--heading);padding-block:var(--gap)}
+#proof .proofCopy h3{font:700 1.76em/1.16 var(--heading);letter-spacing:-.025em;margin-bottom:8px}
+#proofText{white-space:pre-line;max-height:9em;overflow:auto}
+#proofList{border-top:1px solid var(--ink);padding-top:var(--gap);display:flex;gap:6px 18px;flex-wrap:wrap;color:var(--accent);font:700 .94em/1.45 var(--heading)}
+#proofList.stack{display:grid}
+.pressCaption{font:13px var(--heading);margin-top:14px;color:var(--ink)}
+#plateEditor{padding:20px 26px 22px;overflow:auto;min-width:0}
+#designSheet,#albumSheet,#exchangeSheet,#sharePanel{display:grid;gap:13px}
+#plateEditor h3{font:700 21px/1.25 var(--heading)}
+#plateEditor label{font-size:13px;color:var(--mut);min-width:0}
+#studio :is(select,input:not([type=checkbox])){min-width:0;color:var(--ink);padding:6px 9px;background:var(--panel)}
+#studio #ink[aria-invalid=true]{border-color:var(--danger)}
+#plateEditor input[type=checkbox]{margin-right:8px}
+#studio select{max-width:100%}
+.inkRow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.colorField{gap:6px}
+#studio #mix{width:40px;flex:0 0 40px;height:38px;padding:2px;cursor:pointer}
+#studio #ink,#studio #exportCode,#studio #importCode{font:14px "DejaVu Sans Mono",monospace}
+#studio #exportCode{user-select:all}
+#printSets{justify-content:space-between;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+#studio p,#pressStatus{font-size:13px;line-height:1.5;color:var(--mut)}
+#sharePanel{padding-top:18px;border-top:1px solid var(--line)}
+#albumList{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+#albumList button{display:flex;align-items:center;gap:8px;padding:8px;min-height:76px;text-align:left;border:1px dashed var(--line);background:transparent}
+#albumList b{font:21px/1 "DejaVu Sans",sans-serif;color:var(--mut);padding:5px;min-width:36px;
+  aspect-ratio:1;display:grid;place-content:center;border:3px double currentColor;border-radius:50%;transform:rotate(-9deg)}
+#albumList small{display:block;color:var(--mut);font:12px/1.4 "DejaVu Sans",sans-serif}
+#albumList button:disabled{opacity:1;cursor:default}
+#albumList .earned{background:var(--panel);border-style:solid}
+#albumList .earned b{color:var(--accent)}
+#albumList button[aria-pressed=true]{border-color:var(--accent)}
+.pressFoot{gap:10px;border-top:1px solid var(--line);min-height:64px}
+#studio .primary{width:auto;margin:0}
+.pressFoot button{flex-shrink:0}
+#studio:not([data-sheet="design"]) .pressFoot:has(#pressStatus:empty){display:none}
+#studio #pressStatus{margin-right:auto;color:var(--secondary)}
+#notice[data-success]{color:var(--secondary);padding-block:6px}
+#postcard{width:min(640px,95vw);padding:0;border:0;background:transparent;text-align:center}
+#postcard::backdrop{background:#101012}
+#postcardFace{background:var(--panel);padding:clamp(16px,4vw,32px);text-align:left;color:var(--ink)}
+#postcardFace .edition{flex-wrap:wrap}
+#cardArt{display:block;width:100%;margin-top:16px}
+#printTitle{font:700 clamp(27px,4.4vw,48px)/1.2 var(--heading);margin:18px 0;letter-spacing:-.025em}
+#printLine{border-top:1px solid var(--ink);padding-block:14px 3px}
+#printCode{font:700 clamp(15px,3.3vw,24px) "DejaVu Sans Mono",monospace;user-select:all;color:var(--accent)}
+#backToPrint{color:#eee;margin-top:8px}
+/* The untouched desktop keeps all its stock sizing, navigation and palettes. */
+body[data-print] {color-scheme:normal}
+body[data-print] #network{background:var(--panel)}
+body[data-print] .stage {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px 30px;padding-block:22px}
+body[data-print] #frontPrint:not([hidden]) {display:block;width:min(40vw,460px);grid-column:2;grid-row:1 / 3}
+body[data-print] .copy,body[data-print] .actions{grid-column:1;margin:0}
+body[data-print] .copy{align-self:end}
+body[data-print] .actions{align-self:start}
+body[data-print] :is(#intro,.site small,.description p) {font:var(--letter)/1.5 var(--heading);color:var(--ink)}
+body[data-print] .site strong{font-size:calc(var(--letter) + 1px)}
+body[data-print] :is(.site,.row) {padding-block:var(--gap)}
+body[data-print][data-rows] #sites {grid-template-columns:minmax(0,1fr)}
+body[data-print] #title {font-size:clamp(30px,3.6vw,48px);letter-spacing:-.03em}
+body[data-print][data-page="device"] #title,body[data-print][data-long] #title{font-size:30px}
+body[data-print] :is(.bar,#privateNav){font-family:"DejaVu Sans",sans-serif}
+#hostPrint{margin-top:6px}
+@media(max-width:820px){
+  #plateEditor{padding:16px}
+  #studio #printSets button{font-size:13px}
+  #albumList{grid-template-columns:1fr}
+  .pressBody{grid-template-columns:minmax(0,1fr) minmax(325px,1fr)}
+}
+@media(max-width:680px){
+  .pressHead,.pressFoot{padding:8px 14px;gap:10px}
+  .pressHead nav{gap:12px}
+  .pressBody{display:block}
+  #plateEditor{overflow:visible}
+  #proof{padding:14px}
+  #studio:not([data-sheet="design"]) #proof{display:none}
+  .postcard{padding:12px}
+  #proofArt{max-width:255px;margin-inline:auto}
+  #proof .proofCopy h3{font-size:1.4em}
+  .pressCaption{margin:4px 0 0}
+  .pressFoot{flex-wrap:wrap;justify-content:flex-end;min-height:auto}
+  #pressStatus:not(:empty){flex:1 0 100%}
+  #studio #printSets button{font-size:14px}
+  body[data-print] .stage{display:flex;flex-direction:column;align-items:start}
+  body[data-print] #frontPrint:not([hidden]){width:min(100%,370px);align-self:center}
+  body[data-print] .copy{align-self:start}
+}
+@media(max-width:420px){
+  .pressHead{flex-wrap:wrap;gap:0}
+  .pressHead nav{order:3;flex-basis:100%;justify-content:space-between}
+  .pressFoot button{padding-inline:9px}
+  #studio #savedPrint{order:1;flex-basis:100%;min-height:24px}
+  #studio #proof .proofCopy h3{font-size:1.2em;margin-bottom:0}
+  #proofArt{max-width:198px;margin-top:6px}
+  #proofList{display:none}
+  .proofCopy{padding:6px 0 0}
+  #proofText{max-height:3em}
+  .pressCaption{margin-bottom:-10px}
+  #proof .edition{min-height:0;padding-bottom:5px}
+  #proofPin:empty{display:none}
+  #albumList{grid-template-columns:1fr}
+  #studio #printSets button,.bar nav :is(a,button){font-size:12px}
+  #studio #ink{font-size:12px;padding:3px}
+  .bar nav{gap:6px}
+}

@@ -15,6 +15,8 @@ const QUIET: Duration = Duration::from_secs(20);
 const FIRST_REPLY: Duration = Duration::from_secs(3);
 const SECOND: Duration = Duration::from_secs(1);
 const KIB: usize = 1024;
+const BULK: usize = 64 * KIB;
+const MAX_SETUP_RETRIES: usize = 6;
 
 // Only these two short-lived flags are shared across leases in one Global
 // zone. Losing the zone drops both, even if a copy is still winding down.
@@ -40,6 +42,28 @@ impl Load {
         *self.web_until.lock().unwrap() = Some(now + 5 * SECOND);
     }
 
+    // Onion services keep their existing circuit and retry budget. They only
+    // signal competing mesh downloads, without running HTTPS route selection.
+    pub(super) async fn relay_onion<B, R>(
+        &self,
+        browser: &mut B,
+        remote: R,
+        down: usize,
+    ) -> io::Result<()>
+    where
+        B: AsyncRead + AsyncWrite + Unpin,
+        R: AsyncRead + AsyncWrite + Unpin,
+    {
+        let mut meter = Meter {
+            inner: remote,
+            stats: None,
+            load: self,
+            pending: 0,
+        };
+        io::copy_bidirectional_with_sizes(browser, &mut meter, 8192, down).await?;
+        Ok(())
+    }
+
     fn crowded(&self, now: Instant) -> bool {
         self.mesh_until
             .lock()
@@ -62,6 +86,7 @@ struct Choice {
     epoch: usize,
     changed: Option<Instant>,
     trial: Option<Reason>,
+    followers: usize,
 }
 
 impl Choice {
@@ -72,6 +97,7 @@ impl Choice {
 
     fn switch(&mut self, trial: Option<Reason>, now: Instant) {
         self.epoch += 1;
+        self.followers = 0;
         self.trial = trial;
         self.changed = Some(now);
     }
@@ -100,6 +126,12 @@ impl Choice {
             self.trial = None;
         }
     }
+
+    fn failed(&mut self, epoch: usize, now: Instant) -> bool {
+        let retry = epoch == self.epoch && self.available(now);
+        self.observe(epoch, Reason::Failed, true, now);
+        retry
+    }
 }
 
 pub(super) struct Monitor {
@@ -123,11 +155,25 @@ impl Monitor {
         (choice.epoch, choice.available(Instant::now()))
     }
 
-    pub(super) fn failed(&self, epoch: usize, now: Instant) -> bool {
+    fn failed(&self, epoch: usize, now: Instant) -> bool {
+        self.choice.lock().unwrap().failed(epoch, now)
+    }
+
+    // A page can have several resource connections in setup on one failed
+    // path. Only the first failure changes the path. Allow one replacement
+    // per socket before handoff, with a shared cap for the whole group.
+    pub(super) fn setup_failed(&self, epoch: usize, now: Instant) -> bool {
         let mut choice = self.choice.lock().unwrap();
-        let retry = epoch == choice.epoch && choice.available(now);
-        choice.observe(epoch, Reason::Failed, true, now);
-        retry
+        if epoch == choice.epoch {
+            if choice.failed(epoch, now) {
+                choice.followers = MAX_SETUP_RETRIES - 1;
+                return true;
+            }
+        } else if epoch + 1 == choice.epoch && choice.followers > 0 && !choice.available(now) {
+            choice.followers -= 1;
+            return true;
+        }
+        false
     }
 
     pub(super) async fn relay<B, R>(
@@ -144,7 +190,9 @@ impl Monitor {
         let stats = Mutex::new(Stats::default());
         let mut meter = Meter {
             inner: remote,
-            stats: &stats,
+            stats: Some(&stats),
+            load: &self.load,
+            pending: 0,
         };
         let mut progress = Progress::new(Instant::now());
         let copy = io::copy_bidirectional_with_sizes(browser, &mut meter, 8192, down);
@@ -255,7 +303,7 @@ impl Progress {
         }
         let total = stats.bytes;
         let bytes = total - self.last;
-        if bytes > 0 && total >= 64 * KIB {
+        if bytes > 0 && total >= BULK {
             monitor.load.reserve(now);
         }
         let elapsed = now.saturating_duration_since(self.since);
@@ -299,7 +347,9 @@ impl Progress {
 // bidirectional copy, flush, flow control and half-close semantics.
 struct Meter<'a, R> {
     inner: R,
-    stats: &'a Mutex<Stats>,
+    stats: Option<&'a Mutex<Stats>>,
+    load: &'a Load,
+    pending: usize,
 }
 
 impl<R: AsyncRead + Unpin> AsyncRead for Meter<'_, R> {
@@ -312,7 +362,15 @@ impl<R: AsyncRead + Unpin> AsyncRead for Meter<'_, R> {
         let result = Pin::new(&mut self.inner).poll_read(cx, buf);
         let received = buf.filled().len() - before;
         if received > 0 {
-            self.stats.lock().unwrap().read(received, Instant::now());
+            if let Some(stats) = self.stats {
+                stats.lock().unwrap().read(received, Instant::now());
+            }
+            // A fast transfer can finish before the first one-second tick.
+            self.pending += received;
+            if self.pending >= BULK {
+                self.pending %= BULK;
+                self.load.reserve(Instant::now());
+            }
         }
         result
     }
@@ -325,8 +383,8 @@ impl<R: AsyncWrite + Unpin> AsyncWrite for Meter<'_, R> {
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
         let result = Pin::new(&mut self.inner).poll_write(cx, buf);
-        if let Poll::Ready(Ok(n @ 1..)) = result {
-            self.stats.lock().unwrap().wrote(n, Instant::now());
+        if let (Some(stats), Poll::Ready(Ok(n @ 1..))) = (self.stats, &result) {
+            stats.lock().unwrap().wrote(*n, Instant::now());
         }
         result
     }
@@ -371,6 +429,23 @@ mod tests {
             p.sample(&m, 0, &stats, now);
             assert_eq!(m.current().0, usize::from(ms == 4001));
         }
+    }
+
+    #[test]
+    fn setup_recovery_expires_and_does_not_cross_another_switch() {
+        let m = Monitor::new(Arc::default());
+        let now = Instant::now();
+        assert!(m.setup_failed(0, now));
+        assert!(!m.setup_failed(1, now));
+        assert!(m.setup_failed(0, now));
+        assert!(!m.setup_failed(0, now + QUIET));
+        assert!(m.setup_failed(1, now + QUIET));
+        assert!(!m.setup_failed(0, now + QUIET));
+        for _ in 1..MAX_SETUP_RETRIES {
+            assert!(m.setup_failed(1, now + QUIET));
+        }
+        assert!(!m.setup_failed(1, now + QUIET));
+        assert_eq!(m.current().0, 2);
     }
 
     #[test]
@@ -459,6 +534,34 @@ mod tests {
             p.sample(&m, 0, &stats, sent + 10 * SECOND);
             assert!(!m.load.snapshot(0, 0, sent + 10 * SECOND));
         }
+    }
+
+    #[tokio::test]
+    async fn onion_priority_starts_at_bulk_before_eof_and_expires() {
+        let load = Arc::new(Load::default());
+        let (mut browser, mut local) = io::duplex(BULK);
+        let (mut server, remote) = io::duplex(BULK);
+        let lease = load.clone();
+        let copy = tokio::spawn(async move { lease.relay_onion(&mut local, remote, 32768).await });
+        browser.write_all(b"query").await.unwrap();
+        browser.shutdown().await.unwrap();
+        let mut request = Vec::new();
+        server.read_to_end(&mut request).await.unwrap();
+        assert_eq!(request, b"query");
+        for n in [1, BULK - 2, 1, BULK] {
+            let data = vec![0x35; n];
+            server.write_all(&data).await.unwrap();
+            let mut read = vec![0; n];
+            browser.read_exact(&mut read).await.unwrap();
+            assert_eq!(read, data);
+            if n == BULK - 2 {
+                assert!(!load.snapshot(0, 0, Instant::now()));
+            }
+        }
+        assert!(load.snapshot(0, 0, Instant::now()));
+        assert!(!load.snapshot(0, 0, Instant::now() + 6 * SECOND));
+        server.shutdown().await.unwrap();
+        copy.await.unwrap().unwrap();
     }
 
     #[tokio::test]

@@ -30,9 +30,11 @@ def renderer(env):
 
 
 def accelerated(probe):
+    probe = probe.lower()
     return (b"accelerated: yes" in probe and b"direct rendering: yes" in probe and
             not any(name in probe for name in (b"llvmpipe", b"softpipe", b"swrast",
-                                                b"basic render driver", b"swiftshader")))
+                                                b"basic render driver", b"swiftshader", b"software rasterizer",
+                                                b"warp adapter")))
 
 
 def graphics_probe(virgl):
@@ -67,13 +69,37 @@ def host_environment(virgl):
     return graphics_probe(virgl)[0]
 
 
+def bridge_environment(env, probe):
+    """Use the WSL D3D12 display route only after checking an actual EGL window."""
+    if not probe or not accelerated(probe) or "LIBGL_ALWAYS_SOFTWARE" in env:
+        return env
+    name = next((s.partition(b":")[2].strip() for s in probe.lower().splitlines()
+                 if s.startswith(b"opengl renderer string:")), b"")
+    if not re.fullmatch(rb"d3d12 \([ -~]{1,180}\)", name):
+        return env
+    # On WSLg without DRI3, Mesa's X11 fallback is the window system used
+    # by Gallium D3D12. Select it directly only for a matching hardware GPU.
+    # This is a per-child experiment. Never set it on the host or in the guest.
+    candidate = dict(env, GALLIUM_DRIVER="d3d12", LIBGL_ALWAYS_SOFTWARE="1")
+    tool = Path(__file__).resolve().parent / "qemu" / "egl_check.py"
+    try:
+        result = subprocess.run([sys.executable, "-IB", str(tool)], env=candidate,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=4)
+    except (OSError, subprocess.TimeoutExpired):
+        return env
+    if result.returncode or result.stdout.strip().lower() != name:
+        return env
+    print("Host EGL draw and swap verified on", result.stdout.strip().decode("ascii"), flush=True)
+    return candidate
+
+
 def display_backend(virgl, auto):
     # Reopening the same GL context to ask the same question can serialize
     # another complete trip through the virtual graphics bridge at startup.
     env, probe = graphics_probe(virgl or auto)
     if auto:
         virgl = accelerated(renderer(env) if probe is None else probe)
-    return env, virgl
+    return (bridge_environment(env, probe) if virgl else env), virgl
 
 
 def stage_media(iso, copy, *, expected=None):
@@ -168,8 +194,64 @@ def fit_display(env, directory):
     return dict(env, GTK_MODULES=modules), True
 
 
+def core_plan(allowed, count, topology=Path("/sys/devices/system/cpu")):
+    """Select one allowed logical CPU per core, leaving at least two cores unpinned."""
+    cores = {}
+    for cpu in sorted(allowed):
+        path = topology / f"cpu{cpu}" / "topology/thread_siblings_list"
+        siblings = path.read_text().strip()
+        if not re.fullmatch(r"\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*", siblings):
+            return []
+        cores.setdefault(siblings, cpu)
+    if count < 1 or len(cores) < count + 2:
+        return []
+    return list(cores.values())[-count:]
+
+
+def spread_workers(guest, count):
+    """Only touch this launcher's new KVM workers. Keep GTK and I/O unconstrained."""
+    originals = {}
+    try:
+        targets = core_plan(os.sched_getaffinity(guest.pid), count)
+        if not targets or guest.poll() is not None:
+            return False
+        tasks = Path("/proc", str(guest.pid), "task")
+        workers = {}
+        for task in tasks.iterdir():
+            try:
+                label = (task / "comm").read_text().strip()
+            except FileNotFoundError:
+                continue
+            match = re.fullmatch(r"CPU (\d+)/KVM", label)
+            if match:
+                index = int(match[1])
+                if index in workers:
+                    return False
+                workers[index] = task
+        if set(workers) != set(range(count)):
+            return False
+        for i, target in enumerate(targets):
+            task = workers[i]
+            tid = int(task.name)
+            allowed = os.sched_getaffinity(tid)
+            if (target not in allowed or guest.poll() is not None or
+                    (task / "comm").read_text().strip() != f"CPU {i}/KVM"):
+                raise OSError("KVM worker changed")
+            originals[task] = allowed
+            os.sched_setaffinity(tid, {target})
+        return True
+    except (AttributeError, OSError, ValueError):
+        for task, allowed in originals.items():
+            try:
+                if guest.poll() is None and task.is_dir():
+                    os.sched_setaffinity(int(task.name), allowed)
+            except OSError:
+                pass
+        return False
+
+
 def command(iso, number, single=False, *, virgl=False, clipboard=None, offline=False, memory_mib=DEFAULT_MEMORY_MIB,
-            audio=None, early_fences=False, fit=False):
+            audio=None, early_fences=False, fit=False, spread=False):
     # Host GL presentation and guest 3D must agree. Keep the 2D backend
     # available for WSLg and other hosts where the GL bridge adds latency.
     gpu = "virtio-vga-gl,early-fences=on" if early_fences else "virtio-vga-gl"
@@ -200,7 +282,11 @@ def command(iso, number, single=False, *, virgl=False, clipboard=None, offline=F
         # Do not lock pages or reserve several GiB for a larger desktop.
         if memory_mib <= 1024:
             media.append("-mem-prealloc")
-    return ["qemu-system-x86_64", "-name", f"MeshTor OS - Live {number}",
+    name = f"MeshTor OS - Live {number}"
+    if single and spread:
+        # Give the vCPU threads distinct names without opening a QMP socket.
+        name += ",debug-threads=on"
+    return ["qemu-system-x86_64", "-name", name,
             "-machine", "q35", "-enable-kvm", "-cpu", "host", "-m", str(memory_mib),
             "-smp", str(cpus), *graphics,
             "-display", f"gtk,zoom-to-fit={'on' if fit or not single else 'off'},gl={'on' if virgl else 'off'},grab-on-hover=off",
@@ -280,6 +366,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("iso", type=Path, nargs="?")
     parser.add_argument("--single", action="store_true", help="Open one desktop at its native size")
+    parser.add_argument("--spread-vcpus", action="store_true",
+                        help="Experimentally place each KVM worker on a separate core with --single")
     parser.add_argument("--memory-mib", type=int, default=DEFAULT_MEMORY_MIB,
                         help="RAM per VM in MiB (default %(default)s). Use 1024 for the 1 GiB test.")
     backend = parser.add_mutually_exclusive_group()
@@ -305,6 +393,8 @@ def main():
         return arrange(args.arrange)
     if args.clipboard and not args.single:
         parser.error("Use --single to share text with one VM only")
+    if args.spread_vcpus and not args.single:
+        parser.error("--spread-vcpus requires --single")
     if args.clipboard:
         try:
             import tkinter
@@ -325,6 +415,7 @@ def main():
         # directory off the Windows file bridge along with the staged ISO.
         guests = [subprocess.Popen(command(media, i, args.single, virgl=virgl, audio=audio,
                                            early_fences=args.early_fences, fit=fit,
+                                           spread=args.spread_vcpus,
                                            clipboard=port, offline=args.offline, memory_mib=args.memory_mib),
                                     cwd=ui, env=guest_env)
                   for i in ((1,) if args.single else (1, 2))]
@@ -333,6 +424,11 @@ def main():
             tool = Path(__file__).resolve().parents[1] / "rootfs/usr/local/lib/meshtor/vm_clipboard.py"
             helper = subprocess.Popen([sys.executable, "-I", tool, port], env=env)
         arrange([p.pid for p in guests])
+        if args.spread_vcpus:
+            argv = guests[0].args
+            count = int(argv[argv.index("-smp")+1])
+            applied = spread_workers(guests[0], count)
+            print("vCPU placement", "separate cores" if applied else "system default", flush=True)
         for guest in guests:
             guest.wait()
         if port:

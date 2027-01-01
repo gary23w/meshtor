@@ -1,0 +1,13 @@
+{
+  "version": 1, "name": "Late edition",
+  "looks": {
+    "web": "print1-532101-f7f1e3", "mail": "print1-530110-f7f1e3",
+    "chat": "print1-532101-f7f1e3", "tools": "print1-531110-f7f1e3"
+  },
+  "desktop": {
+    "code": "print1-532101-f7f1e3", "wall": "solid", "edge": "top", "clock": "12", "title": "center",
+    "pins": ["terminal", "editor", "files", "web", "mail"],
+    "home": ["tools", "files", "web", "friends", "chat", "games"]
+  },
+  "plugins": {"stamps": {}}
+}

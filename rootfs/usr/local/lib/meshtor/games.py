@@ -1,6 +1,8 @@
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import desk
+desk.use_print("tools")
 from desk import *
 
 root = tk.Tk(className="MeshGames")
@@ -8,20 +10,31 @@ init(root, "Games", 820, 604, "games")
 body = box(root, padx=20, pady=18)
 body.pack(fill="both", expand=True)
 heading(body, "Games", "Play offline or start a private game over Tor.")
+flight = box(body)
+flight.pack(fill="x", pady=(10, 0))
+for i, (mode, title) in enumerate((("rush", "Meridian Rush"), ("patrol", "Vesper Patrol"))):
+    flight.columnconfigure(i, weight=1, uniform="flight")
+    button(flight, title, lambda game=mode: launch(
+        "python3", "-I", "-B", "/usr/local/lib/meshtor/flight_game.py", game), True
+    ).grid(row=0, column=i, sticky="ew", padx=4)
+flight.columnconfigure(2, weight=1, uniform="flight")
+button(flight, "Luanti · Minetest", lambda: launch(
+    "python3", "-I", "-B", "/usr/local/lib/meshtor/blocks.py"), True
+).grid(row=0, column=2, sticky="ew", padx=4)
 top = box(body)
 top.pack(fill="x", pady=(10, 0))
 for i in range(3):
     top.columnconfigure(i, weight=1, uniform="top")
-tile(top, 0, 0, "The Sunless Reach", "Solo adventure", lambda: term("sunless", title="The Sunless Reach"))
-tile(top, 0, 1, "Host a game", "Start a world and invite friends", lambda: term("host", title="Host a multiplayer game"))
-tile(top, 0, 2, "Join a game", "Use a game ID and password", lambda: term("play", "-", "-", title="Join a game"))
+tile(top, 0, 0, "The Sunless Reach", "Solo adventure", lambda: term("sunless"))
+tile(top, 0, 1, "Host a game", "Start a world and invite friends", lambda: term("host"))
+tile(top, 0, 2, "Join a game", "Use a game ID and password", lambda: term("play", "-", "-"))
 
 # Only packaged executables, never names received over the network.
 games = """net bridges mines solo tents untangle flood fifteen blackbox cube dominosa filling flip
 galaxies guess inertia keen lightup loopy magnets map mosaic netslide palisade pattern pearl
 pegs range rect samegame signpost singles sixteen slant towers tracks twiddle undead unequal unruly""".split()
 names = dict(net="Net", solo="Solo", rect="Rectangles", lightup="Light Up", blackbox="Black Box",
-             samegame="Same Game", netslide="Net Slide")
+             samegame="Same Game", tracks="Train Tracks")
 grid = box(body)
 grid.pack(fill="both", expand=True, pady=10)
 for i in range(4):

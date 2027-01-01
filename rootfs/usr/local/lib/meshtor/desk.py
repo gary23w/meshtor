@@ -3,6 +3,7 @@ import os
 import subprocess
 import tkinter as tk
 import appearance
+from window_roles import terminal
 
 FONT = "DejaVu Sans"
 MONO = "DejaVu Sans Mono"
@@ -10,6 +11,27 @@ THEME = appearance.THEMES[appearance.read()]
 BG, PANEL, LINE, TILE = THEME.bg, THEME.panel, THEME.edge, THEME.raised
 MINT, TEXT, DIM, HEADING = THEME.accent, THEME.text, THEME.muted, THEME.heading
 GOLD, BLUE, WARN = THEME.caution, THEME.secondary, THEME.danger
+LOOK = None
+
+
+def use_print(app):
+    """Select this process's palette before the application imports the widgets."""
+    global LOOK, THEME, BG, PANEL, LINE, TILE, MINT, TEXT, DIM, HEADING, GOLD, BLUE, WARN
+    from studio import Look
+    LOOK = Look(app)
+    THEME = LOOK.palette
+    BG, PANEL, LINE, TILE = THEME.bg, THEME.panel, THEME.edge, THEME.raised
+    MINT, TEXT, DIM, HEADING = THEME.accent, THEME.text, THEME.muted, THEME.heading
+    GOLD, BLUE, WARN = THEME.caution, THEME.secondary, THEME.danger
+
+
+def illustration(parent, width):
+    pixbuf = LOOK.picture(width) if LOOK else None
+    if pixbuf:
+        image = tk.PhotoImage(master=parent, data=pixbuf.save_to_bufferv("png", [], [])[1])
+        item = tk.Label(parent, image=image, bg=parent["bg"], bd=0, padx=0, pady=0)
+        item.image = image
+        return item
 
 
 def init(root, title, width, height, icon=None):
@@ -20,10 +42,11 @@ def init(root, title, width, height, icon=None):
     root.geometry(f"{width}x{height}+{max(0,(root.winfo_screenwidth()-width)//2)}"
                   f"+{max(0,(root.winfo_screenheight()-height)//2-20)}")
     if icon:
-        root._icon = tk.PhotoImage(file=THEME.app_icon(icon))
+        root._icon = tk.PhotoImage(master=root, file=THEME.app_icon(icon))
     else:
-        root._icon = getattr(root.master, "_icon", None) or tk.PhotoImage(file=THEME.icon)
-    root.iconphoto(True, root._icon)
+        root._icon = getattr(root.master, "_icon", None) or tk.PhotoImage(master=root, file=THEME.icon)
+    # A child window must never change the default icon of its siblings.
+    root.iconphoto(isinstance(root, tk.Tk), root._icon)
     root.option_add("*Font", "{DejaVu Sans} 10")
     root.option_add("*selectBackground", LINE)
     root.option_add("*selectForeground", TEXT)
@@ -79,8 +102,8 @@ def box(parent, bg=None, **kw):
     return tk.Frame(parent, bg=bg or parent["bg"], **kw)
 
 
-def label(parent, text, color=TEXT, size=10, bold=False, **kw):
-    return tk.Label(parent, text=text, bg=parent["bg"], fg=color, anchor="w",
+def label(parent, text, color=None, size=10, bold=False, **kw):
+    return tk.Label(parent, text=text, bg=parent["bg"], fg=color or TEXT, anchor="w",
                     justify="left", font=(HEADING if bold else FONT, size, "bold" if bold else "normal"), **kw)
 
 
@@ -105,10 +128,8 @@ def launch(*args):
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def term(*args, title="Terminal"):
-    launch("xterm", "-title", title, "-fa", "DejaVu Sans Mono", "-fs", "11", "-geometry",
-           "86x32", "-bg", BG, "-fg", TEXT, "-cr", MINT,
-           *(["-e", *args] if args else []))
+def term(*args):
+    launch(*terminal(*args, palette=THEME))
 
 
 def heading(parent, title, note):
@@ -119,6 +140,11 @@ def heading(parent, title, note):
     mark.icon = icon
     mark.pack(side="left", padx=(0, 10))
     label(bar, title, TEXT, 18, True).pack(side="left")
+    if LOOK and LOOK.pin:
+        label(bar, LOOK.pin, MINT, 16).pack(side="left", padx=9)
+    picture = illustration(bar, 108)
+    if picture:
+        picture.pack(side="right")
     label(parent, note, DIM, 10).pack(anchor="w", pady=(6, 0))
 
 
@@ -128,7 +154,8 @@ def tile(parent, row, col, name, note, action):
     card.grid(row=row, column=col, padx=6, pady=1, sticky="nsew")
     box(card, LINE, height=1).pack(fill="x", pady=(0, 9))
     label(card, name, TEXT, 11, True).pack(fill="x")
-    label(card, note, DIM, 9, wraplength=208).pack(fill="x", pady=(4, 0))
+    size, space = (8 + LOOK.size, 2 + LOOK.spacing * 2) if LOOK and LOOK.code else (9, 4)
+    label(card, note, DIM, size, wraplength=208).pack(fill="x", pady=(space, 0))
     for widget in (card, *card.winfo_children()):
         widget.configure(cursor="hand2")
         widget.bind("<Button-1>", lambda _e: action())

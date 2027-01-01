@@ -6,6 +6,7 @@ param(
     [switch]$Clipboard,
     [switch]$Offline,
     [switch]$NoAudio,
+    [switch]$SpreadVcpus,
     [ValidateRange(512,65536)][int]$MemoryMiB = 2048
 )
 $ErrorActionPreference = 'Stop'
@@ -27,7 +28,7 @@ if ($Iso) {
     if ($LASTEXITCODE -ne 0) {
         throw 'Install qemu-system-x86 and qemu-system-gui in the default WSL distribution. See docs/build.md.'
     }
-} elseif ($Clipboard -or $Offline -or $NoAudio -or $PSBoundParameters.ContainsKey('MemoryMiB') -or
+} elseif ($Clipboard -or $Offline -or $NoAudio -or $SpreadVcpus -or $PSBoundParameters.ContainsKey('MemoryMiB') -or
           -not (Test-Path -LiteralPath './launch/start.sh' -PathType Leaf)) {
     throw 'Use -Iso with the path to your downloaded MeshTor OS ISO.'
 }
@@ -80,6 +81,7 @@ if ($Iso) {
     if ($Clipboard) { $arguments += '--clipboard' }
     if ($Offline) { $arguments += '--offline' }
     if ($NoAudio) { $arguments += '--no-audio' }
+    if ($SpreadVcpus) { $arguments += '--spread-vcpus' }
 } else {
     $arguments += @('/bin/bash', './launch/start.sh')
     if ($TwoD) { $arguments += '2d' }

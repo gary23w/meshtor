@@ -13,6 +13,7 @@ from garrett_update import BUNDLED, program
 from layout import PANEL_HEIGHT
 import rendering
 import appearance
+import desktop_print
 
 PROGRAM = program()
 DESK = Path("/opt/meshtor-desk/bin/agent-garrett")
@@ -103,7 +104,7 @@ def start(profile):
     window = Gtk.Window(title="Tool selection", role="garrett-tools")
     window.get_accessible().set_description("Choose which tools Agent Garrett can use this session.")
     feedback.watch(window)
-    theme = appearance.THEMES[appearance.read()]
+    theme = desktop_print.palette(appearance.read(), desktop_print.active())
     tools_icon = theme.app_icon("tools")
     window.set_icon_from_file(tools_icon)
     window.set_default_size(544, 500)

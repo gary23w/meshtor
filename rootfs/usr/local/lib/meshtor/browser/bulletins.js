@@ -99,6 +99,7 @@ async function readPublic(session, current) {
       if (session !== publicSession || part.id !== session.id) return;
       $("publicText").append(document.createTextNode(part.text));
       session.offset = part.prefix;
+      if (current.complete) workshop.received(current);
     }
     if (current.complete && current.image && !session.image) {
       const result = await api("global-image",{id:session.id},session.generation);
@@ -163,6 +164,7 @@ function renderBoard(board) {
   $("publishGlobal").parentElement.hidden = !!c;
   if ($("popup").open && $("popup").hasAttribute("data-publishing")) syncPublish();
   if (!c || publicSession?.id !== c.id || publicSession.generation !== state.generation || c.invalid) {
+    workshop.clearReceived();
     publicSession = null;
     for (const id of ["publicTitle","publicID","publicText","publicImage","publicActions","publicStatus"])
       $(id).replaceChildren();
@@ -182,18 +184,21 @@ function renderBoard(board) {
         const info = Math.ceil(item.total/1024) + " KiB · " + item.sources +
           (item.sources === 1 ? " provider" : " providers") +
           (item.origin ? " · Assets for " + item.origin : item.image ? " · With image" : "");
-        const line = row(item.title,info,button(item.origin ? "Get assets" : "Get page",async () => {
+        const offeredPrint = workshop.offered(item);
+        const line = row(item.title,info,button(item.origin ? "Get assets" : offeredPrint ? "Get print" : "Get page",async () => {
           await change("global-fetch",{id:item.id},generation);
           poll();
         }));
         if (item.updates && origins.length < 3 && !origins.includes(item.origin))
           line.append(button("Subscribe",() => subscribeAssets(item,generation),"subscribe"));
+        if (offeredPrint) line.dataset.printOffer = "";
         const verify = tag("details");
         verify.append(tag("summary","Page ID"),tag("code",item.id));
         line.querySelector(".description").append(verify);
         list.append(line);
       }
     }
+    workshop.filterOffers();
   }
   if (!c) return;
   if (!publicSession) {
@@ -202,6 +207,7 @@ function renderBoard(board) {
     $("publicID").textContent = c.id;
   }
   const session = publicSession;
+  if (c.complete && session.offset === c.prefix) workshop.received(c);
   const act = async (op,fields={}) => {
     if (session !== publicSession) return;
     await change("global-" + op,{id:c.id,...fields},session.generation);

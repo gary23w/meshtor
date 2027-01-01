@@ -35,6 +35,23 @@ def save(prefs):
     save_preference(path(), f"{int(prefs.hardware)}{int(prefs.web)}{prefs.backing}".encode())
 
 
+def rain_threads():
+    try:
+        with path().with_name("rain-threads").open("rb") as file:
+            data = file.read(2)
+        if re.fullmatch(rb"[1-8]", data) and int(data) <= (os.cpu_count() or 1):
+            return data.decode()
+    except OSError:
+        pass
+    return "auto"
+
+
+def save_threads(value):
+    if not re.fullmatch(r"auto|[1-8]", value):
+        raise ValueError("Unknown thread count")
+    save_preference(path().with_name("rain-threads"), value.encode())
+
+
 def software():
     return os.getenv("MESHTOR_SOFTWARE_RENDERING") == "1" or not preferences().hardware
 
@@ -120,7 +137,10 @@ def session_gl():
     """Read the renderer with the capability check, without a second GL context."""
     if os.getenv("MESHTOR_SOFTWARE_RENDERING") == "1":
         return False, None
-    if not any(os.access(f"/dev/dri/renderD{n}", os.R_OK | os.W_OK) for n in range(128, 144)):
+    # A local X server can supply the descriptor through DRI3. Check the
+    # actual context without assuming any particular GPU or DRM node range.
+    local = os.getenv("DISPLAY", "").startswith(":")
+    if not local and not os.access("/dev/dri", os.R_OK | os.X_OK):
         return False, None
     try:
         result = subprocess.run(["/usr/bin/glxinfo", "-B"], timeout=2,
@@ -136,7 +156,8 @@ def session_gl():
     lines = {line.strip().lower() for line in result.stdout.splitlines()}
     hardware = (b"direct rendering: yes" in lines and b"accelerated: yes" in lines
                 and not any(driver in result.stdout.lower()
-                            for driver in (b"llvmpipe", b"softpipe", b"swrast")))
+                            for driver in (b"llvmpipe", b"softpipe", b"swrast", b"basic render driver",
+                                           b"swiftshader", b"software rasterizer", b"warp adapter")))
     return hardware, name if name.isprintable() and 0 < len(name.encode()) <= 256 else None
 
 

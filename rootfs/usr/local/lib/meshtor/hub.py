@@ -14,6 +14,10 @@ import library
 import networks
 import pages
 import public_mesh
+import stack_sync
+import stacks
+import studio
+import cabinet
 from pages import Problem, require, wire
 
 CONTROL = "/run/meshtor/control"
@@ -83,6 +87,7 @@ class Hub:
         self.offline = mode == "offline"
         self.base = {"global": pages.GLOBAL, "private": pages.PRIVATE, "offline": pages.LOCAL}[mode]
         self.lock = threading.RLock()
+        self.gate_changed = threading.Condition(self.lock)
         self.wake = threading.Event()
         self.records = {}
         self.warning = ""
@@ -105,6 +110,8 @@ class Hub:
         self.generation = secrets.token_hex(12)
         self.challenges = {}
         self.requests = {}
+        self.design = stack_sync.Transfer()
+        self.start_design = None
         self.edition = editions.Edition()
         self.collection = library.Library()
         self.board = bulletins.Board()
@@ -145,6 +152,11 @@ class Hub:
         except OSError:
             self.drop("zone")
             self.current_zone = None
+        # Wake local address bars only once we have a gateway decision.
+        # Do not wake them at every failed connection tick.
+        if self.current_zone or not self.web():
+            with self.gate_changed:
+                self.gate_changed.notify_all()
 
     def drop(self, name):
         stream = getattr(self, name)
@@ -157,6 +169,7 @@ class Hub:
             self.view = None
             self.last_ask = 0
             self.requests.clear()
+            self.design = stack_sync.Transfer()
             self.challenges.clear()
             self.edition = editions.Edition()
             self.collection = library.Library()
@@ -168,6 +181,7 @@ class Hub:
 
     def switch(self, key):
         require(key in self.records, "That Internet has left the directory.")
+        self.start_design = None
         self.drop("room")
         self.active = key
         self.generation = secrets.token_hex(12)
@@ -236,7 +250,34 @@ class Hub:
             command = ("PUBLISH " if self.owner else "VISIT ") + secret
         self.room = Stream(self.control, "ROOM\n" + command)
 
+    def apply_start_design(self, now):
+        if self.start_design is None:
+            return
+        deadline, previous, wanted = self.start_design
+        key = stacks.offered(self.view)
+        if (not key or now > deadline or previous != stacks.stamp(stacks.path("selected-design"))
+                or (wanted and wanted != key)):
+            self.start_design = None
+            return
+        self.start_design = deadline, previous, key
+        if not any(key in group for group in stacks.catalog()):
+            return
+        self.start_design = None
+        try:
+            stacks.select(key)
+            self.design.note = "Applied at startup"
+        except (OSError, ValueError):
+            self.design.note = "Could not apply startup design."
+
     def receive(self, peer, payload, now):
+        if self.owner and payload.startswith(stack_sync.GET):
+            if peer in self.requests:
+                self.design.serve(self.record["doc"], self.room, peer, payload, now)
+            return
+        if not self.owner and payload.startswith(stack_sync.DATA):
+            self.design.receive(self.view, peer, payload, now)
+            self.apply_start_design(now)
+            return
         if not self.offline and payload.startswith(library.PREFIX):
             self.collection.receive(self.record, self.room, peer, payload, now)
             return
@@ -267,6 +308,8 @@ class Hub:
             self.view = doc
             self.record["name"] = doc["title"]
             self.received = now
+            self.design.offer(doc, self.room, peer, now)
+            self.apply_start_design(now)
 
     def room_tick(self, now):
         if self.active == "global" or now < self.retry:
@@ -280,6 +323,7 @@ class Hub:
                     self.receive(peer, payload, now)
         peers = self.room.peers
         self.requests = {p: t for p, t in self.requests.items() if p in peers}
+        self.design.prune(peers)
         if not self.offline:
             self.edition.tick(self.room, now)
             self.collection.tick(self.room, now)
@@ -326,6 +370,15 @@ class Hub:
                         and self.current_zone[:2] == (self.generation, True))
             return dict(generation=self.generation, web=live, waiting=allowed and not live)
 
+    def wait_browser_gate(self):
+        """One bounded local wait. Release the hub lock while Tor is starting."""
+        with self.gate_changed:
+            data = self.browser_gate()
+            if data["waiting"]:
+                self.gate_changed.wait(.45)
+                data = self.browser_gate()
+            return data
+
     def indicator(self):
         """Desktop badge only. Never include network names, IDs, addresses or pages."""
         with self.lock:
@@ -361,6 +414,7 @@ class Hub:
                         alias=self.record.get("alias", ""), saved=self.active in self.saved,
                         start=start if doc and start in doc["pages"] else pages.HOME,
                         generation=self.generation, listed=self.record.get("listed", False),
+                        offered=stacks.offered(doc), designNote=self.design.note if not self.owner and doc else "",
                         mesh=directory["mesh"],
                         locked=self.active != "global" and pages.details(self.record["token"])["locked"],
                         web=self.web(), doc=doc, storage=self.storage, warning=self.warning,
@@ -384,6 +438,19 @@ class Hub:
             require(data.get("generation") == self.generation, "Another window switched Internets. Refresh first.")
             key = self.active
             record = self.record.copy()
+            if action == "private-start":
+                require(self.mode == "private" and key == "global", "Private startup is no longer active.")
+                if data.get("saved"):
+                    target = data["saved"]
+                    require(target in self.saved and "owner" not in self.records[target] and target != "global",
+                            "Choose a saved Internet.")
+                    self.switch(target)
+                else:
+                    self.change(dict(action="join", generation=self.generation, token=data["token"],
+                                     password=data.get("password", ""), save=data.get("save") is True))
+                if data.get("useDesign") is True:
+                    self.start_design = time.monotonic() + 300, stacks.stamp(stacks.path("selected-design")), ""
+                return {"joined": True}
             if action == "share-listing":
                 require(self.mode == "global" and self.owner and record.get("listed")
                         and data.get("id") == key, "Host a listed Global Internet first.")
@@ -423,6 +490,11 @@ class Hub:
                     require(not data.get("listed") or self.mode == "global", "Listing requires Global.")
                     new = pages.create(data["title"], data["color"], data.get("listed") is True,
                                        self.offline, data.get("password", ""))
+                    if data.get("design"):
+                        design = data["design"]
+                        require(any(design in group for group in stacks.catalog()), "Design unavailable.")
+                        new["doc"]["pages"][stacks.PAGE] = stacks.descriptor(design)
+                        pages.document(new["doc"])
                 else:
                     if data.get("id"):
                         ad = self.ads.get(data["id"])
@@ -452,7 +524,66 @@ class Hub:
                     self.saved.remove(key)
                 self.switch("global")
                 del self.records[key]
+            elif action == "local-front":
+                require(key != "global" and record.get("front") == data.get("previous"),
+                        "The layout changed. Reopen the editor.")
+                if data["item"] is None:
+                    record.pop("front", None)
+                else:
+                    require(cabinet.front(data["item"]), "Check the layout and page names.")
+                    record["front"] = data["item"]
+                if key in self.saved:
+                    self.persist(key, record)
+                self.records[key] = record
+            elif action == "local-look":
+                require(key != "global" and data.get("previous") == record.get("look", ""),
+                        "This Internet changed. Reopen Studio.")
+                if data["code"] == "":
+                    record.pop("look", None)
+                else:
+                    require(studio.valid(data["code"]), "Check your print code.")
+                    record["look"] = data["code"]
+                if key in self.saved:
+                    self.persist(key, record)
+                self.records[key] = record
             else:
+                if action == "share-stack":
+                    require(self.owner and record["doc"]["version"] == data.get("version"),
+                            "Pages changed. Reopen the editor.")
+                    require(stacks.PAGE not in record["doc"]["pages"] or stacks.offered(record["doc"]),
+                            "A different page uses design.mesh. It was left untouched.")
+                    design = data["design"]
+                    if design:
+                        require(any(design in group for group in stacks.catalog()), "Design unavailable.")
+                        action = "put"
+                        data = dict(name=stacks.PAGE, **stacks.descriptor(design))
+                    else:
+                        require(stacks.offered(record["doc"]))
+                        action = "remove"
+                        data = dict(name=stacks.PAGE)
+                if action == "share-card":
+                    require(self.owner and record["doc"]["version"] == data.get("version"),
+                            "Pages changed. Reopen the editor before publishing.")
+                    kind, item = data["kind"], data["item"]
+                    name, label = cabinet.CARDS[kind]
+                    require(name not in record["doc"]["pages"] or kind in cabinet.cards(record["doc"]),
+                            "A different page already uses " + name + ". It was left untouched.")
+                    require(cabinet.valid(kind, item), "Check the text lengths, artwork and choices.")
+                    if kind == "front":
+                        require(all(key in record["doc"]["pages"] for key in item["links"])
+                                and (not item["feature"] or item["feature"] in record["doc"]["pages"]),
+                                "Choose existing pages for navigation.")
+                    action = "put"
+                    data = dict(name=name, label=label, body=cabinet.encode(kind, item))
+                if action == "share-look":
+                    require(self.owner and record["doc"]["version"] == data.get("version"),
+                            "The owner’s pages changed. Review them before sharing.")
+                    current = record["doc"]["pages"].get(studio.PAGE)
+                    require(current is None or (current["label"] == studio.TITLE and studio.valid(current["body"])),
+                            "You already have a different style.mesh page. It was left untouched.")
+                    require(studio.valid(data.get("code")), "Check your print code.")
+                    action = "put"
+                    data = dict(name=studio.PAGE, label=studio.TITLE, body=data["code"])
                 if action in ("edit", "put", "remove"):
                     require(self.owner, "Only the owner can publish.")
                     doc = record["doc"].copy()

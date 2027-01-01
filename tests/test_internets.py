@@ -8,7 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rootfs/usr/local/lib/meshtor"))
 import networks
@@ -26,6 +26,67 @@ class Internets(unittest.TestCase):
         self.h = Hub("global", "/nonexistent")
         self.addCleanup(self.h.close)
         self.a = pages.create("Lab", "sky", True, False, "")
+
+    def test_gate_wait_wakes_only_after_ack_and_releases_lock(self):
+        hub = self.h
+        result = []
+        waiting = threading.Event()
+        observe = hub.browser_gate
+
+        def observed():
+            state = observe()
+            waiting.set()
+            return state
+
+        with patch.object(hub, "browser_gate", observed):
+            worker = threading.Thread(target=lambda: result.append(hub.wait_browser_gate()))
+            worker.start()
+            self.assertTrue(waiting.wait(1))
+            with hub.lock:
+                hub.zone = Mock()
+                hub.zone.sock.recv.return_value = b"OK\n"
+                hub.routes()
+            worker.join(1)
+        self.assertEqual(result, [dict(generation=hub.generation, web=True, waiting=False)])
+        with patch.object(hub.gate_changed, "wait") as blocked:
+            self.assertTrue(hub.wait_browser_gate()["web"])
+            hub.record["web"] = False
+            self.assertEqual(hub.wait_browser_gate(), dict(generation=hub.generation, web=False, waiting=False))
+            blocked.assert_not_called()
+
+    def test_gate_timeout_and_failed_setup_never_authorize_a_request(self):
+        hub = self.h
+        hub.zone = Mock()
+        hub.zone.sock.recv.return_value = b"NO\n"
+        hub.routes()
+        with patch.object(hub.gate_changed, "wait") as pause:
+            self.assertEqual(hub.wait_browser_gate(), dict(generation=hub.generation, web=False, waiting=True))
+            pause.assert_called_once_with(.45)
+
+    def test_gate_wait_is_bounded_and_only_available_after_authorization(self):
+        with LocalServer(self.h, 0) as server, patch.object(self.h, "wait_browser_gate",
+                                                            wraps=self.h.browser_gate) as waiter:
+            threading.Thread(target=server.serve_forever, args=(.02,), daemon=True).start()
+            def request(token, wait):
+                conn = http.client.HTTPConnection(server.host, timeout=2)
+                try:
+                    headers = {"Origin": "http://" + server.host, "X-MeshTor": token,
+                               "Content-Type": "application/json"}
+                    conn.request("POST", "/api", json.dumps(dict(action="browser-gate", wait=wait)), headers)
+                    res = conn.getresponse()
+                    return res.status, res.read()
+                finally:
+                    conn.close()
+            try:
+                self.assertEqual(request("bad", True)[0], 403)
+                self.assertEqual(json.loads(request(server.token, "true")[1]), self.h.browser_gate())
+                with patch.object(server.gate_waiters, "acquire", return_value=False):
+                    self.assertEqual(json.loads(request(server.token, True)[1]), self.h.browser_gate())
+                waiter.assert_not_called()
+                self.assertEqual(json.loads(request(server.token, True)[1]), self.h.browser_gate())
+                waiter.assert_called_once_with()
+            finally:
+                server.shutdown()
 
     def test_web_access_changes_invalidate_pending_requests(self):
         before = self.h.generation

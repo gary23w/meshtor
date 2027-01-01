@@ -7,6 +7,8 @@ import subprocess
 import threading
 import time
 
+from window_roles import terminal
+
 
 def source(root, name):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}", name):
@@ -75,12 +77,12 @@ class Editor:
         if self.root.stat().st_uid != os.getuid() or self.root.stat().st_mode & 0o022:
             raise ValueError()
         if not self.sock.is_socket():
-            self.process = subprocess.Popen([
-                "/usr/bin/xfce4-terminal", "--disable-server", "--title=Neovim · Agent Garrett",
-                "--working-directory=" + str(self.root), "--execute", "/usr/bin/nvim",
+            self.process = subprocess.Popen(terminal(
+                "/usr/bin/nvim",
                 "--clean", "-i", "NONE", "-n", "--listen", str(self.sock),
                 "--cmd", "set nomodeline noexrc noswapfile noundofile nobackup hidden number",
-            ], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                directory=self.root, managed=True,
+            ), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             for _ in range(80):
                 if self.stopped.wait(.05) or self.sock.is_socket():
                     break

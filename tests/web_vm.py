@@ -194,6 +194,13 @@ def protections(b, live=False):
     width, height = area.get_allocated_width(), area.get_allocated_height()
     expected = viewport(width, height) if b.rounded else (width, height)
     report("viewport", int((b.site.get_allocated_width(), b.site.get_allocated_height()) == expected))
+    # Check the normal viewport first, then exercise the actual privacy
+    # toggle before checking the rounded dimensions inside the page.
+    if not b.rounded:
+        b.size_option.set_active(True)
+        settle()
+        report("viewport", int(b.rounded and
+               (b.site.get_allocated_width(), b.site.get_allocated_height()) == viewport(width, height)))
     b.site.load_html("<title>safe</title><script>document.title='unsafe'</script>", url)
     settle(.5)
     report("inert", int(b.site.get_title() == "safe"))

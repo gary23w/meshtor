@@ -312,7 +312,42 @@ class DevicePanel:
             button("Refresh displays", lambda: self.load_display(refresh=True), "view-refresh-symbolic"),
             button("Forget saved modes", self.reset_modes, "edit-undo-symbolic")])
         actions.get_child_at(1, 0).set_sensitive(bool(modes.saved()))
+        if active and not safe and modes.virtual_only(screens):
+            pack(self.body, button("Custom VM resolution…", self.custom, "list-add-symbolic"))
         self.body.show_all()
+
+    def custom(self):
+        dialog = Gtk.Dialog(title="Custom VM resolution", transient_for=self.desk.window, modal=True)
+        dialog.set_icon_from_file(self.desk.palette.app_icon("screen"))
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Preview", Gtk.ResponseType.OK)
+        box = dialog.get_content_area()
+        box.set_border_width(14)
+        box.set_spacing(8)
+        pack(box, label("Virtual-1  ·  Width in multiples of 8", "block"))
+        fields = []
+        mode = self.display_data[0]["Virtual-1"].current
+        w, h = map(int, dimensions(mode).split(" × "))
+        for title, lo, hi, step, value in (("Width", 640, 3840, 8, w), ("Height", 480, 2160, 1, h),
+                                           ("Refresh rate (Hz)", 50, 240, 1, round(float(mode[1])))):
+            spin = field(box, title, Gtk.SpinButton.new_with_range(lo, hi, step))
+            spin.set_snap_to_ticks(True)
+            spin.set_numeric(True)
+            spin.set_value(value)
+            fields.append(spin)
+        pack(box, label("Reverts after 15 seconds unless kept. The host display may run slower.", "muted", True))
+        dialog.show_all()
+        preview = dialog.run() == Gtk.ResponseType.OK
+        values = [item.get_value_as_int() for item in fields]
+        dialog.destroy()
+        if preview:
+            self.notice.set_text("Checking virtual display timing…")
+            def registered(mode):
+                if mode:
+                    self.preview("Virtual-1", mode)
+                else:
+                    self.load_display("Mode unavailable. Try a smaller resolution or lower rate.", refresh=True)
+            self.later(lambda: modes.register(*values), registered)
 
     def reset_modes(self):
         try:
@@ -368,6 +403,7 @@ class DevicePanel:
 
     def confirm(self, name, mode):
         dialog = Gtk.MessageDialog(transient_for=self.desk.window, modal=True,
+                                   title="Display settings", icon=self.desk.window.get_icon(),
                                    text="Keep these display settings?")
         dialog.set_position(Gtk.WindowPosition.CENTER_ALWAYS)
         dialog.add_button("Revert", Gtk.ResponseType.CANCEL)
@@ -449,10 +485,23 @@ class DevicePanel:
         backing.connect("changed", save)
         describe()
         pack(self.body, label("RAIN BENCHMARK", "key"))
+        counts = ["auto", *map(str, range(1, min(os.cpu_count() or 1, 8) + 1))]
+        current = rendering.rain_threads()
+        threads = picker(self.body, "Rain software threads", ["Automatic", *counts[1:]],
+                         counts.index(current) if current in counts else 0)
+        def thread_count(control):
+            try:
+                rendering.save_threads(counts[control.get_active()])
+                self.notice.set_text("Applies on the next software run. GPU rendering is unaffected.")
+            except OSError:
+                self.notice.set_text("Could not save the thread count.")
+        threads.connect("changed", thread_count)
         grid(self.body, 2, [button(f"Run at {fps} FPS", lambda hz=fps: self.desk.run("rain", "--target", hz),
                                    "media-playback-start-symbolic") for fps in ("120", "200")])
         pack(self.body, label("The benchmark target leaves the display refresh rate unchanged.", "fine", True))
-        pack(self.body, button("Full graphics report", lambda: self.desk.term("mesh-graphics"), "utilities-terminal-symbolic"))
+        pack(self.body, button("Meridian 3D benchmark", lambda: self.desk.run("rain", "--meridian"),
+                               "loom-meridian-symbolic"))
+        pack(self.body, button("Graphics report", lambda: self.desk.term("mesh-graphics"), "loom-screen-symbolic"))
 
     def load_sound(self, message="", *, refresh=False):
         self.revision += 1

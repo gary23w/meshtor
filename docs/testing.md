@@ -6,6 +6,14 @@ See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer test
 
 ## What we tested
 
+### Release 0.7.0 checks
+
+- The BIOS guest reached Global, opened the 23-entry library and loaded Hacker News over Tor. The script-free Garrett form opened in both themes. We stopped before entering a credential or starting a payment. Holding Super and tapping F9 twice returned the live guest to the login console.
+- The offline UEFI guest reached Private Internet setup. Skip opened the desktop. We cancelled the logout dialog, opened Start, launched Luanti, Meridian Rush and Vesper Patrol, then confirmed logout and reached the live console.
+- 415 Python tests passed on an isolated display with the release filesystem. The Storm test exercised the packaged library there and was repeated with GCC on the build host. The local account fixtures exercised key editing and callback handling. The four offline Chromium suites covered the library, themes, Studio, Workshop and design stacks. All 403 Rust tests passed with Tor support enabled.
+- The build started from the verified 0.6.9 image, with its kernel, installer and boot files. We compiled the Rust executables and Storm, regenerated desktop assets and reinstalled the verified Garrett package. The Debian package status file matched the verified 0.6.5 image byte for byte. We restored its missing package records before installing the 14 additional packages for Luanti. The 845-package image passed `dpkg --audit`. This check did not exercise a disk installation or a paid AI request.
+- The [publisher](../tools/publish_iso.py) checks the tagged runtime files against the actual ISO before it can release a draft.
+
 ### Release 0.6.9 checks
 
 - **Boot media** — We verified the 0.6.8 ISO hash, retained its Debian packages, kernel, Tor gateway and signed Garrett 1.1.79 bundle, then rebuilt the live filesystem and boot media. We compared the release ISO’s file list, kernel, initial RAM disk, boot menu and live filesystem to their inputs. The [release verifier](../tools/garrett_release.py) checked the upstream signature, package contents and separate MeshTor desk.
@@ -13,6 +21,10 @@ See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer test
 - **Automated checks** — All 326 Python tests passed on an isolated display using the release filesystem. The [window tests](../tests/account_vm.py) checked the tool selector and both sign-in window titles, key editing, local returns and an empty response.
 - **Tor and sign-in** — In the networked preview the Tor Project check confirmed a Tor exit. The hosted sign-in form opened with page JavaScript disabled. The normal website login, dashboard and dashboard API returned HTTP 403 on the tested exit. We did not sign into a production customer account.
 - **Connection loss** — The preview used the packaged desktop and an isolated onion service with a test subscription and simulated replies. With the network adapter still connected, stopping the guest’s MeshTor service made the next hosted chat turn report it was offline. No chat call reached the test service during the outage. Direct IPv4, IPv6, UDP, DNS and proxy checks failed and the firewall recorded drops. The chat request completed after MeshTor reconnected. No live payment or real model usage was required.
+
+### Web development build
+
+The [browsing and transfer tests](web-surfing.md) compare this working tree with 0.6.8. They measure when text appears, when a page finishes, whether it responds during a transfer and how much verified data arrives through a Tor connection.
 
 ### Release 0.6.8 checks
 
