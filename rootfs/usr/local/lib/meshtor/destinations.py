@@ -94,7 +94,7 @@ def verification_frame(uri, *, temporary=False):
         return False
 
 
-def site_policy(scripts, reading=False, third_party=True, *, account=None, origin=None):
+def site_policy(scripts, reading=False, third_party=False, *, account=None, origin=None):
     # Garrett's private forms and QR code need no third-party widget or page scripts.
     if account is not None and (account not in (GARRETT, DASH) or scripts != (account == DASH)
                                 or third_party or reading):

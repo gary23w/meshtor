@@ -42,8 +42,6 @@ class Journey(Launch):
         if test and name.endswith("-first"):
             if "--baseline" not in sys.argv:
                 pending = self.pending
-                self.open(url)
-                assert pending is not None and self.pending is pending
                 if "--skip-images" in sys.argv:
                     assert wait(lambda: self.wait_box.get_visible() or self.commit, 3)
                     assert self.wait_box.get_visible() and self.wait_images.get_visible()
@@ -87,7 +85,30 @@ class Journey(Launch):
 
     def trip(self, label, url, path, marker, test=False):
         next_url = url.rstrip('/') + path
-        if not self.step(label+'-first', lambda: self.open(url), url, marker, test):
+        opt_in = test and "--baseline" not in sys.argv
+        if opt_in:
+            # The scripted fixture must opt in for its exact origin. The
+            # public-site comparison retains the browser's strict defaults.
+            self.probe, self.read_text = TEXT_READY, False
+            self.requests, self.lease_ms, self.outstanding = 0, 0, set()
+            self.open(url)
+            # Only a normal initial submission can reuse a pending route.
+            # Changing permissions explicitly requests a new one.
+            pending = self.pending
+            self.open(url)
+            assert pending is not None and self.pending is pending
+            if not wait(lambda: self.site and not self.pending and self.site.get_uri()
+                        and not self.site.is_loading(), 50):
+                return False
+            assert not self.scripts and not self.third_party
+
+        def first():
+            if opt_in:
+                self.toggle.set_active(True)
+            else:
+                self.open(url)
+
+        if not self.step(label+'-first', first, url, marker, test):
             return False
 
         if test and "--skip-images" in sys.argv:

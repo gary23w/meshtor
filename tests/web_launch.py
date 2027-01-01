@@ -194,7 +194,7 @@ def main():
         if not targets:
             return 1
     for label, url in targets:
-        pictures = quick and label != "deblight"
+        pictures = label != "deblight"
         if "--compare-images" in sys.argv:
             # Fresh site contexts in both directions. Never reload a previous
             # page as a side effect of toggling its image permission.
@@ -250,7 +250,8 @@ def main():
         elif valid:
             valid = verified(b.site, label)
         safeguards = bool(b.site and b.site.get_context().get_sandbox_enabled() and
-                          b.site.get_context().is_ephemeral() and b.scripts == quick and b.images == pictures
+                          b.site.get_context().is_ephemeral() and not b.scripts and not b.third_party
+                          and b.images == pictures
                           and b.site.get_settings().get_auto_load_images() == pictures)
         report("page-" + label, int(valid), int(safeguards), elapsed,
                round(1000 * (b.commit - start)) if b.commit else -1, *memory())

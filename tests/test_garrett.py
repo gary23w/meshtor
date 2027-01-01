@@ -307,7 +307,7 @@ class BrowserGate(unittest.TestCase):
                 self.assertIsNone(obj.gate())
 
     def test_third_party_toggle(self):
-        self.assertIn("script-src 'self' https:", site_policy(True))
+        self.assertIn("script-src 'self' https:", site_policy(True, third_party=True))
         self.assertNotIn("https:", site_policy(True, third_party=False))
         self.assertIn("script-src 'none'", site_policy(False))
         self.assertIn("form-action 'none'", site_policy(False, reading=True))

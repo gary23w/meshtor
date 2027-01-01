@@ -107,7 +107,7 @@ The [network list](../rootfs/usr/local/lib/meshtor/networks.py) saves up to 64 n
 
 The [0.7.1 release](release-0.7.1.md) includes the signed Agent Garrett 1.1.80 package and a separate [MeshTor build of the desk](build.md#checking-garrett-before-release). A newer user-installed Garrett takes precedence. A version without MeshTor theme support uses its own theme controls.
 
-In a regular **Web** tab, open [Agent Garrett downloads](https://gary23w.github.io/agent-garrett/) and click **Upgrade Garrett on MeshTor OS**. You can also use **Upgrade Agent Garrett** in the MeshTor OS section. Wait for **Done**. An open app can finish its work. The launcher uses the updated version the next time you open Garrett.
+In a regular **Web** tab, open [Agent Garrett downloads](https://gary23w.github.io/agent-garrett/) and click **Upgrade Garrett on MeshTor OS**. You can also use **Upgrade Agent Garrett** in the MeshTor OS section. In the hardened build, confirm with **Check and install** in the browser toolbar. Closing that notice cancels the request. Only the local updater chooses and verifies the package. Wait for **Done**. An open app can finish its work. The launcher uses the updated version the next time you open Garrett.
 
 The original 0.6.0 ISO predates the button. On an encrypted installation from that image, the owner can [enable upgrades once](https://gary23w.github.io/agent-garrett/meshtor.html#setup). The setup package checks for the original browser and launcher before adding support. Restart Web afterward. MeshTor OS 0.6.1 and later include the updater. Skip this setup on those versions.
 

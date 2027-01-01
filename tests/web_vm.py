@@ -165,7 +165,8 @@ def bench(cls, label, onion):
         if name == "example":
             report(label + "-pss-MiB", *memory())
         if name == "tor" and getattr(b, "scope", None):
-            report("site-compatibility", int(b.scripts and b.images and b.portal.get_context() != b.site.get_context()))
+            report("site-compatibility", int(not b.scripts and not b.third_party and b.images
+                                              and b.portal.get_context() != b.site.get_context()))
     if latency:
         report(label + "-ui-late-ms-p95-max", sorted(latency)[int(len(latency)*.95)], max(latency))
     report(label + "-passed", success)
@@ -204,7 +205,7 @@ def protections(b, live=False):
     b.site.load_html("<title>safe</title><script>document.title='unsafe'</script>", url)
     settle(.5)
     report("inert", int(b.site.get_title() == "safe"))
-    if not load(b, "enabled", name, url, lambda: b.restart(True)):
+    if not load(b, "enabled", name, url, lambda: b.toggle.set_active(True)):
         return
     report("replacement", int(first != b.site.get_context() and b.scripts))
     del first
@@ -229,10 +230,10 @@ def protections(b, live=False):
                *[int(v == "true") for v in values[:5]], int(values[-1] in ("fresh", "off")))
 
     fixture()
-    if not load(b, "reset", name, url, lambda: b.restart(False)):
+    if not load(b, "reset", name, url, lambda: b.toggle.set_active(False)):
         return
     report("reset-default", int(not b.scripts))
-    if not load(b, "reenabled", name, url, lambda: b.restart(True)):
+    if not load(b, "reenabled", name, url, lambda: b.toggle.set_active(True)):
         return
     fixture()
     # Keep the URL private. Compare the new session after crossing origins.

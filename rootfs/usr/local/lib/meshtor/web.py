@@ -10,6 +10,13 @@ import sys
 import subprocess
 
 os.environ["TZ"] = "UTC"
+# Set these before importing WebKit or starting a renderer. Site permissions
+# never enable native code generation, WebAssembly or remote inspection.
+os.environ["JSC_useJIT"] = "false"
+os.environ["JSC_useWasm"] = "false"
+for _name in ("WEBKIT_INSPECTOR_SERVER", "WEBKIT_INSPECTOR_HTTP_SERVER",
+              "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"):
+    os.environ.pop(_name, None)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import appearance
 import desktop_print
@@ -90,7 +97,69 @@ BLOCKED_FEATURES = frozenset("""
     SpeechSynthesisAPI AsyncClipboardAPI WebSocket IndexedDBAPI CacheAPI Databases
     EventTiming WebCodecsAudio WebCodecsVideo WebCodecsAV1 WebCodecsHEVC
     WebLocksAPI PointerLock CookieStoreAPI DirectoryUpload PDFJSViewer
+    DownloadAttribute FileSystem FileSystemHandleSerialization FileSystemWritableStream
+    WebShareFileAPI DOMPasteAccessRequests DOMPasteAllowed CustomPasteboardData
+    LocalFileContentSniffing XSLT CSSSelectorJITCompiler WirelessPlaybackTargetAPI
+    MediaControlsContextMenus LinkPreload
 """.split())
+
+# Only web documents, text and common raster images can replace the page.
+# Embedded resources (including opt-in video) still use the site's CSP.
+DOCUMENT_TYPES = frozenset({
+    "text/html", "application/xhtml+xml", "text/plain", "application/json", "text/json",
+    "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif",
+})
+
+
+def inline_response(decision):
+    """Reject files before WebKit can dispatch them to its download manager."""
+    if not decision.is_mime_type_supported():
+        return False
+    response = decision.get_response()
+    headers = response.get_http_headers()
+    disposition = headers.get_list("Content-Disposition") if headers is not None else None
+    if disposition is not None:
+        # Soup combines duplicate headers with commas. Reject ambiguity and
+        # unknown disposition types even if the MIME type looks like HTML.
+        if "," in disposition or disposition.partition(";")[0].strip().lower() != "inline":
+            return False
+    return (not decision.is_main_frame_main_resource()
+            or (response.get_mime_type() or "").lower() in DOCUMENT_TYPES)
+
+
+def matches_site(uri, scope):
+    try:
+        return bool(uri) and site_key(uri) == scope
+    except ValueError:
+        return False
+
+
+def block_download(_context, download):
+    # This also covers downloads with no response policy event or live tab.
+    # Never let WebKit choose its default destination, even during cancellation.
+    download.connect("decide-destination", lambda *_: True)
+    download.cancel()
+
+
+def guarded_policy(view, decision, kind, handler, *args):
+    # An unhandled signal or a Python exception otherwise falls through to
+    # WebKit's default policy. Allow only decisions the application recognizes.
+    try:
+        if kind in (WK.PolicyDecisionType.NAVIGATION_ACTION, WK.PolicyDecisionType.NEW_WINDOW_ACTION,
+                    WK.PolicyDecisionType.RESPONSE) and handler(view, decision, kind, *args):
+            return True
+    except Exception as error:
+        # Keep site addresses and response data out of diagnostics.
+        print("Web blocked a policy error", type(error).__name__, file=sys.stderr)
+    decision.ignore()
+    return True
+
+
+def suppress_dialog(_view, dialog):
+    # Do not let a site impersonate browser prompts or trap someone on exit.
+    if dialog.get_dialog_type() == WK.ScriptDialogType.BEFORE_UNLOAD_CONFIRM:
+        dialog.confirm_set_confirmed(True)
+    return True
 
 
 # Applied to top-level documents in Text mode only. The page cannot supply
@@ -129,6 +198,7 @@ def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=F
     context.set_sandbox_enabled(True)
     if not context.get_sandbox_enabled() or not context.is_ephemeral():
         raise RuntimeError("Private browsing unavailable")
+    context.connect("download-started", block_download)
     context.set_cache_model(WK.CacheModel.DOCUMENT_VIEWER if local else WK.CacheModel.DOCUMENT_BROWSER)
     context.set_preferred_languages(["en-US", "en"])
     context.set_spell_checking_enabled(False)
@@ -155,6 +225,9 @@ def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=F
     settings.set_enable_page_cache(False)
     settings.set_allow_file_access_from_file_urls(False)
     settings.set_allow_universal_access_from_file_urls(False)
+    settings.set_allow_top_navigation_to_data_urls(False)
+    settings.set_enable_developer_extras(False)
+    settings.set_disable_web_security(False)
     settings.set_javascript_can_open_windows_automatically(False)
     settings.set_javascript_can_access_clipboard(False)
     if local:
@@ -191,6 +264,13 @@ def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=F
 
     view.connect("permission-request", deny)
     view.connect("authenticate", cancel)
+    view.connect("print", lambda *_: True)
+    if not local:
+        # Only the separate built-in portal can import a local file.
+        view.connect("run-file-chooser", cancel)
+        view.connect("script-dialog", suppress_dialog)
+        view.drag_dest_unset()
+        view.drag_source_unset()
     # Never expose WebKit's generic navigation, file or application actions.
     view.connect("context-menu", lambda *_: True)
     if account:
@@ -526,9 +606,8 @@ class Browser:
         self.preparing = self.pending_key = None
         self.scripts = False
         self.account_route = False
-        # Normal sites start in compatibility mode. The assistant's read-only
-        # browsing tools have no way to opt into scripts or third parties.
-        self.allow_scripts = self.third_party = not (tabs and tabs.managed)
+        # Permissions belong to one scheme and host in this tab only.
+        self.allow_scripts = self.third_party = False
         self.images = True
         self.reading = False
         self.rounded = bool(tabs and tabs.managed)
@@ -632,14 +711,14 @@ class Browser:
                                       "Use common page dimensions with margins in this tab",
                                       self.size_changed)
         panel.pack_start(Gtk.Separator(), False, False, 5)
-        self.toggle = choice("JavaScript and media", "Allow scripts and user-initiated media in this tab",
+        self.toggle = choice("JavaScript and media", "Allow scripts and user-initiated media on this site",
                              lambda box: self.permission("allow_scripts", box))
         self.third = choice("Third-party HTTPS resources", "Some sites use other servers for styles, images and scripts",
                             lambda box: self.permission("third_party", box))
         self.summary = Gtk.Label(xalign=0, wrap=True, max_width_chars=36)
         panel.pack_start(self.summary, False, False, 2)
         self.fresh = Gtk.Button(label="New private session")
-        feedback.hint(self.fresh, "Clear this site and request a new Tor isolation group. Keep these settings.")
+        feedback.hint(self.fresh, "Clear site data and permissions and request a new Tor isolation group.")
         self.fresh.connect("clicked", self.new_session)
         panel.pack_start(self.fresh, False, False, 4)
         panel.show_all()
@@ -680,6 +759,9 @@ class Browser:
         self.search_button = Gtk.Button(label="Search DuckDuckGo")
         self.search_button.connect("clicked", self.search_terms)
         self.alert.pack_start(self.search_button, False, False, 0)
+        self.upgrade_button = Gtk.Button(label="Check and install")
+        self.upgrade_button.connect("clicked", self.upgrade_garrett)
+        self.alert.pack_start(self.upgrade_button, False, False, 0)
         self.retry = Gtk.Button(label="Try again")
         self.retry.connect("clicked", lambda *_: self.reload())
         self.alert.pack_start(self.retry, False, False, 0)
@@ -935,7 +1017,7 @@ class Browser:
         controller = view.get_find_controller()
         controller.connect("found-text", self.found)
         controller.connect("failed-to-find-text", lambda ctrl: self.found(ctrl, 0))
-        view.connect("decide-policy", self.decide, local)
+        view.connect("decide-policy", guarded_policy, self.decide, local)
         view.connect("load-failed", self.failed)
         view.connect("load-changed", self.changed)
         view.connect("web-process-terminated", self.crashed)
@@ -943,7 +1025,6 @@ class Browser:
             view.connect("notify::uri", self.location_changed)
         view.connect("notify::is-loading", lambda *_: self.update())
         view.connect("notify::estimated-load-progress", self.progress)
-        view.get_context().connect("download-started", self.download)
         if local:
             self.views.add(view)
         else:
@@ -978,9 +1059,16 @@ class Browser:
         self.permission("reading", button)
 
     def permission(self, name, button):
+        if name != "reading" and (not self.site or self.pending or self.reading
+                                  or self.tabs and self.tabs.managed):
+            return
         setattr(self, name, button.get_active())
+        if self.reading:
+            self.allow_scripts = False
+        if not self.allow_scripts:
+            self.third_party = False
         if self.site:
-            self.restart(self.allow_scripts)
+            self.restart()
         else:
             self.update()
 
@@ -989,7 +1077,7 @@ class Browser:
         if self.site and not self.reading:
             if not self.images and self.site.get_opacity() > 0:
                 # Images that already painted remain visible until a clean reload.
-                self.restart(self.scripts)
+                self.restart()
                 return
             # Before the first document arrives we can change this setting
             # in place. Keep the pending rendezvous and submitted GET intact.
@@ -1018,7 +1106,7 @@ class Browser:
             self.pictures.set_sensitive(not self.reading and (not self.pending or can_adjust))
             self.reader.set_sensitive(not self.pending)
             self.reader.set_active(self.reading)
-            permitted = not self.pending and not self.reading and not (self.tabs and self.tabs.managed)
+            permitted = active and not self.pending and not self.reading and not (self.tabs and self.tabs.managed)
             self.toggle.set_sensitive(permitted)
             self.toggle.set_active(self.allow_scripts and not self.reading)
             self.third.set_sensitive(permitted and self.allow_scripts)
@@ -1026,8 +1114,9 @@ class Browser:
             self.fresh.set_sensitive(active and not self.pending)
             self.summary.set_text(
                 "Text only uses local styling. Scripts, images and forms are off." if self.reading else
-                "These settings follow this tab. Scripts and third parties can identify you. Changing access reloads the site."
-                if self.allow_scripts else "Scripts and third-party requests are blocked in this tab.")
+                "Scripts can identify you. Access ends when you leave this site. File downloads stay blocked."
+                if self.allow_scripts else "Scripts, third-party requests and file downloads are blocked."
+                if active else "Open a site to change its permissions. File downloads are always blocked.")
         finally:
             self.syncing = False
 
@@ -1062,6 +1151,8 @@ class Browser:
             self.matches.set_text("999+" if count > 999 else str(count) if count else "No matches")
 
     def tell(self, message="", *, retry=False):
+        self.upgrade_offer = None
+        self.upgrade_button.hide()
         self.notice.set_text(message)
         self.notice.set_visible(bool(message))
         self.search_button.hide()
@@ -1211,7 +1302,17 @@ class Browser:
                 and 0 <= GLib.get_monotonic_time() - click[1] <= 2_000_000
                 and os.getuid() == os.geteuid() != 0)
 
-    def upgrade_garrett(self):
+    def upgrade_garrett(self, button):
+        # The site can only offer an update. Require a separate native action
+        # on the same active document before launching anything.
+        offer = self.upgrade_offer
+        self.tell()
+        if (not offer or not self.enabled or self.closed or self.pending or self.reading
+                or not self.site or self.site != offer[0] or self.site.get_main_resource() != offer[1]
+                or not downloads_page(self.site.get_uri()) or not downloads_page(offer[1].get_uri())
+                or (self.tabs and (self.tabs.managed or self.tabs.current() != self))
+                or os.getuid() == 0 or os.getuid() != os.geteuid()):
+            return
         # No shell, browser arguments, URI, or site-supplied package location.
         try:
             Gio.Subprocess.new(
@@ -1242,30 +1343,36 @@ class Browser:
         view.get_user_content_manager().add_style_sheet(self.image_sheet)
 
     def decide(self, view, decision, kind, local):
-        if not local and view != self.site:
+        expected = self.portal if local else self.site
+        if self.closed or view != expected or (not local and not self.enabled):
             decision.ignore()
             return True
         if kind == WK.PolicyDecisionType.RESPONSE:
-            if (not local and not (self.tabs and self.tabs.managed)
-                    and decision.is_main_frame_main_resource()):
+            main = decision.is_main_frame_main_resource()
+            if not inline_response(decision):
+                decision.ignore()
+                if main and not local:
+                    self.clear_wait()
+                    self.submitted_get = False
+                    self.image_pack = self.prepared_style = None
+                    self.tell("File downloads are blocked. Web can only display pages and images.")
+                return True
+            if main:
+                uri = decision.get_response().get_uri()
+                matches = portal_address(uri) if local else matches_site(uri, self.scope)
+                if not matches:
+                    decision.ignore()
+                    return True
+            if main and not local and not (self.tabs and self.tabs.managed):
                 self.history.received(decision)
                 # A form, sensitive URL or non-cacheable response opts this
                 # entire view out. Never re-enable it on a later navigation.
                 if not self.history.restorable(decision.get_response()):
                     view.get_settings().set_enable_page_cache(False)
-            if not local and self.image_pack and decision.is_main_frame_main_resource():
+            if main and not local and self.image_pack:
                 self.image_response(view, decision)
-            response_uri = decision.get_response().get_uri() if not local else None
-            if not local and verification_frame(response_uri, temporary=True):
-                if decision.is_main_frame_main_resource() and (
-                        not verification_frame(response_uri) or self.scope != site_key(response_uri)):
-                    decision.ignore()
-                    return True
-                return False
-            if not local and not decision.is_mime_type_supported():
-                decision.download()
-                return True
-            return False
+            decision.use()
+            return True
         action = decision.get_navigation_action()
         request = action.get_request()
         uri = request.get_uri()
@@ -1278,9 +1385,11 @@ class Browser:
             return True
         if self.upgrade_requested(view, action, request, kind):
             decision.ignore()
-            self.upgrade_garrett()
+            self.tell("Check for and install a signed Agent Garrett update through MeshTor?")
+            self.upgrade_offer = (view, view.get_main_resource())
+            self.upgrade_button.show()
             return True
-        if (not popup and self.enabled and self.scripts and self.third_party
+        if (not popup and self.scripts and self.third_party
                 and verification_frame(uri, temporary=not action.is_user_gesture()
                                        and not action.is_redirect() and bool(self.scope)
                                        and (view.get_uri() or "").startswith("https://"))):
@@ -1295,7 +1404,8 @@ class Browser:
             if action.is_user_gesture() or action.is_redirect():
                 self.tell("Use HTTPS or a valid .onion address.")
             return True
-        if not self.enabled or (popup and not action.is_user_gesture()):
+        if popup and (not action.is_user_gesture() or action.is_redirect()
+                      or action.get_navigation_type() != WK.NavigationType.LINK_CLICKED):
             decision.ignore()
         elif scope == self.scope and not popup:
             decision.use()
@@ -1324,7 +1434,7 @@ class Browser:
             self.open(target, hops=hops)
         return False
 
-    def open(self, text, *, reset=False, scripts=None, hops=0, travelling=False):
+    def open(self, text, *, reset=False, hops=0, travelling=False):
         queued = self.queued_at if self.initial and self.initial == text else None
         self.cancel_initial()
         if text == HOME:
@@ -1338,7 +1448,9 @@ class Browser:
         if not self.enabled:
             self.tell("Web access is off or Tor is connecting. Check the status in Internets.")
             return
-        scripts = (self.allow_scripts if scripts is None else scripts) and not self.reading
+        if self.scope != scope or self.reading or (self.tabs and self.tabs.managed):
+            self.allow_scripts = self.third_party = False
+        scripts = self.allow_scripts
         account_route = (scope == ("https", GARRETT) and scripts and self.third_party
                          and not (self.tabs and self.tabs.managed)
                          and urlsplit(target).path.lstrip("/").partition("/")[0] in ("login", "auth", "oauth"))
@@ -1380,6 +1492,9 @@ class Browser:
             if self.site:
                 self.history.archive(self.site)
         self.drop_site()
+        # Bind grants during route setup too. Repeated submissions to this
+        # origin may reuse a pending lease, but a redirect starts restricted.
+        self.scope = scope
         self.route_at = GLib.get_monotonic_time()
         self.clock_start = queued if queued is not None else self.route_at
         if self.entry.get_text() != target:
@@ -1465,14 +1580,15 @@ class Browser:
 
     def new_session(self, *_):
         self.history = SiteHistory()
-        self.restart(self.scripts)
+        self.allow_scripts = self.third_party = False
+        self.restart()
 
-    def restart(self, scripts):
+    def restart(self):
         self.options.popdown()
         if self.site:
             target = self.site.get_uri() or self.requested or self.preparing
             if target:
-                self.open(target, reset=True, scripts=scripts)
+                self.open(target, reset=True)
 
     def revoked(self, *_):
         if self.preparing:
@@ -1582,6 +1698,7 @@ class Browser:
     def home(self):
         self.cancel_initial()
         self.drop_site()
+        self.allow_scripts = self.third_party = False
         self.history = SiteHistory()
         if not self.portal:
             self.install_portal()
@@ -1658,7 +1775,7 @@ class Browser:
             # A failed first navigation may leave a stale URI in WebKit.
             # Only this user gesture can retry it, on a fresh isolated route.
             if self.requested and (self.retry_route or self.submitted_get and not self.site.get_uri()):
-                self.open(self.requested, reset=True, scripts=self.scripts)
+                self.open(self.requested, reset=True)
             else:
                 self.site.reload()
         elif not self.pending and self.portal:
@@ -1709,9 +1826,13 @@ class Browser:
                 if event in (WK.LoadEvent.COMMITTED, WK.LoadEvent.FINISHED):
                     self.clear_wait()
                 if event == WK.LoadEvent.COMMITTED:
-                    if view.get_uri() in ("about:blank", "about:srcdoc"):
+                    # History and local documents can commit without a fresh
+                    # response. Do not reveal a page outside this site's lease.
+                    if not matches_site(view.get_uri(), self.scope):
                         self.drop_site()
-                        self.tell("Local frames cannot replace the website.")
+                        self.allow_scripts = self.third_party = False
+                        self.tell("Blocked a page outside this site's private connection.")
+                        self.update()
                         return
                     self.history.committed(view)
                     view.set_opacity(1)
@@ -1735,6 +1856,10 @@ class Browser:
             self.entry.set_progress_fraction(n if 0 < n < 1 else 0)
 
     def failed(self, view, event, uri, error):
+        # Ignoring an attachment also interrupts the provisional load. Keep
+        # the policy notice instead of inviting the user to retry the file.
+        if error.matches(WK.policy_error_quark(), WK.PolicyError.FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE):
+            return True
         if view == self.current() and not error.matches(WK.network_error_quark(), WK.NetworkError.CANCELLED):
             self.clear_wait()
             if view == self.site and self.submitted_get and event == WK.LoadEvent.STARTED:
@@ -1755,32 +1880,6 @@ class Browser:
         self.clear_wait()
         self.entry.set_progress_fraction(0)
         self.tell("This tab stopped responding. Reload it to continue.", retry=True)
-
-    def download(self, context, download):
-        if ((self.tabs and self.tabs.managed) or not self.site or
-                self.site.get_context() != context or not self.enabled):
-            download.cancel()
-            return
-
-        def choose(item, filename):
-            picker = Gtk.FileChooserDialog(title="Save download", transient_for=self.window, modal=True,
-                                           icon=self.window.get_icon(),
-                                           action=Gtk.FileChooserAction.SAVE)
-            picker.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Save", Gtk.ResponseType.OK)
-            picker.set_current_folder(str(Path.home() / "Downloads"))
-            picker.set_current_name(Path(filename).name.lstrip(".") or "download")
-            result = picker.run()
-            uri = picker.get_uri()
-            picker.destroy()
-            if result == Gtk.ResponseType.OK and uri and self.site and self.site.get_context() == context:
-                item.set_allow_overwrite(False)
-                item.set_destination(uri)
-            else:
-                item.cancel()
-            return True
-
-        download.connect("decide-destination", choose)
-        download.connect("failed", lambda *_: self.tell("Download cancelled or failed. Choose a new filename."))
 
     def keys(self, _, event):
         key = Gdk.keyval_name(event.keyval)
@@ -1877,9 +1976,8 @@ class WebTabs:
             return None
         p = Browser(None if source else initial, quick=quick, tabs=self)
         if source:
-            # Opening a link in a new tab never restores disabled features.
+            # Keep display restrictions. Never pass a script grant to a new tab.
             p.reading, p.images = source.reading, source.images
-            p.allow_scripts, p.third_party = source.allow_scripts, source.third_party
             p.generation = source.generation
             p.hold(initial)
         self.number += 1

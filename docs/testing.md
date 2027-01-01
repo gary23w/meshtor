@@ -6,6 +6,12 @@ See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer test
 
 ## What we tested
 
+### Hardened Web build after 0.7.1
+
+The [browser test](../tests/web_files.py) runs the installed WebKitGTK browser on a disposable desktop with only loopback. Run `python3 -IB tests/web_files.py --disposable` as the desktop user with an empty Downloads folder. The local HTTP fixture answers every request itself. It checks that an inline page renders, HTML attachments, binary files and PDFs are blocked, and a direct WebKit download receives zero bytes and creates no file. It also checks script opt-in, script-created links, dialog suppression and permission resets on a new tab and a cross-host redirect.
+
+The local image used the 0.7.1 runtime with four browser files replaced. BIOS and UEFI live boots opened Web with scripts off. A separate private boot reached the Tor check and Debian over HTTPS. The offline tests used WebKitGTK 2.54.5, synthetic account callbacks and three silent video samples. These checks cover the tested paths. They do not certify the engine against unknown flaws or establish Tor Browser fingerprinting protection.
+
 ### Release 0.7.1 checks
 
 The build used the verified 0.7.0 ISO as the base. We retained the Debian packages, kernel, boot loaders and installer, updated the GRUB menu, mesh service and desktop, and rebuilt the native weather library. The publisher compares 159 tracked runtime files in the compressed image with the tag. It also checks the installed components, all three panel profiles, the signed Agent Garrett 1.1.80 bundle and the separate desktop binary.

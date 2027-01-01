@@ -181,7 +181,7 @@ def failure_hint(uri, status):
 
 def launch(url):
     import threading
-    from web import Gdk, Gtk, GLib, WK, PrivateKeys, make_view
+    from web import Gdk, Gtk, GLib, WK, PrivateKeys, guarded_policy, inline_response, make_view
     import feedback
     state = consent(url)
     host = urlsplit(url).hostname
@@ -360,13 +360,18 @@ def launch(url):
             decision.ignore()
             return True
         if kind == WK.PolicyDecisionType.RESPONSE:
+            if not inline_response(decision):
+                decision.ignore()
+                return True
             uri = decision.get_response().get_uri()
             if account_page(uri, host) and (not decision.is_main_frame_main_resource() or allowed(uri)):
                 if decision.is_main_frame_main_resource():
                     session["status"] = decision.get_response().get_status_code()
-                return False
+                decision.use()
+                return True
             if not private and not decision.is_main_frame_main_resource() and verification_frame(uri, temporary=True):
-                return False
+                decision.use()
+                return True
             decision.ignore()
             return True
         action = decision.get_navigation_action()
@@ -472,10 +477,9 @@ def launch(url):
         session["view"] = view
         if host == HOST:
             key_bar.attach(view)
-        view.connect("decide-policy", decide)
+        view.connect("decide-policy", guarded_policy, decide)
         view.connect("load-changed", changed)
         view.connect("notify::estimated-load-progress", advanced)
-        view.get_context().connect("download-started", lambda ctx, item: item.cancel())
         view.connect("load-failed", failed)
         view.connect("web-process-terminated", lambda v, *_: problem(
             v, "The sign-in page closed unexpectedly. Restart sign-in to try again."))

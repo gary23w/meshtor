@@ -67,7 +67,7 @@ Press **Super+G**, choose **Open Garrett**, then **Sign in with Agent Garrett**.
 
 **Share public text** inside a Tor Internet by choosing **Publish public text**. Other members can choose **Read from peers**, then **Share verified copy**. Providers can see that someone requested a copy. Recipients can keep the text and link. The owner signature identifies the publisher within this Internet. It cannot prove the linked website wrote the text.
 
-**Browser defaults changed since 0.5.0.** Regular tabs allow images, JavaScript, user-initiated media and third-party HTTPS resources. This helps sites load and increases exposure to tracking. Press **F10** and turn off **JavaScript and media** or select **Text only** before visiting a site.
+**Check the Web toolbar.** In the hardened build, a new tab shows **Scripts off**. Images from the site can still load. JavaScript, media and third-party requests start off, and Web blocks file downloads. The published 0.7.1 image predates these changes. [Read about site permissions](#privacy-in-web).
 
 [Getting started](installation.md#first-boot) · [Browser privacy](#privacy-in-web) · [Live tests](edge-preview.md) · [Build the ISO](build.md#build-the-iso)
 
@@ -145,9 +145,9 @@ Open **Web** from Home, type `web` in Terminal or follow an HTTP or HTTPS link. 
 
 ### Play a video
 
-Open a video and press **Play**. Web supports H.264 video with AAC audio in MP4, including fragmented MP4 through Media Source Extensions. It also supports WebM with VP8 and Opus.
+On a site you trust, press **F10**, choose **JavaScript and media**, wait for the page to reload and press **Play**. Web supports embedded H.264 video with AAC audio in MP4, including fragmented MP4 through Media Source Extensions. It also supports WebM with VP8 and Opus.
 
-If playback stays at zero, press **F10** to open **Page**. Check that **JavaScript and media** is on for that site and **Text only** is off. A site that serves video from another domain may need permission to load it. Allow this only if you trust that domain. Playback still depends on the site and connection. Encrypted media requiring a DRM license is disabled. Some subtitles and video streams need additional GStreamer plugins and may not work on this image.
+If playback stays at zero, a site that serves video from another domain may need **Third-party HTTPS resources**. This also lets the page load third-party scripts. Playback still depends on the site and connection. Encrypted media requiring a DRM license is disabled. Some subtitles and video streams need additional GStreamer plugins and may not work on this image.
 
 ### Back, Forward and Home
 
@@ -155,7 +155,7 @@ If playback stays at zero, press **F10** to open **Page**. Check that **JavaScri
 
 In the [development build](web-surfing.md), Web can restore a page from memory while you stay on the same site. An unfinished draft or the previous contents of a page can reappear. Reload to check for changes. Save anything important before leaving a site. A site can opt out of restoration, and the browser can discard a page to save memory.
 
-If your first page takes a while, choose **Skip images** while Web connects. That tab keeps loading over the same connection, with JavaScript and forms available. Press **Ctrl+I** to bring images back. You can also toggle images before visiting a site. Some sites need pictures for navigation or verification. This setting affects automatic image loading, so scripts, styles and other downloads can still use bandwidth.
+If your first page takes a while, choose **Skip images** while Web connects. That tab keeps loading over the same connection with the same script and form permissions. Press **Ctrl+I** to bring images back. You can also toggle images before visiting a site. Some sites need pictures for navigation or verification. Web still fetches page content and permitted resources.
 
 Pressing Enter again on the same address during the initial request keeps that request running. Choose **Stop** or press **Esc** to cancel.
 
@@ -171,18 +171,21 @@ The VM has its own clipboard. For an optional one-time text transfer, install `p
 
 ### Privacy in Web
 
-Press **F10** to open the **Page** menu. Checkmarks show the permissions in the active tab. Web pages run separately from the local Internets view. The dedicated Garrett tool tabs keep scripts and third-party resources off.
+In the hardened build, press **F10** to see the active site's permissions. Check the hostname before granting access. Changing access reloads the page and can clear a draft. The dedicated Garrett tool tabs keep scripts and third-party resources off.
+
+**Web blocks file downloads even if you click a download link.** It also blocks website file pickers, print requests and script dialogs. A site that requires a file upload or a confirmation dialog may not work. The built-in Internets page runs separately and can still import a file you choose. This policy applies to Web. Other apps, terminal commands and the signed Garrett updater have their own controls.
 
 | What you do | What Web does |
 | --- | --- |
 | Open a site | Creates a [disposable WebKit session](https://webkitgtk.org/reference/webkit2gtk/2.42.3/ctor.WebsiteDataManager.new_ephemeral.html) and a temporary local SOCKS5 listener with a separate [Arti isolation group](https://docs.rs/arti-client/0.44.0/arti_client/struct.TorClient.html#method.isolated_client). |
 | Navigate within the same scheme and hostname | Reuses the session, in-memory data and eligible Tor connections. Cookies can identify you during this session. |
 | Enable **Round page size for privacy** | Centers the page in a smaller area with standardized dimensions. Ordinary tabs use all available space by default, so websites can see the exact viewport size. Garrett tool tabs keep rounding enabled. |
-| Turn off **Third-party HTTPS resources** | Restricts the site to its own resources. Some styles, images and sign-ins may stop working. |
-| Turn off **JavaScript and media** or use **Text only** | Disables scripts and third-party requests. Text only also removes images and forms. **Ctrl+I** toggles images separately in ordinary browsing. Save unfinished forms before changing settings that reload the page. |
-| Change scheme or hostname | Starts a new site session with the tab’s permission settings. Cross-site form submissions and unsolicited pop-ups are restricted. |
-| Select **New private session** | Reopens the address with a fresh session. The new route can share a guard or exit IP with the old route. URLs, accounts and behavior can still link sessions. |
-| Return home, close the tab or change Internets | Releases the site session. Saved files and clipboard contents can remain. |
+| Enable **JavaScript and media** | Allows scripts from this site and media playback after a gesture. Third-party resources still need separate approval. |
+| Enable **Third-party HTTPS resources** | Allows the site to fetch scripts, images and other resources from additional HTTPS servers. Some sign-ins and videos need this. |
+| Turn off **JavaScript and media** or use **Text only** | Clears both permissions. Text only also removes images and forms. **Ctrl+I** toggles images separately in ordinary browsing. |
+| Change scheme or hostname, follow a redirect to another site, or open a new tab | Starts with scripts and third-party access off, including on subdomains. Returning to the first site requires a fresh choice. |
+| Select **New private session** | Reopens the address with both permissions off. The new route can share a guard or exit IP with the old route. URLs, accounts and behavior can still link sessions. |
+| Return home, close the tab or change Internets | Releases the site session and its permissions. Clipboard contents can remain. |
 
 The [browser](../rootfs/usr/local/lib/meshtor/web.py) uses UTC and English language preferences. It disables WebRTC, WebGL and Web Audio, rejects third-party cookies and refuses certificate exceptions. Its [content policy](../rootfs/usr/local/lib/meshtor/destinations.py) blocks downloadable fonts and restricts frames, with a narrow exception for verification widgets. The [gateway](../src/gateway.rs) limits plain HTTP in Web to the selected onion host. Losing the private route stops browsing.
 
@@ -222,7 +225,7 @@ sudo apt install hello
 
 [APT configuration](../rootfs/etc/apt/apt.conf.d/95meshtor) sends Debian repository traffic through `socks5h://127.0.0.1:9150/`. The image uses HTTPS repositories with certificate checking and Debian archive signatures. APT resolves remote names through the proxy. [Debian proxy documentation](https://manpages.debian.org/trixie/apt/apt-transport-http.1.en.html) · [Debian archive authentication](https://manpages.debian.org/trixie/apt/apt-secure.8.en.html)
 
-Installing packages executes code with administrative privileges. Use trusted packages only. A root process can change the firewall. An installed app that needs direct sockets, UDP or a custom port may fail. The package catalog, installed apps, downloads and temporary password disappear with the live session. Installed systems retain package changes. Check free memory before large installs. Browser downloads alone do not install applications.
+Installing packages executes code with administrative privileges. Use trusted packages only. A root process can change the firewall. An installed app that needs direct sockets, UDP or a custom port may fail. The package catalog, installed apps, downloads and temporary password disappear with the live session. Installed systems retain package changes. Check free memory before large installs.
 
 **Tools** includes a file manager, text editor, system monitor and Python 3. For Python projects use `python3 -m venv myenv` and `source myenv/bin/activate`. Git, pip, nano, jq, curl, wget, ZIP tools and manual pages are included. Package installers other than APT may need their own proxy configuration.
 

@@ -37,7 +37,9 @@ class WebStart(unittest.TestCase):
         b.closed = False
         b.tabs = None
         b.reading = b.submitted_get = b.retry_route = False
-        b.allow_scripts = b.third_party = True
+        b.scope = None
+        b.allow_scripts = b.third_party = b.scripts = False
+        b.upgrade_offer, b.upgrade_button = None, MagicMock()
         b.account_route = False
         b.network("a" * 24, False, True)
 
@@ -231,8 +233,11 @@ class WebStart(unittest.TestCase):
             self.assertTrue(b.decide(view, decision, kind, local))
         return decision
 
-    def test_garrett_upgrade_requires_one_click_and_runs_only_the_local_updater(self):
-        web = self.module
+    def test_garrett_upgrade_requires_native_confirmation_and_only_runs_the_local_updater(self):
+        web, b = self.module, self.b
+        for field in ("notice", "alert", "retry", "search_button"):
+            setattr(b, field, MagicMock())
+        del b.tell  # Exercise real notice dismissal and one-shot consent.
         base = "https://gary23w.github.io/agent-garrett/"
         for source, link in ((base, base + "?upgrade=meshtor#meshtor"),
                              (base + "#meshtor", base + "meshtor.html"),
@@ -243,6 +248,12 @@ class WebStart(unittest.TestCase):
                 decision = self.click_download(source=source, link=link)
                 decision.ignore.assert_called_once_with()
                 decision.use.assert_not_called()
+                launch.assert_not_called()
+                self.b.upgrade_button.show.assert_called_once_with()
+                self.b.upgrade_button.reset_mock()
+                with patch.object(os, "getuid", return_value=1000), patch.object(os, "geteuid", return_value=1000):
+                    b.upgrade_garrett(b.upgrade_button)
+                    b.upgrade_garrett(b.upgrade_button)
                 self.b.decide(self.b.site, decision, web.WK.PolicyDecisionType.NAVIGATION_ACTION, False)
                 decision.use.assert_called_once_with()
                 launch.assert_called_once_with(
@@ -265,7 +276,113 @@ class WebStart(unittest.TestCase):
                      dict(link=web.GARRETT_UPGRADES[0], target=web.GARRETT_UPGRADES[1])):
             with self.subTest(**case):
                 self.click_download(**case)
+                self.assertIsNone(self.b.upgrade_offer)
                 web.Gio.Subprocess.new.assert_not_called()
+
+    def test_update_offer_expires_on_navigation(self):
+        self.click_download()
+        b = self.b
+        b.site.get_main_resource.return_value = MagicMock()
+        with patch.object(os, "getuid", return_value=1000), patch.object(os, "geteuid", return_value=1000):
+            b.upgrade_garrett(b.upgrade_button)
+        self.module.Gio.Subprocess.new.assert_not_called()
+
+    def test_files_never_reach_download_history_or_asset_handling(self):
+        b, web = self.b, self.module
+        b.site, b.scope, b.enabled = MagicMock(), ("https", "example.org"), True
+        b.clear_wait, b.image_response, b.history = MagicMock(), MagicMock(), MagicMock()
+        for disposition, mime, supported in (
+                ("attachment", "text/html", True),
+                ('  AtTAchMent ; filename="page.html"', "text/html", True),
+                ("inline, attachment", "text/html", True),
+                ("unknown", "text/html", True),
+                (None, "text/html", False),
+                (None, "image/svg+xml", True),
+                ("inline", "application/pdf", True),
+                (None, "application/octet-stream", True),
+                (None, None, True)):
+            for local, main in ((False, True), (True, True), (False, False)):
+                # Embedded resources have their own CSP, not the document type list.
+                if not main and supported and disposition in (None, "inline"):
+                    continue
+                with self.subTest(header=disposition, mime=mime, local=local, main=main):
+                    b.image_pack = ("pack",)
+                    decision = MagicMock()
+                    decision.is_main_frame_main_resource.return_value = main
+                    decision.is_mime_type_supported.return_value = supported
+                    response = decision.get_response()
+                    response.get_uri.return_value = web.HOME if local else "https://example.org/"
+                    response.get_http_headers().get_list.side_effect = {"Content-Disposition": disposition}.get
+                    response.get_mime_type.return_value = mime
+                    view = b.portal if local else b.site
+                    b.decide(view, decision, web.WK.PolicyDecisionType.RESPONSE, local)
+                    decision.ignore.assert_called_once_with()
+                    decision.use.assert_not_called()
+                    decision.download.assert_not_called()
+        b.image_response.assert_not_called()
+        b.history.received.assert_not_called()
+
+    def test_policy_errors_and_unexpected_decisions_fail_closed(self):
+        web = self.module
+        for kind, handler in ((object(), MagicMock()), (web.WK.PolicyDecisionType.RESPONSE,
+                              MagicMock(side_effect=ValueError("private details"))),
+                              (web.WK.PolicyDecisionType.NAVIGATION_ACTION, MagicMock(return_value=False))):
+            decision = MagicMock()
+            with patch("builtins.print") as log:
+                self.assertTrue(web.guarded_policy(MagicMock(), decision, kind, handler))
+                self.assertNotIn("private details", str(log.call_args))
+            decision.ignore.assert_called_once_with()
+            decision.use.assert_not_called()
+
+    def test_file_chooser_and_print_are_suppressed_in_all_remote_views(self):
+        web = self.module
+        for account, scripts in ((None, False), (None, True), (web.GARRETT, False), (web.DASH, True)):
+            with self.subTest(account=account, scripts=scripts):
+                web.WK.WebView.reset_mock()
+                view = web.make_view(False, "socks5://127.0.0.1:1", scripts, account=account)
+                handlers = {call.args[0]: call.args[1] for call in view.connect.call_args_list}
+                request = MagicMock()
+                self.assertTrue(handlers["run-file-chooser"](view, request))
+                request.cancel.assert_called_once_with()
+                self.assertTrue(handlers["print"](view, MagicMock()))
+                self.assertIs(handlers["script-dialog"], web.suppress_dialog)
+                web.WK.WebContext.return_value.connect.assert_any_call("download-started", web.block_download)
+                view.drag_dest_unset.assert_called_once_with()
+                view.drag_source_unset.assert_called_once_with()
+
+    def test_grants_expire_on_host_scheme_session_and_text_mode_changes(self):
+        b, web = self.b, self.module
+        url = web.SEARCH_PAGE
+        b.enabled, b.restart, b.site = True, MagicMock(), MagicMock()
+        b.scope = web.site_key(url)
+        for target in (url.replace("https:", "http:"), url.replace("https://", "https://other."),
+                       "https://example.org/"):
+            b.pending, b.scope = None, web.site_key(url)
+            b.allow_scripts = b.third_party = True
+            b.open(target, hops=1)
+            self.assertFalse(b.allow_scripts or b.third_party or b.pool.submit.call_args.args[3])
+        b.pending = None
+        for control in ("allow_scripts", "reading", "new_session"):
+            b.allow_scripts = b.third_party = True
+            if control == "new_session":
+                b.new_session()
+            else:
+                button = MagicMock()
+                button.get_active.return_value = control == "reading"
+                b.permission(control, button)
+            self.assertFalse(b.allow_scripts or b.third_party)
+        b.reading = False
+        b.tabs = MagicMock(managed=True)
+        b.permission("allow_scripts", MagicMock())
+        self.assertFalse(b.allow_scripts)
+
+    def test_committed_origin_must_match_the_route(self):
+        web = self.module
+        scope = ("https", "example.org")
+        self.assertTrue(web.matches_site("https://example.org/a?q=1", scope))
+        for uri in (None, "", "about:srcdoc", "file:///tmp/note", "data:text/plain,test",
+                    "https://other.example.org/", "https://example.org:4040/", web.HOME):
+            self.assertFalse(web.matches_site(uri, scope))
 
     def test_window_polls_once_and_never_reuses_a_late_permission(self):
         with patch.object(self.module, "ThreadPoolExecutor") as pool:
@@ -607,6 +724,8 @@ class WebStart(unittest.TestCase):
         owner, worker = MagicMock(), b.pool.submit.return_value
         worker.result.return_value = owner, "local-test-proxy"
         url = "https://" + web.GARRETT + "/login/private"
+        b.scope = web.site_key(url)
+        b.allow_scripts = b.third_party = True
         b.open(url)
         b.pool.submit.assert_called_once_with(web.site_route, b.generation, web.GARRETT, False, account=True)
         worker.add_done_callback.call_args.args[0](worker)
@@ -640,6 +759,8 @@ class WebStart(unittest.TestCase):
                 self.assertEqual(decision.use.called, third and not user and not redirect)
             decision = MagicMock()
             decision.get_response.return_value.get_uri.return_value = uri
+            decision.get_response.return_value.get_mime_type.return_value = "text/html"
+            decision.get_response.return_value.get_http_headers.return_value = None
             decision.is_main_frame_main_resource.return_value = True
             b.decide(b.site, decision, web.WK.PolicyDecisionType.RESPONSE, False)
             decision.ignore.assert_called_once_with()
@@ -704,6 +825,7 @@ class WebStart(unittest.TestCase):
     def test_sensitive_responses_disable_live_history_until_the_view_is_destroyed(self):
         b, web = self.b, self.module
         b.site, b.image_pack = MagicMock(), None
+        b.scope, b.enabled = ("https", "www.debian.org"), True
         kind = web.WK.PolicyDecisionType.RESPONSE
         change = b.site.get_settings().set_enable_page_cache
         for method, query, code, cache, allowed in (
@@ -720,9 +842,11 @@ class WebStart(unittest.TestCase):
                 response = decision.get_response()
                 response.get_uri.return_value = "https://www.debian.org/" + query
                 response.get_status_code.return_value = code
-                response.get_http_headers().get_list.return_value = cache
+                response.get_mime_type.return_value = "text/html"
+                response.get_http_headers().get_list.side_effect = {"Cache-Control": cache}.get
                 change.reset_mock()
-                self.assertFalse(b.decide(b.site, decision, kind, False))
+                self.assertTrue(b.decide(b.site, decision, kind, False))
+                decision.use.assert_called_once_with()
                 if allowed:
                     change.assert_not_called()
                 else:
@@ -740,7 +864,7 @@ class WebStart(unittest.TestCase):
                 b.open(target)
                 b.pool.submit.assert_called_once()
                 b.pending, b.site = None, MagicMock()
-                b.scope, b.scripts = self.module.site_key(target), True
+                b.scope, b.scripts = self.module.site_key(target), False
                 b.load(target)
                 b.open(target)
                 b.site.load_uri.assert_called_once_with(target)
@@ -765,7 +889,7 @@ class WebStart(unittest.TestCase):
         b.open(site + "?q=last")
         b.open(site + "?q=last")
         b.pool.submit.assert_called_once_with(
-            self.module.site_route, b.generation, self.module.site_key(site)[1], True, 443, confirm=False)
+            self.module.site_route, b.generation, self.module.site_key(site)[1], False, 443, confirm=False)
         b.drop_site.assert_called_once()
         b.site.load_uri.assert_not_called()
         b.entry.is_focus.return_value = True
@@ -782,13 +906,13 @@ class WebStart(unittest.TestCase):
         subdomain = site.replace("https://", "https://other.")
         for target, flags in ((subdomain, {}), (site.replace("https:", "http:"), {}),
                               (site, {"hops": 1}), (site, {"reset": True}),
-                              (site, {"scripts": False}), ("https://www.debian.org/", {})):
+                              ("https://www.debian.org/", {})):
             b.pending = None
             b.pool.submit.reset_mock()
             b.open(site)
             b.open(target, **flags)
             self.assertEqual(b.pool.submit.call_count, 2)
-        for field, new in (("generation", "b" * 24), ("third_party", False),
+        for field, new in (("generation", "b" * 24), ("third_party", True), ("allow_scripts", True),
                            ("reading", True), ("tabs", MagicMock(managed=True))):
             b.pending = None
             b.pool.submit.reset_mock()
@@ -908,7 +1032,7 @@ class WebStart(unittest.TestCase):
         b.open.assert_not_called()
         b.site.reload.assert_not_called()
         b.reload()
-        b.open.assert_called_once_with(b.requested, reset=True, scripts=False)
+        b.open.assert_called_once_with(b.requested, reset=True)
         b.open.reset_mock()
         b.submitted_get = b.retry_route = False
         b.failed(b.site, started, b.requested, error)
@@ -926,7 +1050,7 @@ class WebStart(unittest.TestCase):
         b.pool.submit.assert_not_called()
         b.network(b.generation, True, False)
         b.network(b.generation, True, False)
-        b.pool.submit.assert_called_once_with(self.module.site_route, "a" * 24, "www.debian.org", True, 443, confirm=False)
+        b.pool.submit.assert_called_once_with(self.module.site_route, "a" * 24, "www.debian.org", False, 443, confirm=False)
         self.assertIsNone(b.initial)
         self.assertIsNone(b.initial_timer)
 
@@ -962,7 +1086,7 @@ class WebStart(unittest.TestCase):
         message.get_js_value.return_value.to_string.return_value = json.dumps(dict(
             visit="https://example.org/", generation=b.generation, excerpt="<b>owner</b>" * 60))
         b.message(None, message)
-        b.pool.submit.assert_called_once_with(self.module.site_route, b.generation, "example.org", True, 443, confirm=False)
+        b.pool.submit.assert_called_once_with(self.module.site_route, b.generation, "example.org", False, 443, confirm=False)
         b.excerpt.set_text.assert_called_once_with(("<b>owner</b>" * 60)[:500])
         b.excerpt.set_markup.assert_not_called()
         b.clear_wait()
@@ -987,4 +1111,4 @@ class WebStart(unittest.TestCase):
         self.assertEqual(b.initial, "https://example.org/")
         b.pool.submit.assert_not_called()
         b.network(b.generation, True, False)
-        b.pool.submit.assert_called_once_with(self.module.site_route, b.generation, "example.org", True, 443, confirm=False)
+        b.pool.submit.assert_called_once_with(self.module.site_route, b.generation, "example.org", False, 443, confirm=False)
