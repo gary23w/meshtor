@@ -792,6 +792,12 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("C must receive via B");
         assert_eq!(&got[40..], b"through the middle");
+        // C can receive the packet before B returns from sending it and
+        // records the successful forward. Still require exactly one relay.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while b.forwarded.load(Ordering::Relaxed) == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert_eq!(
             b.forwarded.load(Ordering::Relaxed),
             1,
