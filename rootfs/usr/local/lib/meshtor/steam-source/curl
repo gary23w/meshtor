@@ -6,15 +6,16 @@ if [[ $# == 3 && $1 == -o &&
       $3 =~ ^https://repo\.steampowered\.com/steam/archive/(beta|stable)/steam_([0-9.]+)\.tar\.gz$ ]]; then
     archive=steam_${BASH_REMATCH[2]}.tar.gz
     local_file=$HOME/Downloads/$archive
-    if [[ $2 == "$HOME/"*"/deb-installer/$archive."* &&
-          -f $local_file && ! -L $local_file ]]; then
+    if [[ $2 != "$HOME/"*"/deb-installer/$archive."* || $2 == *"/../"* || -L $2 ]]; then
+        exit 2
+    fi
+    if [[ -f $local_file && ! -L $local_file ]]; then
         printf 'Using %s. Debian will verify the archive before unpacking.\n' "$archive"
         exec /usr/bin/cp -- "$local_file" "$2"
     fi
-    if ! /usr/bin/curl --fail --show-error "$@"; then
-        printf 'Download unavailable. You can place Valve’s %s in ~/Downloads and run Steam again.\n' "$archive" >&2
-        exit 1
-    fi
-    exit 0
+    # The helper explicitly selects a dedicated MeshTor SOCKS route. Avoid
+    # injecting the Steam loader into curl and applying a second proxy.
+    unset LD_PRELOAD
+    exec /usr/bin/python3 -IB /usr/local/lib/meshtor/steam_source.py "$3" "$2"
 fi
 exec /usr/bin/curl "$@"
