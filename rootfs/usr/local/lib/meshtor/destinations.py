@@ -94,7 +94,9 @@ def verification_frame(uri, *, temporary=False):
 
 
 def site_policy(scripts, reading=False, third_party=True, *, account=None):
-    if account is not None and (account not in (GARRETT, DASH) or not scripts or third_party or reading):
+    # Garrett's private forms and QR code need no third-party widget or page scripts.
+    if account is not None and (account not in (GARRETT, DASH) or scripts != (account == DASH)
+                                or third_party or reading):
         raise ValueError("Invalid account policy")
     if reading:
         if scripts:
@@ -108,9 +110,10 @@ def site_policy(scripts, reading=False, third_party=True, *, account=None):
     forms = "'self'"
     frames = "'none'"
     if account is not None:
-        sources += " " + WIDGET
+        if scripts:
+            sources += " " + WIDGET
         forms += " " + RETURNS[account]
-    if account is not None or (scripts and third_party):
+    if scripts and (account is not None or third_party):
         frames = WIDGET + " about:"
     script = sources + " 'unsafe-inline'" if scripts else "'none'"
     media = sources + " blob:" if scripts else "'none'"

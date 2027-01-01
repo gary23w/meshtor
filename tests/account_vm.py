@@ -45,6 +45,9 @@ def probe(provider, url):
 
     def wrap(*args, **kwargs):
         view = real(*args, **kwargs)
+        if provider == "garrett":
+            assert not view.get_settings().get_enable_javascript()
+            mark("scripts-off")
 
         def ready(v, result):
             try:
@@ -71,8 +74,9 @@ def probe(provider, url):
                     if (location.hostname === 'agent.garrettstimpson.ca' &&
                         (!field.form || field.form.method !== 'post' ||
                          new URL(field.form.action).origin !== location.origin ||
-                         new URL(field.form.action).pathname !== '/auth/email' ||
-                         !field.form.querySelector('button[type=submit]:enabled'))) return 'waiting';
+                         new URL(field.form.action).pathname !== '/login/private' ||
+                         !field.matches('input#signin-key[type=password]') ||
+                         !field.form.querySelector('button:not([disabled])'))) return 'waiting';
                     // Confirm that Garrett's own stylesheet loaded, without reporting its URL or page contents.
                     if (location.hostname === 'agent.garrettstimpson.ca' &&
                         !Array.from(document.styleSheets).some(sheet =>
@@ -127,7 +131,7 @@ def probe(provider, url):
     account.page_message = observe
     try:
         web.GLib.timeout_add(500, stop)
-        mark("default")
+        mark("private" if provider == "garrett" else "default")
         account.launch(url)
     finally:
         web.make_view = real
@@ -168,6 +172,13 @@ def return_fixture(provider, scope, dest, url, expected):
 
         def show(requested):
             assert requested == url
+            if provider == "garrett":
+                assert not view.get_settings().get_enable_javascript()
+                # A script-free navigation must originate from the trusted consent page.
+                from html import escape
+                view.load_html('<!doctype html><meta http-equiv="refresh" content="1;url='
+                               + escape(target, quote=True) + '"><p>Approved</p>', account.ORIGIN + "/account/private")
+                return
             # Never send this fictitious authorization link to the remote service.
             # Exercise the widget's local frame types and ephemeral DOM storage
             # before returning a synthetic code. No provider data or network.
@@ -214,7 +225,7 @@ def return_fixture(provider, scope, dest, url, expected):
             server.shutdown()
 
 
-def blank_fixture():
+def blank_fixture(url):
     """No real account or network. Ensure an empty response cannot look ready."""
     import socket
     from unittest.mock import patch
@@ -245,7 +256,7 @@ def blank_fixture():
             patch.object(account, "site_route", return_value=(owner, "socks5://127.0.0.1:1")):
         start = time.monotonic()
         web.GLib.timeout_add(150, done)
-        account.launch(account.JOIN)
+        account.launch(url)
     report("empty-response", int(states == ["blank"]))
     assert states == ["blank"]
 
@@ -257,7 +268,7 @@ def key_fixture():
         frame = web.Gtk.Box(orientation=web.Gtk.Orientation.VERTICAL)
         window.add(frame)
         controls = web.PrivateKeys(frame)
-        view = web.make_view(False, "socks5://127.0.0.1:1", True,
+        view = web.make_view(False, "socks5://127.0.0.1:1", not account_view,
                              account=account.HOST if account_view else None)
         controls.attach(view)
         frame.pack_start(view, True, True, 0)
@@ -330,6 +341,8 @@ def test_returns():
         ok = return_fixture(provider, scope, dest, url, msg)
         report(provider, "local-return", int(ok))
         assert ok
+        if provider == "cloudflare":
+            blank_fixture(url)
 
 
 def run(env):
@@ -374,9 +387,7 @@ def run(env):
         except error.HTTPError as exc:
             passed = False
             report(name, "start-http", exc.code)
-            if name != "garrett":
-                continue
-            link = account.JOIN
+            continue
         except Exception as exc:
             passed = False
             report(name, "start-error", type(exc).__name__)
@@ -388,7 +399,6 @@ def run(env):
 os.umask(0o077)
 key_fixture()
 test_returns()
-blank_fixture()
 if sys.argv[-1] == "--fixtures":
     raise SystemExit(0)
 with tempfile.TemporaryDirectory(dir=os.environ["XDG_RUNTIME_DIR"]) as td:

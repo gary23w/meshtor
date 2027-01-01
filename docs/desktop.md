@@ -42,13 +42,20 @@ Click a taskbar icon to launch an app. Each open window has a tab with its icon 
 
 ![Choose local or hosted Garrett, with desktop control and editing off](loom-control.png)
 
-**Agent Garrett** can launch apps, arrange windows and work in its own Web tabs. Open it from Start or the second taskbar icon. Desktop control and access to dedicated browser tabs are off by default. Enable control only for sessions where you want Garrett to see and operate those tabs. Editing in Neovim requires a second choice. The app also has local tools with your Linux account’s permissions. Keep personal logins separate. Hosted chat sends prompts and tool results to Garrett and can use credits. Signing in identifies you to the service. [Release 0.6.0 sign-in and local mode](edge-preview.md#agent-garrett)
+**Agent Garrett** can launch apps, arrange windows and work in its own Web tabs. Open it from Start or the second taskbar icon. Desktop control and access to dedicated browser tabs are off by default. Enable control only for sessions where you want Garrett to see and operate those tabs. Editing in Neovim requires a second choice. The app also has local tools with your Linux account’s permissions. Keep personal logins separate. Hosted chat sends prompts and tool results to Garrett and can use credits. Signing in identifies you to the service.
 
-**Create account** opens [Garrett’s default login page](https://agent.garrettstimpson.ca/login). To connect the desktop app, choose **Open Garrett → Sign in with Agent Garrett**. The same hosted page opens through Tor and keeps the authorization request that returns you to the app. Garrett controls the page’s appearance. Choose email or **Private keys** in that window. The private option opens Garrett’s own key form and keeps the return path to the app. External sign-in providers require a separate browser. **Restart sign-in** clears the temporary browser session and opens the original request again. It won’t resubmit a form. If the request expires, start again from the app.
+Press **Super+G**, choose **Open Garrett**, then **Sign in with Agent Garrett**. The private window opens over MeshTor with page scripts off. Use its **Dark** or **Light** control to change the page theme. Keep the window open until the app connects.
 
-Complete any visible verification yourself in that same window. The account window and Web support the temporary frames used by [Cloudflare verification](https://developers.cloudflare.com/turnstile/get-started/mobile-implementation/). A plain HTTP 403 can arrive without a check you can complete. Wait and try later or choose **Local mode** with your own model. MeshTor never solves a challenge for you.
+| Light | Dark |
+| --- | --- |
+| [![Private sign-in with an empty key field](garrett-private.png)](garrett-private.png) | [![The same form in dark mode](garrett-private-dark.png)](garrett-private-dark.png) |
 
-If you create private keys, use **Copy sign-in key** and **Copy recovery key** to save each one separately. Copy the sign-in key again, then choose **Paste to confirm**. Check the recovery-key acknowledgement only after you’ve saved both keys. Complete setup in the same window before the deadline. Copying puts the key on the guest clipboard. Clear it by copying harmless text, and keep private keys out of screenshots and the host clipboard. If the page reports an expired setup, discard unconfirmed keys and start over.
+- **Already paying for Garrett?** Use your saved sign-in key. If you need a key for an existing account, use your usual dashboard outside Tor and choose **Plan & settings → Create desktop keys**. Creating a separate account won’t carry over your plan or workspace.
+- **New to Garrett?** Choose **Create private keys**. Save your sign-in and recovery keys separately outside the temporary session. Use **Copy sign-in key** and **Copy recovery key**, then copy the sign-in key again and choose **Paste to confirm**. Complete setup in this window. Keep keys out of screenshots and off the host clipboard. Copy harmless text to clear the guest clipboard afterward.
+- **Need a plan?** Hosted use with a private account requires an active paid plan. Choose **Review at Stripe**. Scan the payment QR code or open the payment link separately. Check the address is **checkout.stripe.com**, the merchant is Agent Garrett and the plan and price are correct. Your payment device may share its IP address and billing information with Stripe. Keep your Garrett keys on the Garrett side. After payment is confirmed, use the same sign-in key again.
+- **Ready to connect?** Check the workspace, then choose **Connect** only if you initiated this request. The reply goes to the app on this computer. Close the sign-in window after it says you’re signed in. The website dashboard stays blocked for detected Tor connections.
+
+**If Tor drops**, the app can keep working locally. Hosted calls wait or fail. A waiting request may retry when Tor returns. If the sign-in window closed or the request expired, start again from the app. **Restart sign-in** clears the temporary session and opens the original request again without resubmitting your form. If you already paid, check your subscription before trying another payment. [What the network lock covers](privacy.md#agent-garrett-in-meshtor-os)
 
 **Share public text** inside a Tor Internet by choosing **Publish public text**. Other members can choose **Read from peers**, then **Share verified copy**. Providers can see that someone requested a copy. Recipients can keep the text and link. The owner signature identifies the publisher within this Internet. It cannot prove the linked website wrote the text.
 
@@ -80,7 +87,7 @@ Open **Home → Settings** and choose **Display**, **Graphics** or **Sound**. Yo
 
 **Display** lists the active screens and the resolutions and refresh rates each one reports. Choose a screen, resolution and rate, then select **Apply display**. The **Preview** line and confirmation dialog show the new size, refresh rate and aspect ratio. Choose **Keep changes** within 15 seconds. If the picture disappears, wait for the previous mode to return. **Revert** restores it immediately. **Preferred mode** selects the screen’s recommendation for you to try. **Forget saved modes** returns to automatic selection at the next sign-in. If necessary, boot with **Safe graphics** to skip mode changes.
 
-A wide VM window can show margins on either side of a 4:3 desktop. Use the [0.6.8 launcher](build.md#trying-a-build) for proportional resizing in an accelerated QEMU window.
+A wide VM window can show margins on either side of a 4:3 desktop. Use the [0.6.9 launcher](build.md#trying-a-build) for proportional resizing in an accelerated QEMU window.
 
 ![Loom previewing 1280 × 960 at 60 Hz in a wide QEMU window](loom-display-fit.png)
 
@@ -176,7 +183,7 @@ Choose **Discover** on the Internets page and scroll to **Global pages**. Use [*
 
 ## Owner access and apps
 
-**MeshTor OS 0.6.8** asks for a temporary password twice on the computer or VM console before opening the live desktop. Use 12 to 128 printable US keyboard characters, with no leading or trailing spaces. Nothing appears while you type. The desktop runs as `user`. Use your temporary password for full `sudo` access. Each invocation asks again. Run `sudo -i` for a root shell and `exit` to leave it. The root login starts locked. Rebooting discards the password.
+**MeshTor OS 0.6.9** asks for a temporary password twice on the computer or VM console before opening the live desktop. Use 12 to 128 printable US keyboard characters, with no leading or trailing spaces. Nothing appears while you type. The desktop runs as `user`. Use your temporary password for full `sudo` access. Each invocation asks again. Run `sudo -i` for a root shell and `exit` to leave it. The root login starts locked. Rebooting discards the password.
 
 **Older media with 0.6.7** has a different boot menu. The default live account has no administrator access. For that version, choose **Owner session** and use the temporary root password with `su -`.
 
@@ -186,7 +193,7 @@ On an installed system, root starts locked and the `user` account can use `sudo`
 
 **To add Firefox ESR in MeshTor OS**, connect to Global or another Internet with web access. Run `apps` in Terminal and choose **5**. The installer refreshes Debian’s catalog and asks you to approve the package installation. Run `firefox-esr` from Terminal afterward. Web remains the default. Live installs disappear at power off. Use an encrypted installation to keep the browser and updates. Installing any browser alone does not grant it network access. It must support MeshTor's local proxy.
 
-In a Tor session with web access enabled, run `apps` in Terminal, choose **Refresh catalog**, search by package name and choose **Install one package**. Or run these commands as the installed owner or live user on 0.6.8.
+In a Tor session with web access enabled, run `apps` in Terminal, choose **Refresh catalog**, search by package name and choose **Install one package**. Or run these commands as the installed owner or live user on 0.6.9.
 
 ```bash
 sudo apt update

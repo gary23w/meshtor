@@ -10,6 +10,14 @@
 
 [Browser permissions and privacy](desktop.md#privacy-in-web) · [Disk encryption](installation.md#what-disk-encryption-covers)
 
+## Agent Garrett in MeshTor OS
+
+The [desktop launcher](../rootfs/usr/local/lib/meshtor/garrett_host.py) checks for the MeshTor firewall before starting Garrett. It gives the app a local SOCKS proxy with remote name resolution. Only the loopback names and addresses used on this computer bypass that proxy. The [network firewall](../rootfs/etc/nftables.conf) drops direct Internet connections from the desktop user, including processes that ignore proxy settings. Only the MeshTor services can make outbound Internet TCP connections. If Tor stops, the firewall stays in place. A pending chat request may resume when Tor reconnects.
+
+The [private sign-in window](desktop.md#open-agent-garrett) accepts the app’s connection request and Garrett’s own key and plan forms. It disables page scripts and third-party frames. A local editing helper supports copying keys and pasting to confirm. The app receives a one-time reply through loopback. Signing in links activity to the account, and hosted requests send prompts and tool results to the service. A phone used for Stripe checkout has its own connection.
+
+These controls apply inside MeshTor OS. They depend on the trusted operating system and its firewall. They do not protect a compromised host or a system whose administrator has removed the rules. For sensitive sessions, use a trusted machine and keep desktop control off unless you need it.
+
 ## How it connects
 
 [How the mesh grows](../README.md#how-the-peers-meet) · [Set up an invitation-only Internet](networks.md#start-an-internet) · [Mail privacy](#mail-and-identity)

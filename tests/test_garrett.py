@@ -32,14 +32,47 @@ class Profile(unittest.TestCase):
             self.assertEqual(host.desk_program(), current.return_value)
 
     def test_no_session_until_permitted(self):
-        with patch.dict(os.environ, dict(HTTPS_PROXY="http://example.org", NL_TUNNEL="1",
-                                         MESHTOR_GARRETT_SOCKET="/tmp/untrusted", NL_BIND="0.0.0.0")):
+        with patch.dict(os.environ, dict(HTTPS_PROXY="http://example.org", NL_TUNNEL="1", no_proxy="*",
+                                         hTTps_ProXy="direct", GARRETT_TOR_PROXY="bad", NL_BIND="0.0.0.0",
+                                         MESHTOR_GARRETT_SOCKET="/tmp/untrusted", NL_GARRETT_MCP_URL="bad")):
             env = host.environment(Path("/tmp/profile"))
-        self.assertNotIn("MESHTOR_GARRETT_SOCKET", env)
+        for key in ("MESHTOR_GARRETT_SOCKET", "GARRETT_TOR_PROXY", "hTTps_ProXy", "NL_GARRETT_MCP_URL"):
+            self.assertNotIn(key, env)
         self.assertEqual(env["NL_TUNNEL"], "0")
         self.assertEqual(env["NL_BIND"], "127.0.0.1")
-        for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "https_proxy"):
-            self.assertEqual(env[key], "socks5h://127.0.0.1:9150")
+        for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY"):
+            for name in (key, key.lower()):
+                self.assertEqual(env[name], "socks5h://127.0.0.1:9150")
+        for key in ("NO_PROXY", "no_proxy"):
+            self.assertEqual(env[key], "127.0.0.1,localhost,::1")
+
+    def test_requires_a_regular_desktop_user_and_trusted_firewall(self):
+        for uid in (0, 731, 732):
+            with patch.object(os, "geteuid", return_value=uid), self.assertRaises(PermissionError):
+                host.require_mesh_lock()
+        with (patch.object(os, "geteuid", return_value=1000), patch.object(Path, "lstat") as inspect,
+              patch.object(host.subprocess, "run") as check):
+            inspect.side_effect = FileNotFoundError
+            with self.assertRaises(PermissionError):
+                host.require_mesh_lock()
+            inspect.side_effect = None
+            for owner, mode in ((1000, 0o100644), (0, 0o100664), (0, 0o100646), (0, 0o120777), (0, 0o040755)):
+                inspect.return_value.st_uid, inspect.return_value.st_mode = owner, mode
+                with self.assertRaises(PermissionError):
+                    host.require_mesh_lock()
+            check.assert_not_called()
+            inspect.return_value.st_uid, inspect.return_value.st_mode = 0, 0o100644
+            for failure in (OSError(), host.subprocess.CalledProcessError(3, "systemctl"),
+                            host.subprocess.TimeoutExpired("systemctl", 3)):
+                check.side_effect = failure
+                with self.assertRaises(PermissionError):
+                    host.require_mesh_lock()
+            check.side_effect = None
+            host.require_mesh_lock()
+            self.assertEqual(check.call_args.args[0], ["/usr/bin/systemctl", "--system", "is-active",
+                                                       "--quiet", "nftables.service"])
+            self.assertTrue(check.call_args.kwargs["check"])
+            self.assertEqual(check.call_args.kwargs["env"], {"PATH": "/usr/bin:/bin"})
 
     def test_cli_uses_the_installed_program_with_the_same_profile_and_proxy(self):
         from runpy import run_path
@@ -50,12 +83,15 @@ class Profile(unittest.TestCase):
             patch.dict(os.environ, HOME=tmp),
             patch("garrett_update.program", return_value=selected),
             patch.object(os, "umask"),
+            patch.object(Path, "lstat", return_value=os.stat_result((0o100644, 0, 0, 1, 0, 0, 0, 0, 0, 0))),
+            patch.object(host.subprocess, "run") as check,
             patch.object(os, "geteuid", return_value=1000),
             patch.object(sys, "argv", ["garrett", "--build-version"]),
             patch.object(os, "execve", side_effect=SystemExit) as execute,
             self.assertRaises(SystemExit),
         ):
             run_path(str(LIB / "garrett_host.py"), run_name="__main__")
+        check.assert_called_once()
         command, argv, env = execute.call_args.args
         self.assertEqual((command, argv), (selected, [selected, "--build-version"]))
         self.assertEqual(env["ALL_PROXY"], "socks5h://127.0.0.1:9150")
@@ -81,8 +117,9 @@ class Profile(unittest.TestCase):
         base = account.ORIGIN + account.AUTHORIZE + "?"
         state = account.consent(base + urlencode(opts))
         self.assertEqual(state, opts["state"])
-        self.assertEqual(account.private_login(base + urlencode(opts)), account.JOIN + "/private?" +
-                         urlencode({"return_to": account.AUTHORIZE + "?" + urlencode(opts)}))
+        start = base + urlencode(opts)
+        self.assertTrue(account.private_document(start, start))
+        self.assertFalse(account.private_document(base + urlencode(opts | {"state": "t"*32}), start))
         suffix = "?state=" + state + "&code=example-value"
         issued = suffix + "&" + urlencode({"iss": account.ISSUER})
         self.assertEqual(account.callback(account.RETURN + issued, state), account.PATH + suffix)
@@ -129,7 +166,7 @@ class Profile(unittest.TestCase):
     def test_sign_in_distinguishes_an_empty_page_from_a_form(self):
         for category in ("blank", "unknown", "page", "verify", "code", "notice"):
             self.assertNotIn("Use your email", account.page_message(account.HOST, 200, category))
-        self.assertIn("Use your email", account.page_message(account.HOST, 200, "form"))
+        self.assertIn("sign-in key", account.page_message(account.HOST, 200, "form"))
         self.assertIn("Local models", account.page_message(account.DASH, 200, "form"))
         for status in (400, 401, 403, 429, 503):
             self.assertNotIn("Use your email", account.page_message(account.HOST, status, "form"))
@@ -138,47 +175,56 @@ class Profile(unittest.TestCase):
         self.assertNotIn(".value", account.PAGE_STATE)
         self.assertNotIn("cookie", account.PAGE_STATE)
 
-    def test_create_account_uses_default_login(self):
-        self.assertEqual(account.JOIN, "https://agent.garrettstimpson.ca/login")
+    def test_private_window_only_accepts_the_harness_flow(self):
+        start = account.ORIGIN + account.AUTHORIZE + "?state=initial"
         self.assertIsNone(account.consent(account.JOIN))
-        self.assertEqual(account.private_login(account.JOIN), account.JOIN + "/private")
-        self.assertIsNone(account.private_login("https://example.org/login"))
-        self.assertIsNone(account.private_login(account.JOIN + "?return_to=https://example.org"))
+        self.assertFalse(account.private_document(account.JOIN, account.JOIN))
+        for path in ("/login/private", "/account/private"):
+            self.assertTrue(account.private_document(account.ORIGIN + path + "?harness=demo", start))
+        for uri in (None, account.JOIN, account.ORIGIN + "/dashboard", account.ORIGIN + "/api/dashboard",
+                    account.JOIN + "/private#next", account.JOIN + "/private/", account.JOIN + "/private/../login",
+                    account.JOIN + "?return_to=https://example.org", "https://example.org/login/private",
+                    "https://" + account.HOST + ".example.org/account/private", account.CF_AUTHORIZE, account.RETURN):
+            self.assertFalse(account.private_document(uri, start))
         self.assertIn("sign-in key only", account.page_message(account.HOST, 200, "keys"))
         self.assertIn("Discard unconfirmed", account.failure_hint(account.JOIN + "/private", 400))
-        self.assertIn("eight-digit", account.failure_hint(account.ORIGIN + "/auth/email/confirm", 400))
-        self.assertNotIn("eight-digit", account.failure_hint("https://example.org/auth/email/confirm", 400))
 
-    def test_account_view_accepts_provider_styles_only_with_isolated_settings(self):
-        for host in (account.HOST, account.DASH):
-            rules = dict(rule.strip().split(" ", 1) for rule in
-                         site_policy(True, third_party=False, account=host).split(";"))
-            self.assertEqual(rules["style-src"], "'self' https://challenges.cloudflare.com 'unsafe-inline'")
-            for scripts, reading, third_party in ((False, False, False), (True, True, False), (True, False, True)):
+    def test_account_view_locks_the_private_and_optional_provider_settings(self):
+        for name in (account.HOST, account.DASH):
+            scripts = name == account.DASH
+            policy = site_policy(scripts, third_party=False, account=name)
+            rules = dict(rule.strip().split(" ", 1) for rule in policy.split(";"))
+            self.assertEqual(rules["form-action"], "'self' " + account.RETURNS[name])
+            self.assertNotIn("https:;", policy)
+            if not scripts:
+                self.assertNotIn("cloudflare.com", policy)
+                self.assertEqual(rules["style-src"], "'self' 'unsafe-inline'")
+                self.assertEqual(rules["img-src"], "'self' data:")
+                for key in ("script-src", "worker-src", "frame-src", "connect-src", "object-src", "media-src"):
+                    self.assertEqual(rules[key], "'none'")
+            else:
+                self.assertIn("https://api.cloudflare.com", rules["connect-src"])
+                self.assertEqual(rules["frame-src"], "https://challenges.cloudflare.com about:")
+                self.assertEqual(rules["style-src"], "'self' https://challenges.cloudflare.com 'unsafe-inline'")
+            for bad in ((not scripts, False, False), (scripts, True, False), (scripts, False, True)):
                 with self.assertRaises(ValueError):
-                    site_policy(scripts, reading, third_party, account=host)
+                    site_policy(*bad, account=name)
         with self.assertRaises(ValueError):
             site_policy(True, third_party=False, account="example.org")
 
     def test_account_routes_and_frames(self):
         generation = "a" * 24
-        for host_name in (account.HOST, account.DASH):
-            policy = site_policy(True, third_party=False, account=host_name)
-            self.assertIn("frame-src https://challenges.cloudflare.com about:;", policy)
-            self.assertIn("script-src 'self' https://challenges.cloudflare.com 'unsafe-inline';", policy)
-            self.assertNotIn("https:;", policy)
-            self.assertIn("form-action 'self' " + account.RETURNS[host_name] + ";", policy)
-            self.assertEqual("api.cloudflare.com" in policy, host_name == account.DASH)
+        for name, mode in ((account.HOST, "strict"), (account.HOST, "account"), (account.DASH, "account")):
             with patch("destinations.socket.socket") as sock:
                 sock.return_value.recv.side_effect = [bytes([n]) for n in b"22222\n"]
-                site_route(generation, host_name, False, account=True)
+                site_route(generation, name, False, account=mode == "account")
                 sock.return_value.sendall.assert_called_once_with(
-                    f"WEBX\n{generation} account {host_name}\n".encode())
-        for host_name in ("example.org", "challenges.cloudflare.com", account.HOST + ".evil.org"):
+                    f"WEBX\n{generation} {mode} {name}\n".encode())
+        for name in ("example.org", "challenges.cloudflare.com", account.HOST + ".evil.org"):
             with self.assertRaises(ValueError):
-                site_route(generation, host_name, False, account=True)
+                site_route(generation, name, False, account=True)
         with self.assertRaises(ValueError):
-            site_route(generation, account.HOST, True, account=True)
+            site_route(generation, account.DASH, True, account=True)
         self.assertTrue(verification_frame("https://challenges.cloudflare.com/test"))
         for uri in ("about:blank", "about:srcdoc"):
             self.assertFalse(verification_frame(uri))

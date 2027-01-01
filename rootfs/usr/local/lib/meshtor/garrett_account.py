@@ -77,13 +77,12 @@ def consent(url):
     return options["state"]
 
 
-def private_login(url):
-    """Offer Garrett's own script-free form with the original desktop return path."""
-    if url == JOIN:
-        return JOIN + "/private"
-    if account_page(url) and consent(url):
-        return JOIN + "/private?" + urlencode({"return_to": url[len(ORIGIN):]})
-    return None
+def private_document(uri, start):
+    """Only the initiating request and its server-rendered key and plan forms."""
+    if not account_page(uri) or "#" in uri:
+        return False
+    path = urlsplit(uri).path
+    return (path == AUTHORIZE and uri == start) or path in ("/login/private", "/account/private")
 
 
 def callback(url, state, host=HOST):
@@ -163,7 +162,7 @@ def page_message(host, status, kind):
     if kind == "code":
         return "Enter the code in this window. Keep this session open."
     if kind == "form":
-        return ("Use your email address. Other sign-in providers require an external browser."
+        return ("Use your saved sign-in key or create private keys."
                 if host == HOST else "Optional provider. Local models need no Cloudflare account.")
     if kind in ("blank", "unknown"):
         return "No sign-in content detected. Check the page or restart sign-in."
@@ -175,8 +174,6 @@ def failure_hint(uri, status):
         path = urlsplit(uri).path
         if path == "/login/private":
             return "Setup may have expired or the key may not match. Discard unconfirmed keys and start again."
-        if path == "/auth/email/confirm":
-            return "Use the latest eight-digit code in the same window that requested it."
         if path == AUTHORIZE:
             return "Start a new connection from Agent Garrett to get a fresh sign-in link."
     return "The request failed. Check the page or restart sign-in."
@@ -188,6 +185,9 @@ def launch(url):
     import feedback
     state = consent(url)
     host = urlsplit(url).hostname
+    private = host == HOST
+    if private and not state:
+        raise ValueError("Start private sign-in from the desktop app.")
     provider = "Cloudflare" if host == DASH else "Agent Garrett"
     window = Gtk.Window(title=provider + " · Sign in")
     feedback.watch(window)
@@ -208,10 +208,6 @@ def launch(url):
     info = Gtk.Label(label="Checking the current Internet…", xalign=0, wrap=True)
     info.set_max_width_chars(42)
     bar.pack_start(info, True, True, 0)
-    private_url = private_login(url)
-    switch = Gtk.Button(label="Private keys")
-    switch.set_no_show_all(True)
-    bar.pack_start(switch, False, False, 0)
     edits = []
     for command in ("Copy", "Paste"):
         button = Gtk.Button(label=command)
@@ -271,13 +267,6 @@ def launch(url):
                 return edit(command)
         return False
 
-    def use_private(*_):
-        current = session["view"]
-        if (current and private_url and switch.get_visible() and not session.get("finishing")
-                and account_page(session["committed"]) and not current.is_loading()):
-            switch.hide()
-            current.load_uri(private_url)
-
     def stop_check():
         session["check_id"] = object()
         if session.get("timer") is not None:
@@ -286,6 +275,15 @@ def launch(url):
 
     def inspect(view, attempt=0):
         session["timer"] = None
+        if private:
+            status = session["status"]
+            if status == 400:
+                info.set_text(failure_hint(session["committed"], status))
+            elif status >= 400:
+                info.set_text(page_message(HOST, status, "page"))
+            elif session["committed"]:
+                info.set_text("Private sign-in over MeshTor. Approve only your own app.")
+            return False
         ticket = session["check_id"]
 
         def ready(current, result):
@@ -298,11 +296,6 @@ def launch(url):
                 kind = "unknown"
             status = session["status"]
             pending = kind in ("blank", "unknown")
-            switch.set_visible(bool(private_url and account_page(session["committed"])
-                               and kind not in ("verify", "code", "keys", "private")
-                               and status not in (401, 403, 429)
-                               and (urlsplit(session["committed"]).path == "/login"
-                                    or pending and status == 400)))
             if not pending or attempt >= 3 or status >= 400:
                 note = page_message(host, status, kind)
                 if pending and status == 400:
@@ -325,7 +318,6 @@ def launch(url):
 
     def release():
         stop_check()
-        switch.hide()
         recovery.hide()
         session["committed"] = None
         if session["watch"] is not None:
@@ -358,6 +350,9 @@ def launch(url):
                           "Sign-in did not finish. Start again from Agent Garrett.")
         return False
 
+    def allowed(uri):
+        return private_document(uri, url) if private else account_page(uri, host)
+
     def decide(view, decision, kind):
         nonlocal state
         if view != session["view"] or session.get("finishing"):
@@ -365,11 +360,11 @@ def launch(url):
             return True
         if kind == WK.PolicyDecisionType.RESPONSE:
             uri = decision.get_response().get_uri()
-            if account_page(uri, host):
+            if account_page(uri, host) and (not decision.is_main_frame_main_resource() or allowed(uri)):
                 if decision.is_main_frame_main_resource():
                     session["status"] = decision.get_response().get_status_code()
                 return False
-            if not decision.is_main_frame_main_resource() and verification_frame(uri, temporary=True):
+            if not private and not decision.is_main_frame_main_resource() and verification_frame(uri, temporary=True):
                 return False
             decision.ignore()
             return True
@@ -379,12 +374,13 @@ def launch(url):
         temporary = (not action.is_user_gesture() and not action.is_redirect()
                      and account_page(view.get_uri(), host))
         if kind == WK.PolicyDecisionType.NAVIGATION_ACTION and (
-                account_page(target, host) or verification_frame(target, temporary=temporary)):
+                allowed(target) or (not private and verification_frame(target, temporary=temporary))):
             decision.use()
             return True
         decision.ignore()
         try:
-            if (view != session["view"] or not account_page(session.get("committed"), host) or
+            if (view != session["view"] or not allowed(session.get("committed")) or
+                    (private and urlsplit(session["committed"]).path != "/account/private") or
                     request.get_http_method() != "GET" or kind != WK.PolicyDecisionType.NAVIGATION_ACTION):
                 raise ValueError()
             route = callback(target, state, host)
@@ -418,7 +414,6 @@ def launch(url):
             return
         if event == WK.LoadEvent.STARTED:
             stop_check()
-            switch.hide()
             feedback.dismiss()
             recovery.hide()
             # A redirect can arrive before another document commits. Keep
@@ -428,7 +423,7 @@ def launch(url):
             info.set_text("Opening " + host + "…")
         elif event == WK.LoadEvent.COMMITTED:
             session["committed"] = view.get_uri()
-            if not account_page(session["committed"], host):
+            if not allowed(session["committed"]):
                 # Local documents may commit without a network response decision.
                 release()
                 controls(True)
@@ -442,7 +437,7 @@ def launch(url):
             session["timer"] = GLib.timeout_add(4000, inspect, view)
         elif event == WK.LoadEvent.FINISHED and not session["failed"]:
             controls(True)
-            if not account_page(session["committed"], host):
+            if not allowed(session["committed"]):
                 problem(view, "No sign-in page opened. Start again from the app.")
                 return
             stop_check()
@@ -472,7 +467,7 @@ def launch(url):
         session.update(owner=owner, generation=generation)
         session["watch"] = GLib.io_add_watch(owner.fileno(), GLib.PRIORITY_DEFAULT,
             GLib.IO_IN | GLib.IO_ERR | GLib.IO_HUP, revoked)
-        view = make_view(False, proxy, True, account=host)
+        view = make_view(False, proxy, not private, account=host)
         session["view"] = view
         if host == HOST:
             key_bar.attach(view)
@@ -497,7 +492,7 @@ def launch(url):
             if data and data["web"]:
                 generation = data["generation"]
                 if not session["generation"] or session["generation"] == generation:
-                    result = site_route(generation, host, False, account=True)
+                    result = site_route(generation, host, False, account=not private)
         except (ValueError, OSError, KeyError):
             pass
         GLib.idle_add(present, result, generation)
@@ -511,7 +506,6 @@ def launch(url):
         threading.Thread(target=connect, daemon=True).start()
 
     again.connect("clicked", restart)
-    switch.connect("clicked", use_private)
     window.connect("key-press-event", keys)
     window.connect("destroy", closed)
     window.show_all()
@@ -521,6 +515,6 @@ def launch(url):
 
 if __name__ == "__main__":
     try:
-        launch(JOIN if sys.argv[1:] == ["--join"] else sys.argv[1])
+        launch(sys.argv[1])
     except (ValueError, IndexError):
         raise SystemExit("Invalid sign-in link. Start again from Agent Garrett.")

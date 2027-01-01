@@ -1286,8 +1286,8 @@ class Browser:
         # Only start the submitted origin. Editing, opening a blank tab or
         # looking through the library must never generate network traffic.
         if account_route:
-            # Keep sign-in on the same non-adaptive, provider-only transport
-            # as Garrett's account window. Never forward a callback from Web.
+            # Regular Web can still load the provider's verification widget.
+            # Only the separate, script-free account window handles Garrett callbacks.
             self.pending = self.pool.submit(site_route, self.generation, GARRETT, False, account=True)
         else:
             self.pending = self.pool.submit(site_route, self.generation, scope[1], scripts and self.third_party,

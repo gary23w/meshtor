@@ -1,6 +1,7 @@
 """Launch Garrett as the logged-in user, on explicit request."""
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,24 @@ PROGRAM = program()
 DESK = Path("/opt/meshtor-desk/bin/agent-garrett")
 
 
+def require_mesh_lock():
+    """The system firewall, not the proxy environment, is the egress boundary."""
+    if os.geteuid() in (0, 731, 732):
+        raise PermissionError("Open Agent Garrett as your MeshTor desktop user.")
+    try:
+        for path in ("/etc/meshtor-version", "/usr/local/lib/meshtor/firewall",
+                     "/etc/systemd/system/nftables.service.d/lock.conf",
+                     "/etc/nftables.conf", "/etc/nftables-offline.conf"):
+            st = Path(path).lstat()
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+                raise ValueError
+        subprocess.run(["/usr/bin/systemctl", "--system", "is-active", "--quiet", "nftables.service"],
+                       check=True, timeout=3, env={"PATH": "/usr/bin:/bin"},
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        raise PermissionError("Garrett needs the active MeshTor firewall. No connection was opened.") from None
+
+
 def desk_program():
     """Use the MeshTor desk with the bundled version. Honor user upgrades."""
     current = program()
@@ -30,7 +49,7 @@ def environment(profile, channel=None):
     if rendering.software():
         env["LIBGL_ALWAYS_SOFTWARE"] = "1"
     for key in list(env):
-        if (key.startswith(("NL_", "MESHTOR_GARRETT_")) or key.lower().endswith("_proxy")
+        if (key.startswith(("NL_", "MESHTOR_GARRETT_", "GARRETT_TOR_")) or key.lower().endswith("_proxy")
                 or key in ("MESHTOR_DESK_PALETTE", "MESHTOR_PANEL_HEIGHT")):
             env.pop(key)
     runtime = Path("/run/user") / str(os.getuid())
@@ -42,6 +61,7 @@ def environment(profile, channel=None):
                BROWSER=str(LIB / "garrett_open/xdg-open"))
     for name, val in (("ALL_PROXY", "socks5h://127.0.0.1:9150"),
                       ("HTTPS_PROXY", "socks5h://127.0.0.1:9150"),
+                      ("FTP_PROXY", "socks5h://127.0.0.1:9150"),
                       ("HTTP_PROXY", "socks5h://127.0.0.1:9150"),
                       ("NO_PROXY", "127.0.0.1,localhost,::1")):
         env[name] = env[name.lower()] = val
@@ -130,7 +150,7 @@ def start(profile):
     title = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
     header.pack_start(title, True, True, 0)
     label("Agent Garrett", "name", title)
-    notice = label("Open Garrett and sign in with email or private keys. Hosted chat sends prompts and tool results to Garrett over Tor and may use credits.")
+    notice = label("Choose Sign in with Agent Garrett to use or create private keys. Hosted chat uses MeshTor and may use credits. If Tor drops, requests stay offline.")
     label("Local mode needs your own model. Choose it under Models in Settings. A model running on this computer needs no cloud login. A remote provider can see your prompts. Garrett remembers the mode.", "detail")
     options = Gtk.Box(name="permissions", orientation=Gtk.Orientation.VERTICAL, spacing=3)
     frame.pack_start(options, False, False, 0)
@@ -160,9 +180,7 @@ def start(profile):
     local = Gtk.Button(label="Local mode")
     feedback.hint(local, "Start Garrett with your own model. No cloud sign-in required.")
     buttons.pack_start(local, True, True, 0)
-    join = Gtk.Button(label="Create account")
     begin = Gtk.Button(label="Open Garrett", name="start")
-    buttons.pack_start(join, True, True, 0)
     buttons.pack_start(begin, True, True, 0)
     state = {"app": None, "channel": None, "temp": None}
 
@@ -192,18 +210,19 @@ def start(profile):
             access.set_sensitive(True)
             edit.set_sensitive(access.get_active())
             local.set_sensitive(True)
-            join.set_sensitive(True)
             begin.set_name("start")
             begin.set_label("Try again")
             begin.set_sensitive(True)
         return False
 
-    def create(*_):
-        subprocess.Popen(["/usr/bin/python3", "-I", "-B", str(LIB / "garrett_account.py"), "--join"])
-
     def launch(source):
         if state["app"]:
             revoke()
+            return
+        try:
+            require_mesh_lock()
+        except PermissionError as error:
+            notice.set_text(str(error))
             return
         try:
             prepare(profile)
@@ -226,7 +245,6 @@ def start(profile):
         notice.set_text("Choose your model under Models in Settings. Cloudflare is optional." if source == local else
                         "Sign in with Agent Garrett in the desktop app. To leave local mode, open Models in Settings.")
         local.set_sensitive(False)
-        join.set_sensitive(False)
         access.set_sensitive(False)
         edit.set_sensitive(False)
         begin.set_name("stop-control")
@@ -240,7 +258,6 @@ def start(profile):
         Gtk.main_quit()
 
     local.connect("clicked", launch)
-    join.connect("clicked", create)
     begin.connect("clicked", launch)
     window.connect("destroy", stop)
     window.show_all()
@@ -250,8 +267,10 @@ def start(profile):
 
 
 if __name__ == "__main__":
-    if os.geteuid() == 0:
-        raise SystemExit("Open Agent Garrett as your desktop user.")
+    try:
+        require_mesh_lock()
+    except PermissionError as error:
+        raise SystemExit(str(error)) from None
     os.umask(0o077)
     profile = Path.home() / ".local/share/garrett/data"
     if sys.argv[1:] and sys.argv[1:] != ["--desk"]:

@@ -8,11 +8,11 @@ MeshTor OS is brought to you by the [Fuck Data Brokers community](https://agent.
 
 **Boot a USB drive and host your own Internet.** MeshTor OS is a Linux desktop that connects people peer to peer over Tor. Open **Web → Create Internet**, name your network and send a friend an invitation. They can open your signed front page, read a sensor at `garden.mesh` or get files from you. You need no MeshTor account, rented server, public domain or router setup.
 
-**[Download MeshTor OS 0.6.8 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.6.8/meshtor-os-0.6.8-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.6.8) · [Tour the desktop](docs/desktop.md)
+**[Download MeshTor OS 0.6.9 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.6.9/meshtor-os-0.6.9-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.6.9) · [Tour the desktop](docs/desktop.md)
 
-[![Loom’s Start panel with Garrett, quick launch and network status in a live MeshTor OS 0.6.8 VM](docs/loom-start.png)](docs/desktop.md)
+[![Loom’s Start panel with Garrett, quick launch and network status in a live MeshTor OS VM](docs/loom-start.png)](docs/desktop.md)
 
-**New in 0.6.8** · Click the hat to open Start. Press **Super+G** to bring up Agent Garrett from any app. [See the changes and screenshots](docs/release-0.6.8.md).
+**New in 0.6.9** · Press **Super+G** to connect Agent Garrett with a private key. The sign-in window works without page scripts. If Tor drops, hosted requests stay offline. [See the walkthrough](docs/desktop.md#open-agent-garrett) · [Release notes](docs/release-0.6.9.md)
 
 ## How the peers meet
 

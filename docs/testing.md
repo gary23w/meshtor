@@ -6,6 +6,13 @@ See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer test
 
 ## What we tested
 
+### Release 0.6.9 checks
+
+- **Boot media** — We verified the 0.6.8 ISO hash, retained its Debian packages, kernel, Tor gateway and signed Garrett 1.1.79 bundle, then rebuilt the live filesystem and boot media. We compared the release ISO’s file list, kernel, initial RAM disk, boot menu and live filesystem to their inputs. The [release verifier](../tools/garrett_release.py) checked the upstream signature, package contents and separate MeshTor desk.
+- **Desktop** — All 320 automated tests passed on an isolated display. Two diskless 2 GiB guests booted the release ISO to the desktop, one under BIOS and one under UEFI. On the BIOS guest we used **Super+G → Open Garrett → Sign in with Agent Garrett** and switched the production form between light and dark. A separate disposable guest using the final filesystem passed the key editing, local return and empty response checks in [account_vm.py](../tests/account_vm.py).
+- **Tor and sign-in** — In the networked preview the Tor Project check confirmed a Tor exit. The hosted sign-in form opened with page JavaScript disabled. The normal website login, dashboard and dashboard API returned HTTP 403 on the tested exit. We did not sign into a production customer account.
+- **Connection loss** — The preview used the packaged desktop and an isolated onion service with a test subscription and simulated replies. With the network adapter still connected, stopping the guest’s MeshTor service made the next hosted chat turn report it was offline. No chat call reached the test service during the outage. Direct IPv4, IPv6, UDP, DNS and proxy checks failed and the firewall recorded drops. The chat request completed after MeshTor reconnected. No live payment or real model usage was required.
+
 ### Release 0.6.8 checks
 
 We rebuilt the boot media and live filesystem from the 0.6.7 image tree, retaining its Debian packages, kernel and Tor gateway. We compared all 18 changed files under `rootfs` against the compressed filesystem, checked the gateway digest and verified the [two Garrett components](build.md#checking-garrett-before-release) in the finished ISO.
