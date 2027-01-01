@@ -954,10 +954,29 @@ fn lookup_budget(alternate: bool, peers: usize, rounds: u8) -> Duration {
 // Keep the decision in memory. A working second slot is never displaced.
 struct Volunteer {
     task: Option<tokio::task::JoinHandle<()>>,
-    alternate: bool,
+    slot: Option<bool>,
+    switched: bool,
     first_contact: Option<tokio::time::Instant>,
 }
 impl Volunteer {
+    // Prefer the slot whose lookup actually failed first. The other slot
+    // can still be completing a healthy (but slower) rendezvous.
+    fn select_slot(&mut self, alternate: bool, may_switch: bool) -> bool {
+        if let Some(current) = self.slot {
+            if current != alternate {
+                if self.switched || !may_switch {
+                    return false;
+                }
+                if let Some(task) = self.task.take() {
+                    task.abort();
+                }
+                self.switched = true;
+            }
+        }
+        self.slot = Some(alternate);
+        self.task.as_ref().is_none_or(|task| task.is_finished())
+    }
+
     // A late joiner can hear from the other slot while its first slot is
     // still loading. Give that dial a short chance before publishing a
     // competing descriptor. An untrusted hint cannot renew this grace.
@@ -1026,22 +1045,12 @@ async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &
                 result = timeout(budget, hint(client, &name)) => Some(result)
             }
         };
-        tokio::pin!(lookup);
         let publish = |switch: bool| {
             let mut host = role.lock().unwrap();
             if host.waiting_for_link(tokio::time::Instant::now()) {
                 return;
             }
-            if host.alternate != alternate {
-                if !switch || !alternate || n.count() != 0 {
-                    return;
-                }
-                if let Some(task) = host.task.take() {
-                    task.abort();
-                }
-                host.alternate = true;
-            }
-            if host.task.as_ref().is_some_and(|task| !task.is_finished()) {
+            if !host.select_slot(alternate, switch && n.count() == 0) {
                 return;
             }
             let c = client.clone();
@@ -1050,16 +1059,10 @@ async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &
                 let _ = volunteer(&c, seed, epoch, own).await;
             }));
         };
-        // Overlap publication with an unresolved cold lookup. Continue to
-        // consume its result even if another volunteer answers meanwhile.
-        let result = tokio::select! {
-            r=&mut lookup => r,
-            _=sleep(Duration::from_millis(1500 + u64::from(OsRng.next_u32() % 2000))),
-                if !alternate && rounds == 0 && n.count() == 0 => {
-                    if n.count() == 0 {publish(false);}
-                    lookup.await
-                }
-        };
+        // A short speculative timer made simultaneous joiners overwrite
+        // the same still-live slot before its first response arrived.
+        // Both bounded lookups are already running. Wait for a result.
+        let result = lookup.await;
         let Some(result) = result else {
             rounds = 0;
             alone_since = tokio::time::Instant::now();
@@ -1117,7 +1120,8 @@ async fn discover(n: Arc<Network>, label: &str) {
     let first = (OsRng.next_u32() % 2) as usize;
     let role = Mutex::new(Volunteer {
         task: None,
-        alternate: false,
+        slot: None,
+        switched: false,
         first_contact: None,
     });
     tokio::join!(
@@ -1353,7 +1357,8 @@ mod discovery_tests {
         let now = tokio::time::Instant::now();
         let mut role = Volunteer {
             task: None,
-            alternate: false,
+            slot: None,
+            switched: false,
             first_contact: None,
         };
         assert!(!role.waiting_for_link(now));
@@ -1588,6 +1593,24 @@ mod discovery_tests {
         assert!(!renew_slot(9, 9, 9, false));
         assert!(!renew_slot(9, 8, 8, false));
         assert!(!renew_slot(9, 10, 11, false));
+    }
+
+    #[test]
+    fn first_failed_lookup_wins_and_only_one_switch_is_allowed() {
+        for first in [false, true] {
+            let mut role = Volunteer {
+                task: None,
+                slot: None,
+                switched: false,
+                first_contact: None,
+            };
+            assert!(role.select_slot(first, false));
+            assert!(!role.select_slot(!first, false));
+            assert_eq!(role.slot, Some(first));
+            assert!(role.select_slot(!first, true));
+            assert!(!role.select_slot(first, true));
+            assert_eq!(role.slot, Some(!first));
+        }
     }
 
     #[test]

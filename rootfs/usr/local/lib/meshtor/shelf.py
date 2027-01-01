@@ -188,6 +188,11 @@ class Shelf:
                             meta=meta, updated=now, started=now, digest=hashlib.sha256(),
                             received=0, asked=0, paused=False, epoch=0, waiting=False, ahead=1,
                             proof="", last_get=None)
+        # One additional ordinary request can travel while the first reply
+        # is crossing Tor. It spends the original publisher budget. Faster
+        # replenishment still requires a receipt from the same file.
+        if self.schedule and meta["flow"] and meta["size"] > SPAN:
+            self.pending["ahead"] = 2
         self._more()
 
     def _more(self):
@@ -197,7 +202,8 @@ class Shelf:
             return
         now = time.monotonic()
         flow = self.schedule and p["meta"]["flow"]
-        interval = FLOW_INTERVAL if flow and p["proof"] else INTERVAL
+        opening = p["ahead"] == 2 and p["asked"] == SPAN and not p["received"]
+        interval = FLOW_INTERVAL if flow and (p["proof"] or opening) else INTERVAL
         wait = p["last_get"] + interval - now if p["last_get"] is not None else 0
         if self.schedule and wait > 0:
             epoch = p["epoch"]
@@ -270,7 +276,11 @@ class Shelf:
             self.rate[peer] = due + INTERVAL
             if not flow:
                 return None
-            stream = self.streams[peer] = dict(id=fid, receipts=[], due=now - (MAX_AHEAD - 1) * FLOW_INTERVAL)
+            opening = (not proof and start == SPAN and stream and stream["id"] == fid
+                       and stream["next"] == start and now < stream["expires"])
+            if not opening:
+                stream = self.streams[peer] = dict(id=fid, receipts=[],
+                                                 due=now - (MAX_AHEAD - 1) * FLOW_INTERVAL)
         ticket = secrets.token_hex(12)
         stream["receipts"] = stream["receipts"][-(MAX_AHEAD - 1):] + [ticket]
         stream["next"] = start + SPAN

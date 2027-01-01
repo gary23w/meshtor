@@ -97,6 +97,29 @@ class FileTests(unittest.TestCase):
             self.b.receive("alice", self.a.local[fid][2])
             self.assertEqual(self.replies.pop()[1], dict(t="get", id=fid, offset=SPAN, flow=""))
 
+    def test_second_request_can_cross_first_reply_with_no_early_fast_credit(self):
+        self.src.write_bytes(bytes(SPAN * 6))
+        callbacks = []
+        self.a.schedule = self.b.schedule = lambda ms, fn: callbacks.append(fn)
+        with patch("shelf.time.monotonic", return_value=10) as clock:
+            fid = self.offer()
+            clock.return_value += FLOW_INTERVAL + .001
+            callbacks.pop()()
+            self.assertFalse(callbacks)
+            self.assertEqual([request["offset"] for _, request in self.replies], [0, SPAN])
+            for _, request in self.replies:
+                self.assertEqual(request["flow"], "")
+                self.a.receive("bob", request)
+            self.assertEqual(len(self.wire), 8)
+            self.replies.clear()
+            clock.return_value += .5
+            self.b.receive("alice", self.wire[0][1])
+            req = self.replies.pop()[1]
+            self.assertEqual(req["offset"], 2 * SPAN)
+            self.assertIn(req["flow"], self.a.streams["bob"]["receipts"])
+            self.a.receive("bob", req)
+            self.assertEqual(len(self.wire), 12)
+
     def test_receipts_cannot_raise_the_replay_or_cross_peer_budget(self):
         self.a.schedule = lambda delay, fn: None
         with patch("shelf.time.monotonic", return_value=10):
