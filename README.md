@@ -8,7 +8,7 @@ MeshTor OS is brought to you by the [Fuck Data Brokers community](https://agent.
 
 **Browse, chat and host your own Internet over Tor.** Boot MeshTor OS from a USB drive and connect to Wi-Fi or Ethernet. The default **Global** mode routes web traffic, mail, public DNS lookups and peer-to-peer connections through Tor. The [firewall](docs/privacy.md#what-keeps-ordinary-apps-offline) blocks desktop apps from connecting directly to the Internet, even if Tor drops.
 
-Global finds peers automatically and [uses connection quality](docs/privacy.md#how-global-chooses-a-connection) to choose relays and page providers. You can browse as soon as **TOR READY** appears, even with zero peers. No MeshTor account, subscription or router setup required.
+Global finds peers automatically and [uses connection quality](docs/privacy.md#how-global-chooses-a-connection) to choose relays and page providers. You can browse as soon as **TOR READY** appears, even with zero peers. No MeshTor account, subscription or router setup required. [See the seven-client test on the public mesh](#live-test-on-the-public-mesh).
 
 **[Download MeshTor OS 0.7.0 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.7.0/meshtor-os-0.7.0-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.7.0) · [Demos and designs](docs/demos.md)
 
@@ -44,7 +44,7 @@ Boot the ISO for [themed desktops and apps](docs/demos.md#desktop-and-apps), [Me
 
 **Peer to peer over Tor.** A volunteer introduces two computers and steps out of the conversation. Both computers make outbound connections that [meet inside Tor](https://community.torproject.org/onion-services/overview/). They exchange no home IP addresses and need no open inbound port. MeshTor adds a [Noise handshake](docs/privacy.md#peer-to-peer) and fresh encryption keys for each link.
 
-**How Global picks a route.** Your computer measures how quickly neighbors reply and how much data is waiting to go out. It favors responsive peers when forwarding public posts and signed listings. In a [three-peer test over live Tor](docs/testing.md#live-tor-checks-on-070), a signed post traveled from A through B to C. The reply came back through B, and C discovered A’s listed Internet the same way.
+**How Global picks a route.** Your computer measures how quickly neighbors reply and how much data is waiting to go out. It favors responsive peers when forwarding public posts and signed listings. A reply can take a different route through a neighbor that already knows the thread.
 
 **If a connection slows down.** Global keeps the parts of a page it has verified and can [ask another peer for the rest](docs/global-pages.md#how-global-switches-providers) when that peer offers the same signed copy. For an ordinary HTTPS site, Web can [try another Tor circuit on the next connection](docs/privacy.md#how-global-handles-a-slow-website). Existing connections stay on their original circuit. MeshTor peers never serve as your web exit.
 
@@ -53,6 +53,24 @@ Boot the ISO for [themed desktops and apps](docs/demos.md#desktop-and-apps), [Me
 $$L \leq \frac{n\,\min(8,n-1)}{2}.$$
 
 At 1,000 computers that’s at most **4,000 links** across the mesh, compared with 499,500 for every pair. This bounds the number of peer connections per device. Delivery still depends on which peers are online and willing to relay.
+
+## Live test on the public mesh
+
+On January 1, 2027, seven clients running the **MeshTor OS 0.7.0** network service joined public Global over Tor without manual peer addresses. The median time to find another test client was **23.17 seconds**. By the end, the clients had formed **15 direct links**.
+
+**B and E had no direct link.** E received B’s post once, and B saw E’s reply in the same thread. E also discovered B’s Internet, joined with a separate passphrase and verified the owner’s signed page and a later update. G joined about five minutes after the first client and exchanged messages with A through F before connecting to A directly.
+
+| Delivered item | Path | Time from first send |
+| --- | --- | ---: |
+| Chat post | B → A → F → E | 0.958 s |
+| Reply | E → A → B | 0.617 s |
+| Signed Internet listing | B → D → E | 0.669 s |
+| G’s first post | G → F → A | 0.580 s |
+| Reply to G | A → F → G | 0.504 s |
+
+**Connection quality.** We counted 15 decisions where a sender forwarding a new post or listing had at least two neighbors to choose from and a cost for each. Global ranked the lowest-cost neighbor first **15 times out of 15**. When we delayed the preferred page provider, MeshTor switched after **1.614 seconds** and verified all **22,320 bytes** in **2.132 seconds**, including the wait.
+
+The clients used separate Tor connections and temporary identities on one Ubuntu host under WSL. Discovery was public, and we limited test messages to our clients. These timings describe one run. [See the measurements and test limits](docs/testing.md#public-global-test).
 
 ## Your Internet, your keys
 

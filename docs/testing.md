@@ -14,9 +14,33 @@ See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer test
 - The build started from the verified 0.6.9 image, with its kernel, installer and boot files. We compiled the Rust executables and Storm, regenerated desktop assets and reinstalled the verified Garrett package. The Debian package status file matched the verified 0.6.5 image byte for byte. We restored its missing package records before installing the 14 additional packages for Luanti. The 845-package image passed `dpkg --audit`. This check did not exercise a disk installation or a paid AI request.
 - The [publisher](../tools/publish_iso.py) checks the tagged runtime files against the actual ISO before it can release a draft.
 
+#### Public Global test
+
+On January 1, 2027, we [verified the 0.7.0 ISO](installation.md#verify-the-download) and ran seven copies of its network service on one Ubuntu host under WSL. Each used a separate Tor client and temporary identity. All joined the public Global network (`official-v1`) with no manual peer addresses or forced connections. Client A also passed the Tor Project’s HTTPS connection check.
+
+**Discovery.** We timed each client from launch until it found another test client. The median was **23.17 seconds**. At the end we counted 15 links between test clients, each measured in both directions. All seven also saw the same outside session. We excluded it from the table.
+
+| Client | First test peer | Direct test neighbors at the end |
+| --- | ---: | --- |
+| A | 45.66 s | B, C, D, E, F, G |
+| B | 23.58 s | A, C, D |
+| C | 13.67 s | A, B, D, F |
+| D | 23.17 s | A, B, C, E, G |
+| E | 31.75 s | A, D, F, G |
+| F | 21.92 s | A, C, E, G |
+| G | 20.66 s | A, D, E, F |
+
+**Delivery.** For the [five recorded paths](../README.md#live-test-on-the-public-mesh), we confirmed each hop and timed delivery from the first relay send to receipt in Chat or acceptance of the listing. The first post and both replies used the signed public relay interface. G joined about five minutes after A and sent its post through the desktop Chat socket while F was its only neighbor. The endpoints received one copy of each message. B and E had no direct Global link. E used the listing and a separate passphrase to join B’s Internet, then verified the signed page and an update over a private connection. The listing time excludes that join and download.
+
+**Neighbor selection.** We counted decisions with at least two eligible neighbors and a cost for every candidate. Global ranked the lowest estimated local cost first for 15 of 15 new post and listing decisions. B picked A at 481 ms for the post. When A’s cost rose to 554 ms, B picked D at 520 ms for the listing. Replies can follow known thread routes and ranked the lowest cost first in 5 of 11 decisions. These scores reflect recent reply times and queued traffic. They cannot predict the fastest path across the whole mesh.
+
+**Provider switch.** A ranked C (516 ms) ahead of B (636 ms) and D (667 ms). We held back C’s response. A switched to B after **1.614 seconds** and verified the full **22,320-byte** page in **2.132 seconds** including the delay.
+
+**Scope.** The test blocked sends to nonparticipants after ranking, including one first choice for a new post or listing. All confirmed deliveries were between our clients. This single run measures neither the size of the network nor typical performance across different locations.
+
 #### Live Tor checks on 0.7.0
 
-We checked the [release ISO checksum](installation.md#verify-the-download) and extracted its network service. These tests ran that service under Linux in WSL with temporary identities and separate, randomly named discovery groups. They used live Tor without joining the public Global group.
+For these separate tests, we checked the [release ISO checksum](installation.md#verify-the-download) and extracted its network service. We ran it under Linux in WSL with temporary identities and separate, randomly named discovery groups. These tests used live Tor without joining the public Global group.
 
 - **Browsing with zero peers.** The [Web gateway test](../tests/live_global_web.py) delayed the first TLS exchange. Both HTTPS requests passed the Tor Project’s exit check. The first connection finished on its original circuit. The second used a different exit and completed in 0.728 seconds. Disabling web access closed the route.
 - **Discovery and chat.** The [peer test](../tests/live_peers.py) resolved a public name through the gateway over UDP and TCP, then fetched an HTTPS page through both proxies. Two peers discovered each other and exchanged test messages in both directions. After one disconnected, the other removed it and connected to a fresh third peer automatically.
