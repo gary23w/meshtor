@@ -1,12 +1,14 @@
 # Make an Internet of your own
 
-[All guides](README.md) · [Print basics](studio.md) · [Internets](networks.md)
+[All guides](README.md) · [Workshop gallery](demos.md#ferry-club) · [Print basics](studio.md) · [Internets](networks.md)
 
 Open **Web → Internets → Studio**. Changes in the offline HTML examples last until you reload. In a live OS session they last until shutdown. Studio works before a peer arrives.
 
 ## Take the last ferry
 
-Open `out/meshtor-workshop.html` after running `python3 tools/wireframe.py`. Ferry Club is a fictional print room with three artists, a host and a challenge. All the messages and connection indicators in the example are simulated.
+[Download the demos](demos/meshtor-demos-0.7.0.zip?raw=1), extract the ZIP and open **index.html → Ferry Club**. From a source checkout, run `python3 tools/wireframe.py` and open `out/meshtor-workshop.html`. Ferry Club is a fictional print room with three artists, a host and a challenge. All the messages and connection indicators in the example are simulated.
+
+[![Ferry Club showing the host, the Night passage challenge and three prints](demos/ferry-club.png)](demos/ferry-club.png)
 
 1. Choose **Try challenge**, then **Back to design**. Pick Midnight paper, change the illustration or ink and select **Check stamp**.
 2. **Keep stamp** puts Night passage in **Collection**. Pin it beside Studio or choose it as an emblem in native Chat. The stamp is yours even if the club changes next month.
@@ -27,6 +29,10 @@ Open **Draw a banner** or **Draw an emblem**. Draw with four inks, or edit a sta
 
 ## Profiles and conversations
 
+| [Draw a portrait](demos/profiles.png) | [Style the room](demos/room.png) |
+| --- | --- |
+| ![Editing a sample profile in Studio](demos/profiles.png) | ![Last train and a custom portrait in Chat](demos/chat.png) |
+
 **Studio → Profiles** keeps up to eight local profiles. Pick a pen name, draw a portrait, choose a print and write a status or short introduction. Save a profile to use it in Chat. Only an owner can publish a host card.
 
 Open a conversation in native **Chat** and choose **Style** or press **Ctrl+Shift+S**. Use a saved print and a portrait or collected club stamp as a room emblem. Hide times or highlight your own name. **Reset room** returns to the Chat print. Chat remembers up to 32 conversation styles until it closes. It keeps these choices in memory.
@@ -40,6 +46,10 @@ Keep up to 24 named designs in **Collection**. Use a design to reopen it in Stud
 With at least one saved design, Mail’s composer has a stationery selector beside the sender. It changes how this draft looks on your screen. **Insert code** adds the selected print code at the cursor as ordinary visible text. The recipient can paste it in Studio. Changing stationery leaves the subject, body, recipient and account alone.
 
 ## Desktop and Start
+
+| [Preview shortcuts and wallpaper](demos/desktop.png) | [See the result on a desktop](demos/glasshouse-home.png) |
+| --- | --- |
+| ![Night train in the desktop editor](demos/desktop.png) | ![A Glasshouse desktop with the taskbar at the top](demos/glasshouse-home.png) |
 
 In **Studio → Desktop**, choose a saved print or your current design. Arrange up to seven taskbar shortcuts, move the bar, switch clock format, align window titles and order Home’s six numbered shortcuts. Keys 1 through 6 follow the displayed order. Start and logout stay available. Offline boot substitutes Notes and Network for Chat and Friends in Home and omits Chat from the bar.
 

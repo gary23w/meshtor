@@ -1,5 +1,10 @@
 # Testing graphics and input
 
+| [Rain](demos/rain.png) | [Meridian](demos/meridian.png) | [Meridian Storm](#meridian-storm) |
+| --- | --- | --- |
+| ![Green glyphs falling in Rain](demos/rain.png) | ![Sunset chase in Meridian](demos/meridian.png) | ![Night flight through a storm](demos/storm.png) |
+| `rain` | `rain --meridian` | `rain --storm` |
+
 Open **Settings → Rain benchmark** or press **Ctrl+K** in Home, type **rain** and press Enter. The benchmark also runs from a terminal with `rain`. It starts only on request, needs no network or sign-in and writes no results to disk. Press Esc to close it.
 
 Use the size you normally work at. After the first run, resize the window if needed, choose **Run again** and leave it visible. On a second run open Terminal with **Ctrl+Alt+T** and type while watching the rain. Also try switching launcher pages, dragging a window and scrolling in Web. If the animation catches or keys appear late, investigate that configuration even when the test passes.
@@ -36,6 +41,8 @@ Choose 120 FPS for normal runs or 200 FPS for a stress test. The size and worklo
 These are local engineering goals. The 99th percentile shows the time that 99% of frames met or beat. A single long freeze can fail a run with a high average. A result over 100 FPS on a 60 Hz monitor measures rendering throughput. The panel can still show only 60 distinct refreshes each second.
 
 ## Meridian Storm
+
+[![A glider racing through reflections in the wet streets of Meridian Storm](demos/storm.png)](demos/storm.png)
 
 Search Home for **Meridian Storm benchmark** or open it under **Settings → System**. The first run lasts 30 seconds after warmup. For a repeatable one-minute run from a graphical terminal, use `rain --storm --once --minute --timings --target 120 --scale 100`. Press Esc to stop. Nothing runs in the background when the benchmark is closed.
 

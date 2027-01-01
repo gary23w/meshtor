@@ -8,13 +8,29 @@ MeshTor OS is brought to you by the [Fuck Data Brokers community](https://agent.
 
 **Boot a USB drive and host your own Internet.** MeshTor OS is a Linux desktop that connects people peer to peer over Tor. Open **Web → Create Internet**, name your network and send a friend an invitation. They can open your signed front page, read a sensor at `garden.mesh` or get files from you. You need no MeshTor account, rented server, public domain or router setup.
 
-**[Download MeshTor OS 0.7.0 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.7.0/meshtor-os-0.7.0-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.7.0) · [Tour the desktop](docs/desktop.md)
+**[Download MeshTor OS 0.7.0 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.7.0/meshtor-os-0.7.0-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.7.0) · [Demos and designs](docs/demos.md)
 
 [![Loom’s Start panel with Garrett, quick launch and network status in a live MeshTor OS VM](docs/loom-start.png)](docs/desktop.md)
 
-**New in 0.7.0** · Open **Web** for the restored globe and Hacker News shortcut. Create a print in [Studio](docs/studio.md), try [Private startup](docs/installation.md#first-boot), or play [Meridian Rush, Vesper Patrol and Luanti](docs/arcade.md). Log out beside the clock.
+**New in 0.7.0** · Open **Web** for the restored globe and Hacker News shortcut. Try [Private startup](docs/installation.md#first-boot) or [tour the desktop](docs/desktop.md). Each window has its own name and icon. Click **⇥** beside the clock to log out.
 
 Press **Super+G** to connect Agent Garrett with a private key. The sign-in window works without page scripts. If Tor drops, hosted requests stay offline. [See the walkthrough](docs/desktop.md#open-agent-garrett) · [Release notes](docs/release-0.7.0.md)
+
+## Try the demos
+
+**[Download four offline demos and the design kit (ZIP)](docs/demos/meshtor-demos-0.7.0.zip?raw=1)** · [Browse the gallery](docs/demos.md)
+
+Extract the ZIP and open **`index.html`** in a browser. Make a postcard in **Studio**, trade prints at **Ferry Club**, switch **Design stacks** or explore **Internets**. The demos use sample data and reset on reload.
+
+| [Breakwater](docs/demos/breakwater.png) | [Last train](docs/demos/last-train.png) | [Glasshouse](docs/demos/glasshouse.png) |
+| --- | --- | --- |
+| [![Lighthouse and red sail on Salt paper](docs/demos/breakwater.png)](docs/demos/breakwater.png) | [![Night train crossing a viaduct](docs/demos/last-train.png)](docs/demos/last-train.png) | [![Greenhouse on Moss paper](docs/demos/glasshouse.png)](docs/demos/glasshouse.png) |
+
+| [Make a club front page](docs/workshop.md) | [Run Meridian Storm](docs/graphics.md#meridian-storm) |
+| --- | --- |
+| [![Ferry Club with a hand-drawn flag, a print challenge and a gallery](docs/demos/ferry-club.png)](docs/workshop.md) | [![Meridian Storm in the rain above a neon city](docs/demos/storm.png)](docs/graphics.md#meridian-storm) |
+
+Boot the ISO for [themed desktops and apps](docs/demos.md#desktop-and-apps), [Meridian Rush, Vesper Patrol and Highlands](docs/arcade.md), or the [three graphics tests](docs/demos.md#games-and-graphics).
 
 ## How the peers meet
 

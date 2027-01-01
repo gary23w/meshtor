@@ -1,5 +1,13 @@
 # Build your own MeshTor OS
 
+**[Download the offline design kit](demos/meshtor-demos-0.7.0.zip?raw=1)** · [See the demos](demos.md#design-stacks)
+
+Extract the ZIP and open **index.html → Design stacks** to try both examples. The included `design-kit` folder contains editable profiles and tools to rebuild the browser previews. The full repository includes the system build scripts and example hooks.
+
+| [Harbour Post](../profiles/harbour) | [Late edition](../profiles/press) |
+| --- | --- |
+| ![Gazette layout with the ferry illustration](demos/harbour-post.png) | ![Monochrome reading list](demos/late-edition.png) |
+
 Copy [Harbour Post](../profiles/harbour) to start with a complete example. It changes Web, Chat, Mail, Games & Tools, and the desktop. A hand-drawn pennant and ferry go on the front page. The profile also adds `harbour-log`, a terminal command that prints available memory.
 
 ## Build an image

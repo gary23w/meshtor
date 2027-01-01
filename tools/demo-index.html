@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>MeshTor OS · Demos and designs</title>
+<style>
+  :root { --paper:#faf5e7; --ink:#142e38; --rust:#a5341a; --rule:#a9afa6 }
+  * { box-sizing:border-box }
+  body { margin:0 auto; padding:clamp(18px,2vw,30px) clamp(18px,4vw,56px); max-width:1160px;
+         color:var(--ink); background:var(--paper); font:16px/1.5 system-ui,sans-serif }
+  header,footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px }
+  header { border-block:3px solid var(--ink); padding:9px 0; text-transform:uppercase;
+           font:bold 14px/1.3 ui-monospace,monospace; letter-spacing:.08em }
+  header span { display:flex; align-items:center; gap:12px }
+  header span:before { content:""; width:14px; height:14px; border-radius:50%; background:var(--rust) }
+  h1 { margin:24px 0 8px; font:bold clamp(36px,6vw,72px)/1.07 Georgia,serif; letter-spacing:-.045em }
+  p { margin:0 0 22px }
+  a { color:inherit; text-underline-offset:.2em }
+  a:focus-visible { outline:3px solid var(--rust); outline-offset:3px }
+  nav { display:grid; grid-template-columns:1fr 1fr; column-gap:32px }
+  nav a { border-top:1px solid var(--ink); text-decoration:none; padding:15px 0;
+          display:grid; grid-template-columns:auto 1fr auto; column-gap:16px; align-items:baseline; align-content:start }
+  nav a:hover b, nav a:focus-visible b { text-decoration:underline; color:var(--rust) }
+  nav small,nav a:after { font:bold 16px ui-monospace,monospace; color:var(--rust) }
+  nav a:after { content:"→"; font-size:24px; grid-column:3; grid-row:1 }
+  nav b { font:bold 27px/1.2 Georgia,serif }
+  nav span { grid-column:2; margin-top:4px; font-size:15px }
+  h2 { font:bold 21px Georgia,serif; margin:16px 0 10px }
+  .prints { display:grid; grid-template-columns:repeat(3,1fr); gap:12px }
+  .prints img { display:block; width:100%; border:1px solid #132d3955 }
+  .prints a:hover { outline:2px solid var(--rust) }
+  footer { margin-top:22px; padding-top:12px; border-top:3px double var(--ink); font-size:14px }
+  footer a { font-weight:bold; color:var(--rust) }
+  @media(max-width:680px) {
+    nav,.prints { grid-template-columns:1fr }
+    nav a { column-gap:10px }
+    .prints { max-width:410px }
+    header { font-size:12px }
+  }
+</style>
+</head>
+<body>
+<header><span>MeshTor OS · @VERSION@</span>Offline demos</header>
+<main>
+  <h1>Demos and designs</h1>
+  <p>Try a design with sample data. Each demo opens locally and resets when you reload it.</p>
+  <nav aria-label="Open a demo">
+    <a href="meshtor-studio.html"><small>01</small><b>Studio</b>
+      <span>Pick a print and change the ink. Open Exchange to make a postcard.</span></a>
+    <a href="meshtor-workshop.html"><small>02</small><b>Ferry Club</b>
+      <span>Earn the Night passage stamp, then switch to the owner’s view and edit the club.</span></a>
+    <a href="meshtor-designs.html"><small>03</small><b>Design stacks</b>
+      <span>Compare Harbour Post and Late edition. Close settings to see the front page.</span></a>
+    <a href="meshtor-wireframe.html"><small>04</small><b>Internets</b>
+      <span>Visit Orchard, open the garden page and try the different network modes.</span></a>
+  </nav>
+  <h2>Open a postcard</h2>
+  <div class="prints">
+    <a href="postcards/breakwater.png"><img src="postcards/breakwater.png" alt="Breakwater on Salt paper"></a>
+    <a href="postcards/last-train.png"><img src="postcards/last-train.png" alt="Last train on Midnight paper"></a>
+    <a href="postcards/glasshouse.png"><img src="postcards/glasshouse.png" alt="Glasshouse on Moss paper"></a>
+  </div>
+</main>
+<footer>
+  <span>All peers, messages and connections are simulated. Use sample information only.</span>
+  <a href="design-kit/README.txt">Edit the designs →</a>
+</footer>
+</body>
+</html>

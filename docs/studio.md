@@ -1,12 +1,16 @@
 # Studio
 
-[All guides](README.md) · [Using Internets](networks.md) · [Mail](desktop.md#mail) · [Clubs and desktop](workshop.md)
+[All guides](README.md) · [Print gallery and codes](demos.md#studio) · [Using Internets](networks.md) · [Mail](desktop.md#mail) · [Clubs and desktop](workshop.md)
 
 Open **Web → Internets → Studio**. You can design a print before Tor connects, without joining a network or signing into a mailbox.
 
 ![The Studio design editor in the live desktop](studio.png)
 
 ## Make a print
+
+| [Breakwater](demos/breakwater.png) | [Last train](demos/last-train.png) | [Glasshouse](demos/glasshouse.png) |
+| --- | --- | --- |
+| ![Lighthouse on Salt paper](demos/breakwater.png) | ![Train on Midnight paper](demos/last-train.png) | ![Greenhouse on Moss paper](demos/glasshouse.png) |
 
 Start with **Breakwater**, **Last train** or **Glasshouse**. Change the paper and ink, switch illustrations or use type alone. Pick a typeface, text size and spacing. For Internets, choose columns or a reading list. The preview changes while you work. Close the window to discard the draft.
 
@@ -47,6 +51,8 @@ Visitors choose **Preview owner’s print**, then **Apply print** to use it. Ear
 
 ## Try the offline preview
 
-Run `python3 tools/wireframe.py` from the repository root. Open `out/meshtor-studio.html` in a browser. The demo starts in Studio and uses sample data. To see both sides of an exchange, select Orchard in **My Internets**, publish a print, then choose **View as visitor**. Reloading clears the demo. It cannot change your actual apps, contact peers or send mail.
+[Download the demos](demos/meshtor-demos-0.7.0.zip?raw=1), extract the ZIP and open **index.html → Studio**. From a source checkout, run `python3 tools/wireframe.py` and open `out/meshtor-studio.html` instead.
+
+To see both sides of an exchange, close Studio, select Orchard in **My Internets**, publish a print, then choose **View as visitor**. Reloading clears the demo. It cannot change your actual apps, contact peers or send mail.
 
 The installed app choices and stamp book use `~/.config/meshtor/studio.json`. Local Internet overrides follow the existing Internet profile storage rules. Live sessions lose these changes at shutdown. The [workshop guide](workshop.md) covers local collections, desktop controls, signed club pages and optional Global print sharing.

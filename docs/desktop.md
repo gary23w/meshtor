@@ -1,12 +1,14 @@
 # Desktop, browser and apps
 
-[All guides](README.md) · [Download MeshTor OS](../README.md)
+[All guides](README.md) · [Desktop designs](demos.md#desktop-and-apps) · [Download MeshTor OS](../README.md)
 
 ## Tour Loom
 
 Click the MeshTor hat at the far left of the taskbar or press **Super+Space**. Start opens above the button. The first action opens **Agent Garrett**. Press **Super+G** to go straight there from another app. Click the hat again, press **Esc**, click outside or launch an app to close Start.
 
 The **Log out** button beside the clock asks for confirmation. Hold **Super** and tap **F9** twice to end the desktop immediately. Save first. At the live console, sign back in as `user` with the temporary password you chose at startup.
+
+[![Loom taskbar with individual app icons and Log out beside the clock](demos/taskbar.png)](demos.md#window-names-and-icons)
 
 Open [Studio](studio.md) to change the desktop or design a front page. Choose [Games](arcade.md) for Meridian Rush, Vesper Patrol and Luanti.
 

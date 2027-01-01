@@ -1,8 +1,12 @@
 # Offline 3D games and the flight benchmark
 
+[Demos and designs](demos.md#games-and-graphics) · [Graphics tests](graphics.md) · [Start a live session](installation.md#first-boot)
+
 ![Games on the 0.7.0 live desktop](arcade.png)
 
 ## Luanti and Minetest Game
+
+[![The first walk through the forest in a new Highlands world](demos/highlands.png)](demos/highlands.png)
 
 Open **Games → Luanti · Minetest** or search for **Luanti** in Start. The first launch creates a single-player creative world named Highlands. Terrain generates as you move. Use WASD to walk, the mouse to look, Space to jump, I for inventory, left-click to dig and right-click to place a block. F5 shows the game's own performance overlay. Esc pauses the game.
 
@@ -10,9 +14,9 @@ The launcher uses a dedicated configuration and world under `~/.local/share/mesh
 
 The hardware profile starts with a 112-block view range, FXAA and shadows. Software rendering starts at 60 blocks with shadows and FXAA disabled. Both profiles limit terrain and mesh workers and reduce the frame cap while unfocused. A 120 FPS cap is a ceiling. World generation, lighting, resolution and the graphics driver all affect the actual rate.
 
-| Meridian Rush | Vesper Patrol |
+| [Meridian Rush](meridian-rush.png) | [Vesper Patrol](vesper-patrol.png) |
 | --- | --- |
-| ![Meridian Rush course](meridian-rush.png) | ![Vesper Patrol mission](vesper-patrol.png) |
+| ![A gold ring in the first sector](demos/rush.png) | ![Intercepting a wave of drones](demos/patrol.png) |
 
 ## Flight controls
 

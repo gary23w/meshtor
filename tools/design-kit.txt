@@ -1,0 +1,46 @@
+MeshTor OS design kit
+=====================
+
+Open index.html one folder up to try the demos. They work offline. You only
+need Python to change the examples or build a fresh preview.
+
+Make a new design
+-----------------
+
+1. Copy profiles/harbour to profiles/my-club. Edit the name in design.json.
+   Each .art file is a pixel drawing. Use a dot for empty space and the
+   digits 1, 2 and 3 for the three inks. Keep each row the same length.
+
+2. Open meshtor-studio.html one folder up. Choose an illustration, change
+   the paper or ink, then select Exchange and copy the print code. Replace
+   the web code under looks in your design.json with the new print code.
+
+3. From this design-kit folder, run these commands with Python 3.10 or
+   later. On Windows you can replace python3 with py -3.
+
+   python3 -IB tools/build_stack.py profiles/my-club profiles/press --out designs.json
+   python3 -B -X utf8 tools/wireframe.py --designs designs.json
+
+4. Open out/meshtor-designs.html in a browser. Close Personal settings to
+   see your new front page. Reopen settings and switch to Late edition
+   to compare the two. Repeat step 3 after editing the source.
+
+Run python3 -B -X utf8 tools/wireframe.py to rebuild all four previews with
+the two original stacks. The HTML files in the top folder stay unchanged.
+
+Optional pixel generator
+-------------------------
+
+The Proof sheet example uses a small Lua program to draw a stamp. Review
+profiles/generator/proof.lua first. With Lua 5.4 available as lua5.4,
+run as a regular user and use only trusted scripts.
+
+   python3 -IB tools/build_stack.py profiles/generator --lua --out proof.json
+   python3 -B -X utf8 tools/wireframe.py --designs proof.json
+
+The kit contains the design files and the preview tools. For system images,
+package installation and build hooks, use the full repository and the guide
+at https://github.com/gary23w/meshtor/blob/v0.7.0/docs/designs.md
+
+See LICENSE for the project license. The font licenses are in
+rootfs/usr/local/share/fonts/meshtor and in each standalone preview.
