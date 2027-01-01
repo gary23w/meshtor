@@ -6,7 +6,27 @@ See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer test
 
 ## What we tested
 
-### Peer protection in the current source
+### Standard and TFC on link v6
+
+The current source starts in Standard. Run `python3 tests/tfc_pair.py out/bin/live out/bin/meshtor` to check record counts on loopback, a mixed link, two-sided cover, mutually approved fast transfers and switching back without reconnecting. Run `python3 tests/peer_modes.py --live-tor out/bin/live` to repeat private chat and transfers over Tor. This second test discards a data block at the receiving application once and verifies the resulting file and subsequent chat.
+
+The file tests also exercise a returning peer, changed offers and source edits, storage beyond the old 16 MiB limit, cancellation, retries, destination races and malformed blocks. The [mode guide](tfc.md) explains the difference between fixed outgoing cover and a report of incoming cover.
+
+Two temporary Linux services on one machine used a private room and the same random files throughout each run. The development binaries used link v6. Times start at the file request and end at verified save. Each column is a single run on its own connection. Changing modes kept the room open. Group chat passed in both directions in Standard, mixed, steady TFC and restored Standard.
+
+| Verified private file | Loopback | Live Tor |
+| --- | ---: | ---: |
+| Standard, 96 KiB | 0.110 s | 1.091 s |
+| Steady TFC, 96 KiB | 16.644 s | 17.184 s |
+| Standard restored, 96 KiB | 0.099 s | 0.977 s |
+| Standard, 1 MiB | 2.271 s | 6.061 s |
+| Standard, 1 MiB with one discarded block | 17.493 s | 21.820 s |
+
+The separate loopback record counter saw no Standard idle records in a 1.2-second interval. With only one sender using TFC, it saw 15 records from that sender and none from the other. Both peers using steady cover together sent about 12.45 kB/s. Idle Standard still has heartbeats, peer maintenance, discovery and Tor traffic.
+
+For a separate idle comparison, each Global service had one stable link. Over 40.10 seconds the two Standard clients received and acknowledged a combined 467,956 and 270,616 TCP payload bytes respectively across their external sockets. The earlier v5 steady samples were 624,600 and 756,364 bytes over 40.08 seconds. Socket sets stayed unchanged. The mean rate was about 47% lower in the Standard sample. These brief samples include Tor maintenance and exclude packet headers, retransmission costs and other processes. They cannot predict long-term bandwidth, performance on other networks or web download speed.
+
+### Earlier mandatory cover measurements on link v5
 
 These checks used development builds and isolated discovery labels. The published 0.7.1 image has its original optional profiles.
 
@@ -20,7 +40,7 @@ These checks used development builds and isolated discovery labels. The publishe
 
 The comparison used two native Linux debug builds on the same host over loopback. Timing started with a file request after the offer appeared and ended when the verified file was saved. The files each contained 96 KiB in four blocks. One was a repeated log line and the other contained random bytes. These are single local trials. The fast-minute timer and both peers' approval preceded the fast trial.
 
-| Test | Earlier mandatory build `cfd40dc` | Current steady | Mutually approved fast minute |
+| Test | Earlier mandatory build `cfd40dc` | Steady v5 | Mutually approved fast minute |
 | --- | ---: | ---: | ---: |
 | Scheduled four-link cover per hour, both directions | 717.12 MB | 179.28 MB | One minute only |
 | One idle loopback link, measured in both directions | 48.8 kB/s | 12.45 kB/s | Up to 996 kB/s by design |

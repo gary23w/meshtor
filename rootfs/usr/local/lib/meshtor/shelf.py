@@ -6,13 +6,20 @@ from pathlib import Path
 import re
 import secrets
 import stat
+import tempfile
 import time
 import unicodedata
 import zlib
 
-LIMIT = 16 * 1024 * 1024
+MEMORY = 16 * 1024 * 1024
+LIMIT = 1024 * 1024 * 1024
 CHUNK = 24 * 1024
 WINDOW = 4
+SPAN = WINDOW * CHUNK
+# Leave space for text, acknowledgements and heartbeats in the 24-entry
+# writer queue and the room's 128-frame / 5 s receive allowance.
+INTERVAL = .22
+RETRY = 15
 ALL = "*"
 
 
@@ -47,6 +54,21 @@ def decode_block(body, size):
     return raw
 
 
+class FileSource:
+    """One pinned read-only descriptor and one digest per request window."""
+
+    def __init__(self, file, size):
+        self.file = file
+        self.size = size
+        self.hashes = []
+
+    def window(self, start):
+        data = os.pread(self.file.fileno(), min(SPAN, self.size - start), start)
+        if hashlib.sha256(data).digest() != self.hashes[start // SPAN]:
+            raise ValueError("The shared file changed.")
+        return data
+
+
 class Shelf:
     """Requests name only an opaque ID. Paths never come from the network."""
 
@@ -60,29 +82,64 @@ class Shelf:
         self.rate = {}
 
     def publish(self, path, audience):
+        steps = self.publish_steps(path, audience)
+        while True:
+            try:
+                next(steps)
+            except StopIteration as result:
+                return result.value
+
+    def publish_steps(self, path, audience):
+        """Yield between reads so the desktop can keep handling chat."""
         path = Path(path)
         if not safe_name(path.name):
             raise ValueError("Use a short, visible file name without special characters.")
         if len(self.local) >= 12:
             raise ValueError("Unshare a file first. The maximum is 12.")
-        remaining = LIMIT - sum(len(v[1]) for v in self.local.values())
+        remaining = MEMORY - sum(len(v[1]) for v in self.local.values() if isinstance(v[1], bytes))
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, "rb") as f:
+        f = os.fdopen(fd, "rb")
+        try:
             st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode) or not 0 < st.st_size <= remaining:
-                raise ValueError("Share ordinary, nonempty files up to 16 MiB in total.")
-            data = f.read(remaining + 1)
-            if len(data) != st.st_size:
+            size = st.st_size
+            if not stat.S_ISREG(st.st_mode) or not 0 < size <= LIMIT:
+                raise ValueError("Share ordinary, nonempty files up to 1 GiB each.")
+            digest = hashlib.sha256()
+            if size <= remaining:
+                data = f.read(size)
+                if len(data) != size:
+                    raise ValueError("The file changed while being read.")
+                digest.update(data)
+            else:
+                data = FileSource(f, size)
+                for pos in range(0, size, SPAN):
+                    block = f.read(min(SPAN, size - pos))
+                    if len(block) != min(SPAN, size - pos):
+                        raise ValueError("The file changed while being read.")
+                    data.hashes.append(hashlib.sha256(block).digest())
+                    digest.update(block)
+                    if len(data.hashes) % 12 == 0:
+                        yield pos + len(block)
+            end = os.fstat(fd)
+            if (end.st_size, end.st_ctime_ns) != (size, st.st_ctime_ns):
                 raise ValueError("The file changed while being read.")
-        fid = secrets.token_hex(12)
-        offer = dict(t="offer", id=fid, name=path.name, size=len(data),
-                     sha=hashlib.sha256(data).hexdigest())
-        self.local[fid] = (audience, data, offer)
+            if len(self.local) >= 12:
+                raise ValueError("Unshare a file first. The maximum is 12.")
+            fid = secrets.token_hex(12)
+            offer = dict(t="offer", id=fid, name=path.name, size=size, sha=digest.hexdigest())
+            self.local[fid] = (audience, data, offer)
+            if isinstance(data, FileSource):
+                f = None  # The offer now owns the descriptor.
+        finally:
+            if f is not None:
+                f.close()
         self.send(audience, offer)
         return fid
 
     def unshare(self, fid):
-        audience, _, _ = self.local.pop(fid)
+        audience, data, _ = self.local.pop(fid)
+        if isinstance(data, FileSource):
+            data.file.close()
         self.send(audience, dict(t="remove", id=fid))
 
     def sync(self, new, online):
@@ -96,38 +153,80 @@ class Shelf:
         for peer in list(self.rate):
             if peer not in online:
                 self.rate.pop(peer)
-        if self.pending and self.pending["key"] not in self.offers:
-            self.cancel("The file is no longer available.")
+        p = self.pending
+        if p and not p["paused"] and p["key"] not in self.offers:
+            p["paused"] = True
+            p["epoch"] += 1
+            self.notify("Peer offline. Waiting for the same file to return.")
 
     def request(self, key, destination):
         if self.pending:
             raise ValueError("A download is in progress.")
         if Path(destination).exists():
             raise ValueError("Choose a new file name. Existing files are never replaced.")
-        self.pending = dict(key=key, path=Path(destination), buf=bytearray(),
-                            meta=self.offers[key].copy(), updated=time.monotonic())
+        meta = self.offers[key].copy()
+        output = None
+        if meta["size"] > MEMORY:
+            folder = Path(destination).parent
+            space = os.statvfs(folder)
+            if space.f_bavail * space.f_frsize < meta["size"] + 32 * 1024**2:
+                raise ValueError("Choose a destination with more free space.")
+            output = tempfile.NamedTemporaryFile(dir=folder, prefix=".meshtor-", suffix=".part")
+        now = time.monotonic()
+        self.pending = dict(key=key, path=Path(destination), buf=bytearray(), output=output,
+                            meta=meta, updated=now, started=now, digest=hashlib.sha256(),
+                            received=0, asked=0, paused=False, epoch=0, waiting=False, ahead=1)
         self._more()
 
     def _more(self):
         p = self.pending
-        # Highly compressible windows can finish inside the publisher's
-        # 100 ms request limit. Wait locally without blocking the desktop.
+        if (not p or p["paused"] or p["waiting"] or p["asked"] >= p["meta"]["size"]
+                or p["asked"] - p["received"] > (p["ahead"] - 1) * SPAN):
+            return
         now = time.monotonic()
         wait = p.get("next_get", 0) - now
         if self.schedule and wait > 0:
-            self.schedule(int(wait * 1000) + 1, lambda: self._more() if self.pending is p else None)
+            epoch = p["epoch"]
+            p["waiting"] = True
+            def resume():
+                if self.pending is p and epoch == p["epoch"]:
+                    p["waiting"] = False
+                    self._more()
+            self.schedule(int(wait * 1000) + 1, resume)
             return
         peer, fid = p["key"]
-        p["next_get"] = now + .12
-        self.send(peer, dict(t="get", id=fid, offset=len(p["buf"])))
+        p["next_get"] = now + INTERVAL
+        p["retried"] = now
+        offset = p["asked"]
+        p["asked"] += SPAN
+        if self.send(peer, dict(t="get", id=fid, offset=offset)) is False:
+            p["asked"] = offset
+
+    def _resume(self, p):
+        p["epoch"] += 1
+        p["waiting"] = p["paused"] = False
+        p["asked"] = p["received"] // SPAN * SPAN
+        p["ahead"] = 1
+        self._more()
 
     def cancel(self, reason):
+        if self.pending and self.pending["output"]:
+            try:
+                self.pending["output"].close()
+            except OSError:
+                reason = "Could not close the partial download. Check the destination."
         self.pending = None
         self.notify(reason)
 
     def expire(self):
-        if self.pending and time.monotonic() - self.pending["updated"] > 90:
-            self.cancel("Transfer timed out. No partial file was saved.")
+        p = self.pending
+        if not p:
+            return
+        now = time.monotonic()
+        if now - p["updated"] > 180:
+            self.cancel("Transfer timed out. Partial download discarded.")
+        elif not p["paused"] and now - max(p["updated"], p["retried"]) > RETRY:
+            self._resume(p)
 
     def receive(self, peer, event):
         kind, fid = event.get("t"), event.get("id")
@@ -141,49 +240,81 @@ class Shelf:
                 return
             if key not in self.offers and sum(k[0] == peer for k in self.offers) < 12:
                 self.offers[key] = dict(name=name, size=size, sha=digest)
-                self.notify(f"{peer[2:12]} offered {name} in Files.")
+                p = self.pending
+                if p and p["paused"] and p["key"] == key:
+                    if self.offers[key] == p["meta"]:
+                        self._resume(p)
+                        self.notify("File available again. Resuming download.")
+                    else:
+                        self.cancel("The file changed. Choose it again to start over.")
+                else:
+                    self.notify(f"{peer[2:12]} offered {name} in Files.")
         elif kind == "remove":
             self.offers.pop(key, None)
             if self.pending and self.pending["key"] == key:
                 self.cancel("The sender stopped sharing.")
         elif kind == "get" and fid in self.local:
-            audience, data, _ = self.local[fid]
+            audience, data, offer = self.local[fid]
             start = event.get("offset")
             if (audience not in (ALL, peer) or type(start) is not int
-                    or not 0 <= start < len(data) or start % (CHUNK * WINDOW)):
+                    or not 0 <= start < offer["size"] or start % SPAN):
                 return
             # Bound work even if another member requests the same bytes repeatedly.
             now = time.monotonic()
-            if now - self.rate.get(peer, -1) < .10:
+            due = max(now - 2 * INTERVAL, self.rate.get(peer, now - 2 * INTERVAL))
+            if due > now:
                 return
-            self.rate[peer] = now
-            for i in range(start, min(start + WINDOW * CHUNK, len(data)), CHUNK):
-                self.send(peer, dict(t="data", id=fid, offset=i,
-                          body=encode_block(data[i:i + CHUNK])))
+            self.rate[peer] = due + INTERVAL
+            try:
+                block = data.window(start) if isinstance(data, FileSource) else data[start:start + SPAN]
+            except (OSError, ValueError):
+                self.unshare(fid)
+                self.notify("Sharing stopped. The selected file changed or is unavailable.")
+                return
+            for i in range(0, len(block), CHUNK):
+                if self.send(peer, dict(t="data", id=fid, offset=start + i,
+                             body=encode_block(block[i:i + CHUNK]))) is False:
+                    break
         elif kind == "data" and self.pending and key == self.pending["key"]:
             p = self.pending
             offset, body = event.get("offset"), event.get("body")
-            if (type(offset) is not int or offset != len(p["buf"]) or not isinstance(body, str)
+            if (p["paused"] or type(offset) is not int or offset != p["received"]
+                    or offset >= p["asked"] or not isinstance(body, str)
                     or len(body) > CHUNK * 4 // 3):
                 return
             try:
                 block = decode_block(body, min(CHUNK, p["meta"]["size"] - offset))
             except (ValueError, zlib.error):
                 return
-            p["updated"] = time.monotonic()
-            p["buf"].extend(block)
-            if len(p["buf"]) == p["meta"]["size"]:
-                self.pending = None
-                if hashlib.sha256(p["buf"]).hexdigest() != p["meta"]["sha"]:
-                    self.notify("Integrity check failed. Nothing was saved.")
+            now = time.monotonic()
+            # Prefetch only when blocks are arriving quickly. Slow links keep
+            # a single window. This changes file requests, never link timing.
+            if self.schedule:
+                p["ahead"] = 3 if now - p["updated"] < 1.5 else 1
+            p["updated"] = now
+            p["received"] += len(block)
+            p["digest"].update(block)
+            out = p["output"]
+            try:
+                if out:
+                    out.write(block)
+                else:
+                    p["buf"].extend(block)
+                if p["received"] < p["meta"]["size"]:
+                    self._more()
                     return
-                try:
+                if p["digest"].hexdigest() != p["meta"]["sha"]:
+                    self.cancel("Integrity check failed. Nothing was saved.")
+                    return
+                if out:
+                    out.flush()
+                    os.fsync(out.fileno())
+                    os.link(out.name, p["path"], follow_symlinks=False)
+                else:
                     fd = os.open(p["path"], os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
-                    with os.fdopen(fd, "wb") as out:
-                        out.write(p["buf"])
-                except OSError:
-                    self.notify("Could not save. Check the destination and available memory.")
-                    return
-                self.notify("Saved " + p["path"].name + " after checking SHA-256.")
-            elif len(p["buf"]) % (CHUNK * WINDOW) == 0:
-                self._more()
+                    with os.fdopen(fd, "wb") as file:
+                        file.write(p["buf"])
+            except OSError:
+                self.cancel("Could not save. Check free space and choose a new name on a local filesystem.")
+                return
+            self.cancel("Saved " + p["path"].name + " after checking SHA-256.")

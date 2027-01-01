@@ -20,6 +20,7 @@ fn main() {
     if args.get(1).is_some_and(|v| v == "tfc") {
         match tfc_command(&args[2..]) {
             Ok(true) => {
+                meshtor::tfc::set_cover(true);
                 args.remove(1);
             }
             Ok(false) => return,
@@ -103,7 +104,7 @@ fn tfc_command(args: &[String]) -> io::Result<bool> {
         eprintln!("  meshtor tfc collect PACKET         read one packet from a binary pipe");
         eprintln!("  meshtor tfc open KEY PACKET OUT    verify and save once, offline");
         eprintln!(
-            "All mesh links use padding and cover by default, about 44.82 MB/hour per link plus overhead."
+            "Use meshtor tfc COMMAND for fixed outgoing cover. Allow 22.41 MB/hour per outgoing link plus overhead."
         );
         return Ok(false);
     }
@@ -118,7 +119,7 @@ fn tfc_command(args: &[String]) -> io::Result<bool> {
             "command unavailable in this boot role",
         ));
     }
-    // A previous release documented this prefix. It is now an alias.
+    // This prefix requests fixed outgoing cover for this network command.
     if tfc_network(op) {
         return Ok(true);
     }
@@ -302,8 +303,8 @@ fn usage() {
 fn cmd_status() {
     let caps = capability::probe(&ProbeConfig::default());
     print!("{}", caps.report());
-    println!("Mesh link v5 uses padded records, key updates and timed cover by default.");
-    println!("Steady cover uses about 44.82 MB/hour per link plus overhead. Run meshtor fast COMMAND for a mutual fast minute.");
+    println!("Mesh link v6 uses encrypted padded records and key updates. Standard sends on demand.");
+    println!("Use meshtor tfc COMMAND for fixed outgoing cover or meshtor fast COMMAND for a mutual fast minute.");
 }
 
 fn cmd_keygen() {

@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rootfs/usr/local/lib/meshtor"))
-from shelf import Shelf, ALL, CHUNK, LIMIT, safe_name
+from shelf import Shelf, ALL, CHUNK, LIMIT, MEMORY, SPAN, INTERVAL, RETRY, safe_name
 
 
 class FileTests(unittest.TestCase):
@@ -60,7 +60,7 @@ class FileTests(unittest.TestCase):
                 self.b.receive("alice", block)
         self.assertFalse(self.replies)
         delay, resume = callbacks.pop()
-        self.assertTrue(100 <= delay <= 125)
+        self.assertTrue(INTERVAL * 1000 <= delay <= INTERVAL * 1000 + 1)
         self.b.cancel("Cancelled")
         resume()
         self.assertFalse(self.replies or self.dst.exists())
@@ -102,9 +102,111 @@ class FileTests(unittest.TestCase):
         self.b.receive("alice", dict(event, body="!"))
         self.assertFalse(self.b.pending["buf"])
         self.b.sync(set(), set())
-        self.assertIsNone(self.b.pending)
+        self.assertTrue(self.b.pending["paused"])
         self.b.receive("alice", event)
+        self.assertFalse(self.b.pending["buf"])
+        with patch("shelf.time.monotonic", return_value=self.b.pending["updated"] + 181):
+            self.b.expire()
+        self.assertIsNone(self.b.pending)
         self.assertFalse(self.dst.exists())
+
+    def test_reconnect_resumes_exact_offer_and_ignores_old_window(self):
+        expected = self.src.read_bytes()
+        fid = self.offer()
+        self.a.receive("bob", self.replies.pop()[1])
+        self.b.receive("alice", self.wire[0][1])
+        self.b.sync(set(), set())
+        self.b.receive("alice", self.wire[1][1])
+        self.assertEqual(self.b.pending["received"], CHUNK)
+        self.wire.clear()
+        self.a.sync({"bob"}, {"bob"})
+        offer = self.wire.pop()[1]
+        self.b.receive("mallory", offer)
+        self.assertFalse(self.replies)
+        self.b.receive("alice", offer)
+        self.assertEqual(self.replies[0][1], dict(t="get", id=fid, offset=0))
+        for offset in (0, SPAN):
+            req = self.replies.pop()[1]
+            self.assertEqual(req["offset"], offset)
+            self.a.receive("bob", req)
+            for _, event in self.wire:
+                self.b.receive("alice", event)
+            self.wire.clear()
+        self.assertEqual(self.dst.read_bytes(), expected)
+
+    def test_changed_offer_cancels_and_stalled_request_is_reissued(self):
+        fid = self.offer()
+        first = self.replies.pop()
+        with patch("shelf.time.monotonic", return_value=self.b.pending["retried"] + RETRY + 1):
+            self.b.expire()
+            self.assertEqual(self.replies.pop(), first)
+            self.b.expire()
+            self.assertFalse(self.replies)
+        self.b.sync(set(), set())
+        self.b.receive("alice", dict(self.a.local[fid][2], sha="a" * 64))
+        self.assertIsNone(self.b.pending)
+        self.assertFalse(self.dst.exists())
+
+    def test_large_file_streams_without_whole_file_buffers(self):
+        with self.src.open("wb") as f:
+            f.truncate(MEMORY + 111)
+        fid = self.offer()
+        self.addCleanup(self.a.unshare, fid)
+        self.assertFalse(isinstance(self.a.local[fid][1], bytes))
+        self.assertIsNotNone(self.b.pending["output"])
+        step = 0
+        while self.replies:
+            self.assertFalse(self.b.pending["buf"])
+            self.assertFalse(self.dst.exists())
+            step += 1
+            with patch("shelf.time.monotonic", return_value=step):
+                self.a.receive("bob", self.replies.pop()[1])
+                for _, event in self.wire:
+                    self.b.receive("alice", event)
+                self.wire.clear()
+        self.assertEqual(self.dst.stat().st_size, MEMORY + 111)
+        self.assertEqual(self.dst.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(list(self.directory.glob("*.part")))
+
+    def test_streamed_edits_are_never_sent_and_partial_files_are_removed(self):
+        with patch("shelf.MEMORY", 1):
+            fid = self.offer()
+        source = self.a.local[fid][1]
+        partial = Path(self.b.pending["output"].name)
+        self.assertTrue(partial.is_file())
+        self.src.write_bytes(b"edited after offering")
+        self.a.receive("bob", self.replies.pop()[1])
+        self.assertTrue(source.file.closed)
+        self.assertEqual(self.wire, [(ALL, dict(t="remove", id=fid))])
+        self.b.receive("alice", self.wire[0][1])
+        self.assertFalse(partial.exists() or self.dst.exists())
+
+    def test_prefetch_is_bounded_and_late_callbacks_cannot_cross_a_pause(self):
+        self.src.write_bytes(bytes(SPAN * 10))
+        callbacks = []
+        self.b.schedule = lambda ms, fn: callbacks.append(fn)
+        with patch("shelf.time.monotonic", return_value=10):
+            self.offer()
+            self.a.receive("bob", self.replies.pop()[1])
+            self.b.receive("alice", self.wire[0][1])
+        with patch("shelf.time.monotonic", return_value=11):
+            callbacks.pop()()
+            self.assertEqual(self.replies.pop()[1]["offset"], SPAN)
+            self.b.receive("alice", self.wire[1][1])
+            self.b.sync(set(), set())
+            callbacks.pop()()
+            self.assertFalse(self.replies)
+
+    def test_streamed_download_never_replaces_a_local_file(self):
+        self.src.write_bytes(b"sent")
+        with patch("shelf.MEMORY", 1):
+            fid = self.offer()
+        self.addCleanup(self.a.unshare, fid)
+        self.dst.write_bytes(b"keep")
+        self.a.receive("bob", self.replies.pop()[1])
+        self.b.receive("alice", self.wire.pop()[1])
+        self.assertEqual(self.dst.read_bytes(), b"keep")
+        self.assertFalse(list(self.directory.glob("*.part")))
 
     def test_corruption_and_local_race(self):
         self.src.write_bytes(b"old")

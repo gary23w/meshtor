@@ -1,6 +1,10 @@
 # Peer protection and offline file transfer
 
-**The current source protects every MeshTor peer link by default.** Start Global, join a private Internet or connect over LAN as usual. The terminal commands use the same protection. There is one Global discovery pool. A private invitation still grants access to its own group. No extra boot choice, account or discovery service is needed.
+**Standard is the default.** Start Global, join a private Internet or connect over LAN as usual. Every peer link uses encrypted, padded records with key updates. Standard sends when there is data, plus periodic heartbeats. Timing and volume can reveal activity. To add a fixed schedule and cover traffic, turn on **Settings → Config → TFC mode**, or search for **TFC**. The same switch appears in Privacy. Both settings use one Global discovery pool. A private invitation still grants access to its own group.
+
+The owner controls outgoing timing on this machine. Changing it affects existing desktop peer links and future connections, including after Internet recovery. It does not recall bytes already sent. The setting persists on an installed system. A new live boot starts in Standard. Run `meshtor config tfc` to check the setting, `meshtor config tfc on` to enable it and `meshtor config tfc off` to return to Standard. An independent terminal network command inherits the setting at launch. Restart that command to pick up a change. Use `meshtor tfc serve --password -` or `meshtor tfc connect - -` to request cover for that command explicitly.
+
+**For cover in both directions, enable TFC on both machines.** One peer cannot enable cover or a faster rate on another machine. Config shows how many connected links report incoming cover. This is the peer's report, not independent verification of its timing. A change of mode is visible. Cover cannot prevent all traffic analysis or guarantee anonymity. Public posts remain public.
 
 The [0.7.1 image](https://github.com/gary23w/meshtor/releases/tag/v0.7.1) shipped an earlier opt-in design. Use the updated build at both ends and on relays. A link to an old build fails during authentication. There is no attempt to send traffic under the older format. MeshTor draws on [Tinfoil Chat](https://github.com/maqp/tfc) and has its own wire format. This integration has no independent security audit.
 
@@ -18,9 +22,11 @@ Global web access works with zero peers. Check **Internets** for the current web
 
 ## Bandwidth and privacy
 
-Run `status` to see the Global peer count. On MeshTor link v5 every connection uses encrypted 498-byte records. Both directions keep the same schedule whether the queue holds a file or is empty. A record can carry several frames, part of a large frame or just cover. After each authenticated record the corresponding direction advances its key using [Noise rekey](https://noiseprotocol.org/noise.html#rekey). Missed slots never cause a catch-up burst.
+Run `status` to see the Global peer count. Link v6 uses encrypted 498-byte records in both modes. A record can carry several frames, part of a large frame or just cover. After each authenticated record the corresponding direction advances its key using [Noise rekey](https://noiseprotocol.org/noise.html#rekey). Upgrade all peers and relays together. Older links fail at authentication.
 
-**Steady is the default.** Each direction schedules one record every 80 ms. The figures below include both directions in decimal MB before Tor, discovery, retransmissions and other network costs. They assume connected peers and no stalls. With no peers the gateway can still browse over Tor.
+**Standard** has no fixed stream of idle cover. An otherwise silent sender writes a heartbeat about every 15 seconds. Peer discovery, quality checks, routing and Tor also consume bandwidth. Transfer speed depends on the path, devices, application limits and other traffic.
+
+**TFC starts at steady speed.** Each enabled sender schedules one record every 80 ms regardless of data, about 22.41 MB/hour per outgoing link. Missed slots are skipped. The figures below assume **both peers enable steady TFC** and include both directions in decimal MB before Tor, discovery, retransmissions and other network costs. With no peers the gateway can still browse over Tor.
 
 | Links | Per minute | Per hour |
 | --- | ---: | ---: |
@@ -30,9 +36,15 @@ Run `status` to see the Global peer count. On MeshTor link v5 every connection u
 
 The earlier development build used 717.12 MB per hour across four links. The savings come with a smaller steady payload budget of about 5.85 KiB/s per direction per link. A fresh 1 MiB of incompressible data needs at least 175 seconds at that rate. Public text and selected file blocks can be compressed independently. A repeated block with the same length and digest in the current manifest only needs one verified copy. Clearing it drops that data. These optimizations leave credentials and browser streams alone.
 
-### Offer a faster minute
+### Transfer a file
 
-Open **Privacy → Offer a fast minute**, or run `meshtor speed fast`. Check `meshtor speed` for the remaining time and number of accepting links. Run `meshtor speed steady` or choose **Return to steady** to stop early. The other side must also offer. A remote peer, a web page or a new download cannot turn on your offer. Changing the rate is visible. It applies to any consenting link in that service, including new connections during the minute. The standalone terminal commands have their own process. Run `meshtor fast serve --password -` and `meshtor fast connect - -` to start a one-time offer at the first authenticated connection.
+In a private room, choose **Files → Host files**. You can offer up to 12 files of up to 1 GiB each. Small snapshots share a 16 MiB memory budget. Larger offers retain a read-only file descriptor. Keep the source available and unchanged. The sender checks each requested window against the original digest for that window. Changing a window stops its transfer.
+
+The receiver requests a few windows ahead on quick links. It retries stalled requests and waits up to three minutes without progress for the same peer and file to return. Keep the room open. Closing it, changing identity or rebooting loses transfer progress. A withdrawal or changed offer cancels the download. Downloads above 16 MiB use a hidden temporary file beside the destination. Choose a local filesystem that supports hard links and has enough free space. A live system may use RAM for that space. The receiver checks the final SHA-256 before making the destination available. Existing names are never overwritten. A crash may leave a hidden partial file. A matching digest confirms the offered bytes, never the safety of their contents.
+
+### Offer a faster minute in TFC mode
+
+With TFC on, choose **Offer a fast minute** in Config or Privacy, or run `meshtor speed fast`. Check `meshtor speed` for the remaining time and number of accepting links. Run `meshtor speed steady` or choose **Return to steady** to stop early. The other side must also offer. A remote peer, a web page or a new download cannot turn on your offer. Changing the rate is visible. It applies to any consenting link in that service, including new connections during the minute. Disabling TFC cancels outstanding offers. The standalone terminal commands have their own process. Run `meshtor fast serve --password -` and `meshtor fast connect - -` to start a one-time offer at the first authenticated connection.
 
 During the overlap, each direction schedules 40 records every 40 ms. **Budget up to 59.76 MB per accepting link per minute plus overhead, even when idle.** Four accepting links can use 239 MB in that minute. The payload ceiling is about 468 KiB/s per direction per link. Slow paths, small frames, relay hops and congestion can lower throughput. Each hop has its own agreement. Expiry returns that connection to steady without dropping the session. Cover does not guarantee constant timing outside MeshTor. Tor can combine or delay records.
 
@@ -81,7 +93,7 @@ Offline boot disables NetworkManager and MeshTor network services, and drops non
 
 ## Local verification
 
-Run `python3 -m unittest tests.test_tfc tests.test_mail tests.test_internets`. After building, run `python3 tests/tfc_pair.py out/bin/live out/bin/meshtor` and `python3 tests/live_internets.py --offline out/bin/live`. These checks use isolated loopback services and synthetic data. No special protection flag is needed.
+Run `python3 -m unittest tests.test_tfc tests.test_shelf tests.test_mail tests.test_internets`. After building, run `python3 tests/tfc_pair.py out/bin/live out/bin/meshtor`, `python3 tests/peer_modes.py --offline out/bin/live` and `python3 tests/live_internets.py --offline out/bin/live`. These checks use isolated loopback services and synthetic data.
 
 On Linux with user and network namespaces enabled, run `bash tests/tfc_isolation.sh` as a normal user. It loads the offline rules only inside a disposable network namespace and checks both IP families against a dummy interface and loopback.
 
@@ -89,6 +101,7 @@ The following tests contact Tor with temporary identities and isolated discovery
 
 ```sh
 python3 tests/live_internets.py --live-tor out/bin/live
+python3 tests/peer_modes.py --live-tor out/bin/live
 python3 tests/live_global_web.py --live-tor out/bin/live
 python3 tests/live_global_web.py --live-tor out/bin/live --with-peer
 ```

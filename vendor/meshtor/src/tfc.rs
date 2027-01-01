@@ -1,10 +1,12 @@
-//! Fixed-size authenticated MeshTor records. Neither the application queue nor
-//! record contents select a clock. A faster clock requires two explicit offers.
+//! Fixed-size authenticated records. Standard sends on demand. TFC sends on
+//! a local clock independent of the queue, with two offers for faster cover.
 
 use crate::crypto::{Session, MAX_PLAINTEXT, TAG_LEN};
 use std::collections::VecDeque;
 use std::io::{self, ErrorKind};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+#[cfg(test)]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -15,6 +17,9 @@ pub const CELL: usize = 498;
 pub const PERIOD: Duration = Duration::from_millis(80);
 const FAST_PERIOD: Duration = Duration::from_millis(40);
 const FAST_CELLS: usize = 40;
+const HEARTBEAT: Duration = Duration::from_secs(15);
+const STANDARD: u8 = 2;
+const UNKNOWN: u8 = 3;
 const MAX_PACKED: usize = 32;
 const BODY: usize = CELL - TAG_LEN;
 #[cfg(test)]
@@ -22,8 +27,37 @@ pub(crate) const DATA: usize = BODY - 3;
 pub(crate) type Shared = Arc<Mutex<Session>>;
 pub const MAX_LINKS: usize = 16;
 static LINKS: AtomicUsize = AtomicUsize::new(0);
-static OFFER: Mutex<Offer> = Mutex::new(Offer::Steady);
+static POLICY: Mutex<Policy> = Mutex::new(Policy {
+    cover: false,
+    offer: Offer::Steady,
+});
 static FAST_LINKS: AtomicUsize = AtomicUsize::new(0);
+static REPORTING: AtomicUsize = AtomicUsize::new(0);
+static COVERED: AtomicUsize = AtomicUsize::new(0);
+
+struct Policy {
+    cover: bool,
+    offer: Offer,
+}
+
+/// Only the local operator selects outgoing cover. Switching it off revokes
+/// all fast offers, including for connections that have yet to open.
+pub fn set_cover(enable: bool) {
+    let mut policy = POLICY.lock().unwrap();
+    policy.cover = enable;
+    if !enable {
+        policy.offer = Offer::Steady;
+    }
+}
+
+pub fn cover_status() -> (bool, usize, usize) {
+    let reporting = REPORTING.load(Ordering::Relaxed);
+    (
+        POLICY.lock().unwrap().cover,
+        COVERED.load(Ordering::Relaxed).min(reporting),
+        reporting,
+    )
+}
 
 #[derive(Clone, Copy)]
 enum Offer {
@@ -54,12 +88,16 @@ impl Offer {
 /// The standalone command can spend longer bootstrapping than the offer.
 /// Start its single minute on the first authenticated connection.
 pub fn offer_on_first_link() {
-    *OFFER.lock().unwrap() = Offer::FirstLink;
+    *POLICY.lock().unwrap() = Policy {
+        cover: true,
+        offer: Offer::FirstLink,
+    };
 }
 
 /// Local policy only. Expiration is monotonic. A peer cannot arm or renew it.
 pub fn offer_fast(enable: bool) {
-    *OFFER.lock().unwrap() = if enable {
+    let mut policy = POLICY.lock().unwrap();
+    policy.offer = if enable && policy.cover {
         Offer::start(Instant::now())
     } else {
         Offer::Steady
@@ -67,48 +105,91 @@ pub fn offer_fast(enable: bool) {
 }
 
 pub fn rate_status() -> (u64, usize) {
-    let left = OFFER.lock().unwrap().remaining(Instant::now());
+    let left = POLICY.lock().unwrap().offer.remaining(Instant::now());
     (
         left.as_millis().div_ceil(1000) as u64,
         FAST_LINKS.load(Ordering::Relaxed),
     )
 }
 
+struct Remote(std::sync::atomic::AtomicU8);
+
+impl Default for Remote {
+    fn default() -> Self {
+        Self(std::sync::atomic::AtomicU8::new(UNKNOWN))
+    }
+}
+
+impl Remote {
+    fn report(&self, flag: u8) {
+        let old = self.0.swap(flag, Ordering::Relaxed);
+        if old == UNKNOWN {
+            REPORTING.fetch_add(1, Ordering::Relaxed);
+        }
+        if old < STANDARD && flag >= STANDARD {
+            COVERED.fetch_sub(1, Ordering::Relaxed);
+        } else if old >= STANDARD && flag < STANDARD {
+            COVERED.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for Remote {
+    fn drop(&mut self) {
+        let old = *self.0.get_mut();
+        if old < STANDARD {
+            COVERED.fetch_sub(1, Ordering::Relaxed);
+        }
+        if old != UNKNOWN {
+            REPORTING.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Pace {
-    peer: Arc<AtomicBool>,
+    peer: Arc<Remote>,
+    #[cfg(test)]
+    forced_cover: Arc<AtomicBool>,
     #[cfg(test)]
     consent: Arc<AtomicBool>,
 }
 
 impl Pace {
     pub(crate) fn connected() -> Self {
-        OFFER.lock().unwrap().connected(Instant::now());
+        POLICY.lock().unwrap().offer.connected(Instant::now());
         Self::default()
     }
 
     #[cfg(test)]
     pub(crate) fn in_lab(choice: Arc<AtomicBool>) -> Self {
         Self {
+            forced_cover: Arc::new(AtomicBool::new(true)),
             consent: choice,
             ..Self::default()
         }
     }
 
-    fn offering(&self) -> bool {
+    fn flag(&self) -> u8 {
         #[cfg(test)]
-        if self.consent.load(Ordering::Relaxed) {
-            return true;
+        if self.forced_cover.load(Ordering::Relaxed) {
+            return self.consent.load(Ordering::Relaxed) as u8;
         }
-        !OFFER.lock().unwrap().remaining(Instant::now()).is_zero()
+        let policy = POLICY.lock().unwrap();
+        if policy.cover {
+            (!policy.offer.remaining(Instant::now()).is_zero()) as u8
+        } else {
+            STANDARD
+        }
     }
 
-    fn fast(&self) -> bool {
-        self.offering() && self.peer.load(Ordering::Relaxed)
+    fn fast(&self, flag: u8) -> bool {
+        flag == 1 && self.peer.0.load(Ordering::Relaxed) == 1
     }
 
-    pub(crate) fn period(&self) -> Duration {
-        if self.fast() {
+    #[cfg(test)]
+    fn period(&self) -> Duration {
+        if self.fast(self.flag()) {
             FAST_PERIOD
         } else {
             PERIOD
@@ -130,6 +211,8 @@ pub(crate) fn next_slot(previous: Instant, now: Instant, period: Duration) -> In
 #[derive(Default)]
 pub(crate) struct Transmitter {
     fast: bool,
+    slot: Option<Instant>,
+    last_standard: Option<Instant>,
     pub(crate) wire: Vec<u8>,
 }
 
@@ -151,22 +234,65 @@ impl Transmitter {
         }
     }
 
-    // A fixed number of independently authenticated and rekeyed records.
-    // Flush once per slot, even when the last data byte fit in record one.
+    // A waiting Standard sender can wake on a message. A protected sender
+    // always waits until its scheduled instant, including on a mode change.
+    pub(crate) fn wait(&mut self, pace: &Pace, busy: bool) -> Duration {
+        if pace.flag() == STANDARD {
+            self.slot = None;
+            return if busy { Duration::ZERO } else { PERIOD };
+        }
+        let now = Instant::now();
+        self.slot
+            .get_or_insert(now + PERIOD)
+            .saturating_duration_since(now)
+    }
+
+    pub(crate) fn remaining(&self) -> Duration {
+        self.slot.map_or(Duration::ZERO, |s| {
+            s.saturating_duration_since(Instant::now())
+        })
+    }
+
+    pub(crate) fn written(&mut self) {
+        if let Some(slot) = self.slot {
+            let period = if self.fast { FAST_PERIOD } else { PERIOD };
+            self.slot = Some(next_slot(slot, Instant::now(), period));
+        }
+    }
+
+    // Sample policy once per flush. Never use queue occupancy to select
+    // protected timing, cover volume or fast mode.
     pub(crate) fn prepare(
         &mut self,
         pace: &Pace,
         keys: &Shared,
         mut batch: Option<&mut Batch>,
     ) -> io::Result<()> {
-        let offering = pace.offering();
-        self.set_fast(offering && pace.peer.load(Ordering::Relaxed));
         self.wire.clear();
-        let count = if self.fast { FAST_CELLS } else { 1 };
+        let flag = pace.flag();
+        self.set_fast(pace.fast(flag));
+        if flag == STANDARD {
+            self.slot = None;
+            if batch.is_none() && self.last_standard.is_some_and(|t| t.elapsed() < HEARTBEAT) {
+                return Ok(());
+            }
+            self.last_standard = Some(Instant::now());
+        } else {
+            self.last_standard = None;
+            if self.slot.is_none() {
+                self.slot = Some(Instant::now() + PERIOD);
+                return Ok(());
+            }
+        }
+        let count = if self.fast || flag == STANDARD {
+            FAST_CELLS
+        } else {
+            1
+        };
         self.wire.reserve(count * CELL);
         for _ in 0..count {
             let mut body = Zeroizing::new([0; BODY]);
-            body[0] = offering as u8;
+            body[0] = flag;
             if let Some(b) = batch.as_deref_mut() {
                 b.pack(&mut body[1..]);
             }
@@ -176,6 +302,9 @@ impl Transmitter {
                 .seal_cell(&body[..])
                 .map_err(io::Error::other)?;
             self.wire.extend_from_slice(&encrypted);
+            if flag == STANDARD && batch.as_ref().is_none_or(|b| b.done()) {
+                break;
+            }
         }
         Ok(())
     }
@@ -284,6 +413,7 @@ impl Assembly {
 
     #[cfg(test)]
     pub(crate) fn approve_fast_in_lab(&self) {
+        self.pace.forced_cover.store(true, Ordering::Relaxed);
         self.pace.consent.store(true, Ordering::Relaxed);
     }
 
@@ -294,7 +424,10 @@ impl Assembly {
     // A peer cannot force unlimited cover decoding. Allow jitter, and a
     // bounded drain for fast records already in flight on a congested path.
     fn timing(&self, now: Instant) -> (Duration, Duration) {
-        if now < self.drain_until {
+        if self.pace.peer.0.load(Ordering::Relaxed) == STANDARD {
+            // Bound decoding even for a peer that sends continuous empty records.
+            (Duration::from_micros(100), Duration::from_millis(20))
+        } else if now < self.drain_until {
             (FAST_PERIOD / FAST_CELLS as u32, FAST_PERIOD * 4)
         } else {
             (PERIOD, PERIOD * 8)
@@ -308,7 +441,7 @@ impl Assembly {
     }
 
     pub(crate) fn push(&mut self, body: &[u8]) -> io::Result<()> {
-        check(body.len() == BODY && body[0] <= 1, "bad record")?;
+        check(body.len() == BODY && body[0] <= STANDARD, "bad record")?;
         let mut rest = &body[1..];
         let mut complete = VecDeque::new();
         while rest.len() > 2 {
@@ -337,9 +470,9 @@ impl Assembly {
         check(rest.iter().all(|b| *b == 0), "bad padding")?;
         check(self.ready.is_empty(), "undrained frames")?;
         self.ready = complete;
-        self.pace.peer.store(body[0] == 1, Ordering::Relaxed);
+        self.pace.peer.report(body[0]);
         let now = Instant::now();
-        if self.pace.fast() {
+        if self.pace.fast(self.pace.flag()) {
             self.drain_until = now + Duration::from_secs(3);
         }
         let (cost, _) = self.timing(now);
@@ -421,24 +554,30 @@ mod paced {
     ) -> Result<()> {
         let mut pending: Option<Pending> = None;
         let mut output = Transmitter::default();
-        let mut slot = Instant::now() + pace.period();
         loop {
-            tokio::time::sleep_until(slot.into()).await;
+            let wait = output.wait(&pace, pending.is_some());
             if pending.is_none() {
-                match rx.try_recv() {
-                    Ok(p) => pending = Some(p),
-                    Err(mpsc::error::TryRecvError::Empty) => (),
-                    Err(mpsc::error::TryRecvError::Disconnected) => return Ok(()),
+                match tokio::time::timeout(wait, rx.recv()).await {
+                    Ok(Some(p)) => pending = Some(p),
+                    Ok(None) => return Ok(()),
+                    Err(_) => (),
                 }
             }
+            let remaining = output.remaining();
+            if !remaining.is_zero() {
+                tokio::time::sleep(remaining).await;
+            }
             output.prepare(&pace, &session, pending.as_mut().map(|p| &mut p.batch))?;
+            if output.wire.is_empty() {
+                continue;
+            }
             tokio::time::timeout(Duration::from_secs(30), async {
                 stream.write_all(&output.wire).await?;
                 stream.flush().await
             })
             .await
             .context("stalled mesh writer")??;
-            slot = next_slot(slot, Instant::now(), pace.period());
+            output.written();
             if pending.as_ref().is_some_and(|p| p.batch.done()) {
                 let _ = pending.take().unwrap().sent.send(());
             }
@@ -588,7 +727,11 @@ mod tests {
         rx.take().unwrap();
         rx.push(&cell(&[])[..]).unwrap();
         assert_eq!(pace.period(), PERIOD);
-        offer[0] = 2;
+        offer[0] = STANDARD;
+        rx.push(&offer[..]).unwrap();
+        assert_eq!(pace.flag(), 1);
+        assert_eq!(pace.period(), PERIOD);
+        offer[0] = UNKNOWN;
         assert!(rx.push(&offer[..]).is_err());
     }
 }

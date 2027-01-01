@@ -12,6 +12,8 @@ Group=meshdesk
 RuntimeDirectory=meshtor
 RuntimeDirectoryMode=0750
 RuntimeDirectoryPreserve=restart
+StateDirectory=meshtor-link
+StateDirectoryMode=0700
 Environment=MT_LIVE_SESSION=1
 Environment=HOME=/run/meshtor/private
 Environment=XDG_CACHE_HOME=/run/meshtor/private/cache

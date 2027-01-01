@@ -5,6 +5,23 @@ path="/run/mesh-tools/cli"
 binary="/usr/local/lib/meshtor/meshtor"
 ops={"connect","serve","room","chat","directory","play","host","find"}
 allowed={"--name","--room","--topic","--nick","--as","--class","--seed","--no-gossip","--rounds","--hold","--settle","--rotate","--network","--password","--list","--raw","--directory","--web-forward","--forward","--as-node"}
+def peer_control(command):
+    with socket.socket(socket.AF_UNIX) as stream:
+        stream.settimeout(2)
+        stream.connect("/run/meshtor/control")
+        stream.sendall(command)
+        with stream.makefile("rb") as reply:
+            line = reply.readline(64)
+    if line == b"DENIED\n":
+        raise PermissionError("Only the device owner can change peer timing.")
+    return tuple(map(int, line.split()))
+
+def peer_mode(command=b"MODE\n"):
+    mode, left, fast, incoming, reporting = peer_control(command)
+    if mode not in (0, 1):
+        raise ValueError("Unknown mode")
+    return mode, left, fast, incoming, reporting
+
 def valid(args):
     if isinstance(args, list) and args[:1] in (["tfc"], ["fast"]):
         args = args[1:]
@@ -30,6 +47,10 @@ def handle(s):
             if flags&(socket.MSG_TRUNC|socket.MSG_CTRUNC) or len(fds)!=3:return
             args=json.loads(data)
             if not valid(args) or not all(os.isatty(f) for f in fds):return
+            # Independent commands inherit the owner's setting at launch.
+            # Never guess at a missing setting or silently drop a TFC prefix.
+            if args[0] in ops and peer_mode()[0]:
+                args = ["tfc", *args]
             with subprocess.Popen([binary,*args],stdin=fds[0],stdout=fds[1],stderr=fds[2],cwd="/run/mesh-tools/private",env={"HOME":"/run/mesh-tools/private","PATH":"/usr/bin:/bin","TERM":"xterm-256color","LANG":"C.UTF-8"}) as p:
                 try:
                     while p.poll() is None:
@@ -62,23 +83,33 @@ name=os.path.basename(sys.argv[0])
 args=sys.argv[1:] if name=="meshtor" else [name,*sys.argv[1:]]
 if not args:
     print("MeshTor OS\n  status    chat    friends    share    games    apps    tools    web    mail    mesh-page    dns    proxies    wifi\n  room    host    play    serve    connect    directory    find    keygen    bench")
-    print("Use meshtor speed to check the current rate, speed fast for a minute or speed steady to cancel.")
+    print("Use meshtor config tfc [on|off] for peer timing. In TFC mode use meshtor speed fast or speed steady.")
     print("Use chat for the public mesh, chat - - for a private room or meshtor tfc help.")
     sys.exit()
-if args[0] == "speed":
-    commands = {(): b"RATE\n", ("fast",): b"FAST\n", ("steady",): b"SLOW\n"}
-    if tuple(args[1:]) not in commands:
-        sys.exit("Use meshtor speed [fast|steady].")
+if args[0] in {"config", "speed"}:
+    commands = {("config",): b"MODE\n", ("config", "tfc"): b"MODE\n",
+                ("config", "tfc", "on"): b"TFC1\n", ("config", "tfc", "off"): b"TFC0\n",
+                ("speed",): b"MODE\n", ("speed", "fast"): b"FAST\n", ("speed", "steady"): b"SLOW\n"}
+    if tuple(args) not in commands:
+        sys.exit("Use meshtor config tfc [on|off] or meshtor speed [fast|steady].")
+    command = commands[tuple(args)]
     try:
-        with socket.socket(socket.AF_UNIX) as rate:
-            rate.settimeout(2)
-            rate.connect("/run/meshtor/control")
-            rate.sendall(commands[tuple(args[1:])])
-            left, active = map(int, rate.makefile("rb").readline(64).split())
-        print(f"Fast offer for {left}s · {active} fast links" if left else "Steady cover")
-        print("Both peers must offer fast. The change is visible and can use 60 MB per link in a minute plus overhead, even idle.")
+        if command in (b"FAST\n", b"SLOW\n"):
+            left, active = peer_control(command)
+            if command == b"FAST\n" and not left:
+                sys.exit("Enable TFC first with meshtor config tfc on.")
+            command = b"MODE\n"
+        mode, left, active, incoming, total = peer_mode(command)
+        if mode:
+            print(f"TFC · Fast offer for {left}s · {active} fast links" if left else "TFC · Steady outgoing cover")
+            print("Steady cover uses 22.41 MB/hour outgoing per link. Mutual fast cover can use 60 MB per link in a minute plus overhead, even idle.")
+        else:
+            print("Standard · On demand. Peer links stay encrypted. Transfer timing is visible.")
+        print(f"{incoming} of {total} reporting links indicate incoming cover.")
+    except PermissionError as error:
+        sys.exit(str(error))
     except (OSError, ValueError):
-        sys.exit("MeshTor speed controls are offline.")
+        sys.exit("MeshTor could not confirm the peer timing setting.")
     sys.exit()
 if args[0] == "tfc" and (len(args) == 1 or args[1] in {"help","--help","keygen","fingerprint","seal","relay","emit","collect","open"}):
     os.execv(binary,[binary,*args])

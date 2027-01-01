@@ -15,7 +15,7 @@ try:
     s.connect('/run/meshtor/control')
     s.sendall(b'INFO\n')
     n,_=s.recv(64).split()
-    print("All mesh links use padded, rekeyed records and timed cover, about 44.82 MB/hour per steady link plus overhead. Run meshtor speed for the current rate.")
+    print("Peer links use encrypted, padded records. Run meshtor config tfc to check outgoing cover.")
     if "meshtor.offline" in boot:
         print("Offline LAN. Open Internets to create or join. Peers see local IPs.")
         sys.exit()
