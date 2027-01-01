@@ -75,12 +75,14 @@ where
             }
             let start = Instant::now();
             let (mut count, mut size) = (0, 0);
+            let mut batch = Vec::new();
             while let Some((kind, data)) = scheduled.pop() {
-                if writer.send(kind, &data).await.is_err() { return; }
                 count += 1;
                 size += data.len();
-                if size >= 32 * 1024 { break; }
+                batch.push((kind, data));
+                if size >= 8 * 1024 { break; }
             }
+            if writer.send_many(batch).await.is_err() { return; }
             if let Some(leg) = drain.upgrade() {
                 leg.drained(count, size, start.elapsed());
             }
@@ -939,7 +941,7 @@ impl Mesh {
             Some(r) => (r.token(), None),
         };
         let identity = network_identity(&network_id, &password).await?;
-        crate::diag!("serve: link=v4 rotating={}", rotation.is_some());
+        crate::diag!("serve: link=v5 rotating={}", rotation.is_some());
         let (tx, rx) = mpsc::unbounded_channel();
         let peers = Arc::new(Mutex::new(Vec::new()));
         let frames = Arc::new(AtomicU64::new(0));
@@ -1224,7 +1226,7 @@ impl Mesh {
         let paths: PathTable = Arc::new(Mutex::new(std::collections::HashMap::new()));
 
         crate::diag!(
-            "join: link=v4 race={race} legs={legs} candidates={}",
+            "join: link=v5 race={race} legs={legs} candidates={}",
             candidates.len()
         );
 
@@ -1307,7 +1309,7 @@ impl Mesh {
         }
         anyhow::ensure!(
             !opened.is_empty(),
-            "could not join the network. Check availability, the invitation and that all peers use link v4."
+            "could not join the network. Check availability, the invitation and that all peers use link v5."
         );
         let first = opened.remove(0);
         let extra = opened;

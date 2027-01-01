@@ -19,8 +19,8 @@ pub const MAX_NOISE_MSG: usize = 65535;
 pub const MAX_PLAINTEXT: usize = MAX_NOISE_MSG - TAG_LEN;
 
 const PATTERN: &str = "Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s";
-const PROLOGUE: &[u8] = b"meshtor link v4 1992/80";
-const CONFIRMATION: &[u8] = b"meshtor link v4 ready";
+const PROLOGUE: &[u8] = b"meshtor link v5 498 packed";
+const CONFIRMATION: &[u8] = b"meshtor link v5 ready";
 
 #[derive(Debug)]
 pub enum CryptoError {
@@ -332,6 +332,7 @@ mod tests {
         for prologue in [
             b"meshtor link v2".as_slice(),
             b"meshtor link v3",
+            b"meshtor link v4 1992/80",
             b"meshtor tfc link v1 1992/80",
         ] {
             let mut old = Builder::new(PATTERN.parse().unwrap())

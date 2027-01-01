@@ -16,7 +16,7 @@ from hub import Hub
 import pages
 
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
-BODY = "x" * (BLOCK-1) + "€" + "y" * (12 * BLOCK)
+BODY = "x" * (BLOCK-1) + "€" + "".join(chr(97+i) * BLOCK for i in range(12))
 
 
 class Channel:
@@ -180,6 +180,24 @@ class GlobalPages(unittest.TestCase):
         with self.assertRaises(ValueError):
             act("read")
 
+    def test_one_request_per_verified_block_and_reset_on_clear(self):
+        text = "z" * (12 * BLOCK) + "end"
+        self.small_offer(text)
+        self.rx.listings = {"pub": self.rx.listings["pub"]}
+        self.fetch()
+        self.assertEqual(set(self.rx.pending), {0, 12})
+        self.rx.tick(self.reader, self.now + 4)
+        self.assertEqual(self.rx.attempts, {0: 1, 12: 1})
+        for peer, query in self.reader.drain():
+            self.pub.receive_public(self.source, "reader", query, self.now)
+            for _, reply in self.source.drain():
+                self.rx.receive_public(self.reader, peer, reply, self.now + 5)
+        self.assertTrue(self.rx.complete)
+        self.assertEqual(self.rx.prefix, text)
+        self.assertIs(self.rx.blocks[0], self.rx.blocks[11])
+        self.rx.change_public(dict(action="global-clear", id=self.pub.key))
+        self.assertFalse(self.rx.blocks or self.rx.pending)
+
     def test_parallel_workers_and_silent_supplier(self):
         for neighbor in self.reader.peers:
             self.receive(neighbor)
@@ -307,7 +325,7 @@ class GlobalPages(unittest.TestCase):
 
     def test_refill_keeps_the_active_limit_across_budget_changes(self):
         publisher = Board()
-        publish(publisher, "z" * (32 * BLOCK), image="")
+        publish(publisher, "".join(chr(65+i)*BLOCK for i in range(32)), image="")
         peers = Channel(*(str(i) for i in range(8)))
         publisher.tick(self.source, self.now)
         offer = self.source.drain()[0][1]

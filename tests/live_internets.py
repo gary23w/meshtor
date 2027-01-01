@@ -151,9 +151,14 @@ def trial(exe, offline, work, resources):
         change(a, "global-publish", title="Field notes", body=body, public=True)
         key = a.state()["board"]["current"]["id"]
         until(lambda: any(item["id"] == key for item in b.state()["board"]["items"]), 90)
+        start = time.monotonic()
         change(b, "global-fetch", id=key)
         try:
-            until(lambda: b.state()["board"]["current"]["complete"], 60)
+            until(lambda: bool(b.board.prefix), 60)
+            first = time.monotonic() - start
+            assert body.startswith(b.board.prefix)
+            until(lambda: b.state()["board"]["current"]["complete"], max(1, 60 - first))
+            elapsed = time.monotonic() - start
         except AssertionError:
             # Counters only. Do not log peer identities, credentials or content.
             report(f"Global transfer stalled. Uploaded {a.board.uploaded} bytes, "
@@ -162,7 +167,8 @@ def trial(exe, offline, work, resources):
             raise
         assert change(b, "global-read", id=key, offset=0)["text"] == body
         assert all(h.browser_gate()["web"] for h in hubs)
-        report("Global page crossed the protected link with both web gateways available")
+        report(f"Global page {len(body)} B with both web gateways available, "
+               f"first verified text {first:.3f} s, complete {elapsed:.3f} s")
     a.close()
     wait_for(lambda: dns(port, "home.mesh") == (3, 0), 5, "stale zone after portal disconnect")
     assert dns(port, "example.com") == (5, 0)

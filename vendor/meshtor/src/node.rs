@@ -609,6 +609,19 @@ impl MeshNode {
 
 /// Connect two nodes over a real TCP socket with a real handshake.
 pub fn connect_nodes(a: &Arc<MeshNode>, b: &Arc<MeshNode>) -> io::Result<()> {
+    connect_loopback(a, b, |_| {})
+}
+
+#[cfg(test)]
+pub(crate) fn connect_nodes_fast(a: &Arc<MeshNode>, b: &Arc<MeshNode>) -> io::Result<()> {
+    connect_loopback(a, b, Link::approve_fast_in_lab)
+}
+
+fn connect_loopback(
+    a: &Arc<MeshNode>,
+    b: &Arc<MeshNode>,
+    configure: fn(&Link<TcpStream>),
+) -> io::Result<()> {
     use std::net::TcpListener;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let addr = listener.local_addr()?;
@@ -618,6 +631,7 @@ pub fn connect_nodes(a: &Arc<MeshNode>, b: &Arc<MeshNode>) -> io::Result<()> {
         let (sock, _) = listener.accept()?;
         sock.set_nodelay(true)?;
         let link = Link::accept(sock, &b2.id, b2.id.network())?;
+        configure(&link);
         b2.attach(link)?;
         Ok(())
     });
@@ -625,6 +639,7 @@ pub fn connect_nodes(a: &Arc<MeshNode>, b: &Arc<MeshNode>) -> io::Result<()> {
     let sock = TcpStream::connect(addr)?;
     sock.set_nodelay(true)?;
     let link = Link::initiate(sock, &a.id, a.id.network())?;
+    configure(&link);
     a.attach(link)?;
     accepting
         .join()

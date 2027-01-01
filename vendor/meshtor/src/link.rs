@@ -3,7 +3,9 @@
 //! Generic over the stream so the same code runs over TCP, over a SOCKS5 connection to a
 //! .onion, or over a delay-injecting wrapper for measurement.
 
-use crate::tfc::{self, Assembly, Shared, CELL, DATA, PERIOD};
+#[cfg(test)]
+use crate::tfc::DATA;
+use crate::tfc::{self, Assembly, Batch, Pace, Shared, Transmitter, CELL};
 use std::io::{self, Read, Write};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -115,12 +117,14 @@ impl<S: LinkStream> Link<S> {
         let session = Arc::new(Mutex::new(session));
         let (tx, rx) = mpsc::sync_channel(1);
         let keys = Arc::clone(&session);
+        let pace = Pace::connected();
+        let send_pace = pace.clone();
         std::thread::Builder::new()
             .name("mesh-writer".into())
             .spawn(move || {
                 let _permit = permit;
                 let mut output = output;
-                let _ = write_records(&mut output, keys, rx);
+                let _ = write_records(&mut output, keys, rx, send_pace);
                 output.shutdown_link();
             })?;
         Ok(Link {
@@ -129,7 +133,7 @@ impl<S: LinkStream> Link<S> {
                 session,
                 peer_addr,
                 limit,
-                next: Instant::now(),
+                records: Assembly::new(pace),
             },
             writer: LinkWriter { tx, peer_addr },
             peer_static,
@@ -152,6 +156,11 @@ impl<S: LinkStream> Link<S> {
         self.reader.recv()
     }
 
+    #[cfg(test)]
+    pub(crate) fn approve_fast_in_lab(&self) {
+        self.reader.records.approve_fast_in_lab();
+    }
+
     pub fn split(self) -> io::Result<(LinkReader<S>, LinkWriter)> {
         Ok((self.reader, self.writer))
     }
@@ -162,11 +171,11 @@ pub struct LinkReader<R: Read> {
     session: Shared,
     peer_addr: [u8; 16],
     limit: Option<Duration>,
-    next: Instant,
+    records: Assembly,
 }
 
 struct Pending {
-    frame: Zeroizing<Vec<u8>>,
+    batch: Batch,
     done: mpsc::Sender<()>,
 }
 
@@ -182,9 +191,13 @@ impl<R: Read> LinkReader<R> {
 
     pub fn recv(&mut self) -> io::Result<(FrameType, Vec<u8>)> {
         let start = Instant::now();
-        let mut frame = Assembly::default();
         let mut wire = [0; CELL];
         loop {
+            if let Some(frame) = self.records.take() {
+                let (kind, data) = decode_frame(&frame)
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "mesh frame"))?;
+                return Ok((kind, data.to_vec()));
+            }
             // Cover is traffic on the socket, but it cannot keep a SOCKS
             // probe waiting for an application response indefinitely.
             if self.limit.is_some_and(|limit| start.elapsed() >= limit) {
@@ -193,12 +206,11 @@ impl<R: Read> LinkReader<R> {
                     "mesh frame timeout",
                 ));
             }
-            let now = Instant::now();
-            if self.next > now + PERIOD * 16 {
-                std::thread::sleep(self.next - (now + PERIOD * 16));
+            let delay = self.records.delay();
+            if !delay.is_zero() {
+                std::thread::sleep(delay);
             }
             self.stream.read_exact(&mut wire)?;
-            self.next = self.next.max(Instant::now()) + PERIOD;
             let plain = Zeroizing::new(
                 self.session
                     .lock()
@@ -206,11 +218,7 @@ impl<R: Read> LinkReader<R> {
                     .open_cell(&wire)
                     .map_err(hs_err)?,
             );
-            if frame.push(&plain)? {
-                let (kind, data) = decode_frame(&frame.bytes)
-                    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "mesh frame"))?;
-                return Ok((kind, data.to_vec()));
-            }
+            self.records.push(&plain)?;
         }
     }
 }
@@ -231,7 +239,7 @@ impl LinkWriter {
         let closed = || io::Error::new(io::ErrorKind::BrokenPipe, "mesh writer stopped");
         self.tx
             .send(Pending {
-                frame: Zeroizing::new(encode_frame(t, payload)),
+                batch: Batch::new(vec![encode_frame(t, payload)])?,
                 done,
             })
             .map_err(|_| closed())?;
@@ -243,29 +251,26 @@ fn write_records<W: Write>(
     stream: &mut W,
     keys: Shared,
     rx: mpsc::Receiver<Pending>,
+    pace: Pace,
 ) -> io::Result<()> {
     let mut pending = None;
-    let mut offset = 0;
+    let mut output = Transmitter::default();
+    let mut slot = Instant::now() + pace.period();
     loop {
-        let slot = Instant::now() + PERIOD;
         if pending.is_none() {
-            match rx.recv_timeout(PERIOD) {
+            match rx.recv_timeout(slot.saturating_duration_since(Instant::now())) {
                 Ok(frame) => pending = Some(frame),
                 Err(mpsc::RecvTimeoutError::Timeout) => (),
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
             }
         }
         std::thread::sleep(slot.saturating_duration_since(Instant::now()));
-        let remaining = pending.as_ref().map_or(&[][..], |p| &p.frame[offset..]);
-        let body = tfc::cell(remaining);
-        let wire = keys.lock().unwrap().seal_cell(&body[..]).map_err(hs_err)?;
-        stream.write_all(&wire)?;
+        output.prepare(&pace, &keys, pending.as_mut().map(|p| &mut p.batch))?;
+        stream.write_all(&output.wire)?;
         stream.flush()?;
-        if remaining.len() > DATA {
-            offset += DATA;
-        } else if let Some(frame) = pending.take() {
-            offset = 0;
-            let _ = frame.done.send(());
+        slot = tfc::next_slot(slot, Instant::now(), pace.period());
+        if pending.as_ref().is_some_and(|p| p.batch.done()) {
+            let _ = pending.take().unwrap().done.send(());
         }
     }
 }

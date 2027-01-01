@@ -1,5 +1,6 @@
 from pathlib import Path
 import base64
+import zlib
 import sys
 import tempfile
 import unittest
@@ -48,6 +49,36 @@ class FileTests(unittest.TestCase):
         self.assertIn("SHA-256", self.events[-1])
         self.a.unshare(fid)
         self.assertFalse(self.a.local)
+
+    def test_fast_window_waits_for_publisher_budget_and_obeys_cancel(self):
+        callbacks = []
+        self.b.schedule = lambda delay, action: callbacks.append((delay, action))
+        with patch("shelf.time.monotonic", return_value=10):
+            self.offer()
+            self.a.receive("bob", self.replies.pop()[1])
+            for _, block in self.wire:
+                self.b.receive("alice", block)
+        self.assertFalse(self.replies)
+        delay, resume = callbacks.pop()
+        self.assertTrue(100 <= delay <= 125)
+        self.b.cancel("Cancelled")
+        resume()
+        self.assertFalse(self.replies or self.dst.exists())
+
+    def test_bounded_independent_blocks(self):
+        fid = self.offer()
+        self.a.receive("bob", self.replies.pop()[1])
+        first = self.wire[0][1]
+        self.assertTrue(first["body"].startswith("~"))
+        self.assertLess(len(first["body"]), 512)
+        raw = base64.b64decode(first["body"][1:])
+        for malformed in (raw[:-1], raw+b"x", raw+raw, zlib.compress(bytes(CHUNK+1)),
+                          zlib.compress(bytes(CHUNK-1)), b"invalid"):
+            event = dict(t="data", id=fid, offset=0, body="~"+base64.b64encode(malformed).decode())
+            self.b.receive("alice", event)
+            self.assertFalse(self.b.pending["buf"])
+        self.b.receive("alice", first)
+        self.assertEqual(self.b.pending["buf"], self.src.read_bytes()[:CHUNK])
 
     def test_direct_offer_cannot_be_fetched_by_other_peer(self):
         fid = self.offer("bob")

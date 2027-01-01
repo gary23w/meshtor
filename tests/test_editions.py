@@ -32,7 +32,7 @@ class Copies(unittest.TestCase):
         self.tx, self.rx = Edition(), Edition()
         self.up, self.down = Link("reader"), Link("origin", "other", "third")
         self.now = time.monotonic()
-        self.text = "a" * (BLOCK - 1) + "🌍" + "b" * (BLOCK * 7)
+        self.text = "a" * (BLOCK - 1) + "🌍" + "".join(chr(98+i) * BLOCK for i in range(7))
         self.tx.change(self.key, True, dict(action="publish", title="News", public=True,
                                             body=self.text, source="https://example.org/news"))
 
@@ -203,7 +203,9 @@ class Copies(unittest.TestCase):
         self.assertFalse(any(p[0] == "other" for p in self.rx.pending.values()))
 
     def test_bounded_pipelining_and_small_copy(self):
-        self.tx.change(self.key, True, dict(action="publish", title="Large", body="x"*LIMIT, public=True))
+        self.tx.change(self.key, True, dict(action="publish", title="Large",
+                                            body="".join(chr(65+i)*BLOCK for i in range(LIMIT//BLOCK)),
+                                            public=True))
         self.accept()
         self.change("sync")
         self.rx.tick(self.down, self.now)

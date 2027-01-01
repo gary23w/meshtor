@@ -8,6 +8,7 @@ import secrets
 import stat
 import time
 import unicodedata
+import zlib
 
 LIMIT = 16 * 1024 * 1024
 CHUNK = 24 * 1024
@@ -25,10 +26,32 @@ def valid_id(fid):
     return isinstance(fid, str) and bool(re.fullmatch("[0-9a-f]{24}", fid))
 
 
+def encode_block(chunk):
+    # Each stream contains only the selected file bytes. No shared dictionary.
+    packed = zlib.compress(chunk, 2)
+    if len(packed) + 64 < len(chunk):
+        return "~" + base64.b64encode(packed).decode("ascii")
+    return base64.b64encode(chunk).decode("ascii")
+
+
+def decode_block(body, size):
+    packed = body.startswith("~")
+    raw = base64.b64decode(body[1:] if packed else body, validate=True)
+    if packed:
+        reader = zlib.decompressobj()
+        raw = reader.decompress(raw, size + 1)
+        if not reader.eof or reader.unused_data or reader.unconsumed_tail:
+            raise ValueError("Invalid compressed file block")
+    if len(raw) != size:
+        raise ValueError("Invalid file block size")
+    return raw
+
+
 class Shelf:
     """Requests name only an opaque ID. Paths never come from the network."""
 
-    def __init__(self, send, notify):
+    def __init__(self, send, notify, schedule=None):
+        self.schedule = schedule
         self.send = send
         self.notify = notify
         self.local = {}
@@ -86,8 +109,17 @@ class Shelf:
         self._more()
 
     def _more(self):
-        peer, fid = self.pending["key"]
-        self.send(peer, dict(t="get", id=fid, offset=len(self.pending["buf"])))
+        p = self.pending
+        # Highly compressible windows can finish inside the publisher's
+        # 100 ms request limit. Wait locally without blocking the desktop.
+        now = time.monotonic()
+        wait = p.get("next_get", 0) - now
+        if self.schedule and wait > 0:
+            self.schedule(int(wait * 1000) + 1, lambda: self._more() if self.pending is p else None)
+            return
+        peer, fid = p["key"]
+        p["next_get"] = now + .12
+        self.send(peer, dict(t="get", id=fid, offset=len(p["buf"])))
 
     def cancel(self, reason):
         self.pending = None
@@ -127,7 +159,7 @@ class Shelf:
             self.rate[peer] = now
             for i in range(start, min(start + WINDOW * CHUNK, len(data)), CHUNK):
                 self.send(peer, dict(t="data", id=fid, offset=i,
-                          body=base64.b64encode(data[i:i + CHUNK]).decode("ascii")))
+                          body=encode_block(data[i:i + CHUNK])))
         elif kind == "data" and self.pending and key == self.pending["key"]:
             p = self.pending
             offset, body = event.get("offset"), event.get("body")
@@ -135,10 +167,8 @@ class Shelf:
                     or len(body) > CHUNK * 4 // 3):
                 return
             try:
-                block = base64.b64decode(body, validate=True)
-            except ValueError:
-                return
-            if len(block) != min(CHUNK, p["meta"]["size"] - offset):
+                block = decode_block(body, min(CHUNK, p["meta"]["size"] - offset))
+            except (ValueError, zlib.error):
                 return
             p["updated"] = time.monotonic()
             p["buf"].extend(block)

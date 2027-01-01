@@ -71,6 +71,47 @@ pub(super) fn unpack_piece(frame: &[u8]) -> Option<String> {
     ))
 }
 
+// Only remove the final base64 wrapper of known private data frames.
+// Preserve the original header and compression marker byte for byte.
+fn private_suffix(prefix: &str) -> Option<&'static str> {
+    if prefix.starts_with("{\"t\":\"data\",") {
+        Some("\"}")
+    } else if prefix.starts_with("[\"library1\",\"piece\",")
+        || prefix.starts_with("[\"reading1\",\"piece\",") {
+        Some("\"]")
+    } else {
+        None
+    }
+}
+
+pub(super) fn pack_private(line: &str) -> Option<Vec<u8>> {
+    let suffix = private_suffix(line)?;
+    let (header, payload) = line.strip_suffix(suffix)?.rsplit_once('"')?;
+    let marker = if payload.starts_with('~') { "~" } else { "" };
+    let encoded = payload.strip_prefix(marker)?;
+    if encoded.len() < 128 || header.len() > 256 || !valid(line, true) {
+        return None;
+    }
+    let raw = data_encoding::BASE64.decode(encoded.as_bytes()).ok()?;
+    let mut frame = format!("\0B{header}\"{marker}\0").into_bytes();
+    frame.extend(raw);
+    Some(frame)
+}
+
+pub(super) fn unpack_private(frame: &[u8]) -> Option<String> {
+    let body = frame.strip_prefix(b"\0B")?;
+    let split = body.iter().take(259).position(|b| *b == 0)?;
+    let prefix = std::str::from_utf8(&body[..split]).ok()?;
+    let suffix = private_suffix(prefix)?;
+    let raw = &body[split+1..];
+    if !(prefix.ends_with('"') || prefix.ends_with("\"~")) || !valid(prefix, true)
+        || raw.is_empty() || raw.len() > MAX_LINE
+        || prefix.len() + raw.len().div_ceil(3)*4 + suffix.len() > MAX_LINE {
+        return None;
+    }
+    Some(format!("{prefix}{}{suffix}", data_encoding::BASE64.encode(raw)))
+}
+
 pub(super) fn wire_message(line: &str) -> Option<std::borrow::Cow<'_, [u8]>> {
     match line.strip_prefix("\0G") {
         Some(body) if body.starts_with(PIECE) => pack_piece(body).map(std::borrow::Cow::Owned),
@@ -516,6 +557,25 @@ mod tests {
         }
         assert!(wire_message(&format!("\0G{PIECE}oops")).is_none());
         assert_eq!(wire_message("hello").unwrap().as_ref(), b"hello");
+    }
+    #[test]
+    fn known_private_payloads_round_trip_without_base64_overhead() {
+        for marker in ["", "~"] {
+            let b64 = data_encoding::BASE64.encode(&vec![0xff; 24*1024]);
+            for line in [
+                format!("{{\"t\":\"data\",\"body\":\"{marker}{b64}\"}}"),
+                format!("[\"reading1\",\"piece\",\"id\",0,\"{marker}{b64}\"]"),
+                format!("[\"library1\",\"piece\",\"id\",1,\"{marker}{b64}\"]"),
+            ] {
+                let frame = pack_private(&line).unwrap();
+                assert!(frame.len() < 25 * 1024);
+                assert_eq!(unpack_private(&frame).unwrap(), line);
+                assert!(unpack_private(&frame[..8]).is_none());
+                assert!(unpack_private(&[frame, vec![0; MAX_LINE]].concat()).is_none());
+            }
+        }
+        assert!(pack_private("{\"t\":\"text\",\"body\":\"abcd\"}").is_none());
+        assert!(unpack_private(b"\0Bbad\0hello").is_none());
     }
     #[test]
     fn only_global_find_reports_quality_and_reserved_queue_pressure() {

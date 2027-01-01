@@ -43,8 +43,11 @@ const WAIT: Duration = Duration::from_secs(40);
 const GREETING: &[u8] = b"mt-live-1\n";
 const PORT: u16 = 9002;
 
-fn data_frame(src: Addr, dst: Addr, direct: bool, line: &str) -> Option<Vec<u8>> {
-    let content = social::wire_message(line)?;
+fn data_frame(src: Addr, dst: Addr, private: bool, direct: bool, line: &str) -> Option<Vec<u8>> {
+    let content = match (private && direct).then(|| social::pack_private(line)).flatten() {
+        Some(bytes) => std::borrow::Cow::Owned(bytes),
+        None => social::wire_message(line)?,
+    };
     let mut body = Vec::with_capacity(content.len() + 3);
     body.push(packet::CHAT);
     if direct {
@@ -60,14 +63,15 @@ fn queued_data(
     rx: &mut mpsc::Receiver<(bool, String)>,
     src: Addr,
     dst: Addr,
+    private: bool,
     first: usize,
 ) -> impl Iterator<Item = Vec<u8>> + '_ {
     let (mut bytes, mut slots) = (first, 3);
     std::iter::from_fn(move || {
-        while slots > 0 && bytes < 48 * 1024 {
+        while slots > 0 && bytes < 8 * 1024 {
             slots -= 1;
             let (direct, line) = rx.try_recv().ok()?;
-            if let Some(data) = data_frame(src, dst, direct, &line) {
+            if let Some(data) = data_frame(src, dst, private, direct, &line) {
                 bytes += data.len();
                 return Some(data);
             }
@@ -287,28 +291,21 @@ impl Network {
         let (mut read, mut write) = link.split();
         let me = self.clone();
         let writer = async move {
-            if acknowledge
-                && !matches!(
-                    timeout(WAIT, write.send(FrameType::PeerDirectory, &entries)).await,
-                    Ok(Ok(()))
-                )
-            {
-                return;
+            // Announce all capabilities together. The directory, when owed,
+            // is first so the remote side can finish attaching immediately.
+            let mut initial = Vec::new();
+            if acknowledge {
+                initial.push((FrameType::PeerDirectory, entries));
             }
             if !me.private {
-                // Legacy clients silently ignore unknown control prefixes.
-                // Never send a larger frame before the other end opts in.
                 for capability in [&b"\x002"[..], b"\x00M2", b"\x00G2", quality::HELLO] {
                     let mut body = vec![packet::CHAT];
                     body.extend(capability);
-                    let hello = packet::build_ipv6(me.id.addr(), peer, &body);
-                    if !matches!(
-                        timeout(WAIT, write.send(FrameType::Data, &hello)).await,
-                        Ok(Ok(()))
-                    ) {
-                        return;
-                    }
+                    initial.push((FrameType::Data, packet::build_ipv6(me.id.addr(), peer, &body)));
                 }
+            }
+            if !initial.is_empty() && !matches!(timeout(WAIT, write.send_many(initial)).await, Ok(Ok(()))) {
+                return;
             }
             let mut tick = tokio::time::interval(Duration::from_secs(45));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -374,7 +371,7 @@ impl Network {
                     },
                     line=rx.recv()=> {
                         let Some((direct,line))=line else{break};
-                        let Some(data) = data_frame(me.id.addr(), peer, direct, &line) else {continue};
+                        let Some(data) = data_frame(me.id.addr(), peer, me.private, direct, &line) else {continue};
                         active = true;
                         (FrameType::Data,data)
                     }
@@ -383,11 +380,11 @@ impl Network {
                     if t != FrameType::Data {
                         return write.send(t, &data).await;
                     }
-                    write.send(t, &data).await?;
-                    for next in queued_data(&mut rx, me.id.addr(), peer, data.len()) {
-                        write.send(FrameType::Data, &next).await?;
-                    }
-                    Ok(())
+                    let size = data.len();
+                    let mut batch = vec![(t, data)];
+                    batch.extend(queued_data(&mut rx, me.id.addr(), peer, me.private, size)
+                        .map(|next| (FrameType::Data, next)));
+                    write.send_many(batch).await
                 };
                 if !matches!(timeout(WAIT, send).await, Ok(Ok(()))) {
                     break;
@@ -572,6 +569,11 @@ impl Network {
                             continue;
                         }
                         let direct = b[41..].starts_with(b"\x00D");
+                        if self.private && direct && b[43..].starts_with(b"\0B") {
+                            let Some(line) = social::unpack_private(&b[43..]) else { break };
+                            let _ = self.inbox.send((peer, true, line));
+                            continue;
+                        }
                         let Ok(line) = std::str::from_utf8(&b[if direct { 43 } else { 41 }..])
                         else {
                             break;
@@ -652,6 +654,16 @@ async fn control(n: Arc<Network>, socket: &str) -> Result<()> {
                 timeout(Duration::from_secs(3), sock.read_exact(&mut msg)).await,
                 Ok(Ok(_))
             ) {
+                return;
+            }
+            // Only on the local desktop control socket. Peer messages,
+            // browser requests and file sizes never change the clock.
+            if matches!(&msg, b"RATE\n" | b"FAST\n" | b"SLOW\n") {
+                if &msg != b"RATE\n" {
+                    meshtor::tfc::offer_fast(&msg == b"FAST\n");
+                }
+                let (left, fast) = meshtor::tfc::rate_status();
+                let _ = sock.write_all(format!("{left} {fast}\n").as_bytes()).await;
                 return;
             }
             if &msg == b"INFO\n" {
@@ -1507,25 +1519,39 @@ async fn main() -> Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn file_encoding_is_scoped_to_private_direct_messages() {
+        let line = format!("{{\"t\":\"data\",\"body\":\"{}\"}}", "AAAA".repeat(42));
+        for (private, direct) in [(false, true), (true, false), (true, true)] {
+            let frame = data_frame([7;16], [9;16], private, direct, &line).unwrap();
+            let message = &frame[if direct { 43 } else { 41 }..];
+            if private && direct {
+                assert_eq!(social::unpack_private(message).unwrap(), line);
+            } else {
+                assert_eq!(message, line.as_bytes());
+            }
+        }
+    }
+
+    #[test]
     fn queued_frames_preserve_order_direct_flags_and_control_opportunities() {
         let (tx, mut rx) = mpsc::channel(8);
         let (src, dst) = ([7; 16], [9; 16]);
-        assert!(queued_data(&mut rx, src, dst, 0).next().is_none());
+        assert!(queued_data(&mut rx, src, dst, false, 0).next().is_none());
         for (i, line) in ["one", "two", "three", "four"].iter().enumerate() {
             tx.try_send((i == 1, line.to_string())).unwrap();
         }
-        let frames: Vec<_> = queued_data(&mut rx, src, dst, 42).collect();
+        let frames: Vec<_> = queued_data(&mut rx, src, dst, false, 42).collect();
         assert_eq!(frames.len(), 3);
         assert_eq!(&frames[0][41..], b"one");
         assert_eq!(&frames[1][41..], b"\x00Dtwo");
         assert_eq!(&frames[2][41..], b"three");
-        assert_eq!(queued_data(&mut rx, src, dst, 48 * 1024).count(), 0);
+        assert_eq!(queued_data(&mut rx, src, dst, false, 48 * 1024).count(), 0);
         assert_eq!(rx.try_recv().unwrap().1, "four");
         tx.try_send((true, "\0G[\"global1\",\"piece\",bad]".into()))
             .unwrap();
         tx.try_send((false, "valid".into())).unwrap();
         assert_eq!(
-            &queued_data(&mut rx, src, dst, 1).next().unwrap()[41..],
+            &queued_data(&mut rx, src, dst, false, 1).next().unwrap()[41..],
             b"valid"
         );
     }

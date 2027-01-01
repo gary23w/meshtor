@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -1091,6 +1092,64 @@ class Desktop:
 
         self.later(installed_packs, loaded)
 
+    def speed_controls(self):
+        page = self.content
+        status = pack(page, label("Checking peer speed…", "block", True))
+        pack(page, label("Steady cover uses about 45 MB per hour per link. A faster minute needs both peers. "
+                         "Web browsing uses its own Tor connection.", "fine", True))
+        actions = pack(page, row())
+        state = {"busy": False}
+
+        def control(command):
+            if self.content is not page or state["busy"]:
+                return
+            state["busy"] = True
+            actions.set_sensitive(False)
+
+            def request():
+                try:
+                    with socket.socket(socket.AF_UNIX) as sock:
+                        sock.settimeout(1)
+                        sock.connect("/run/meshtor/control")
+                        sock.sendall(command)
+                        left, fast = map(int, sock.makefile("rb").readline(64).split())
+                        return left, fast
+                except (ValueError, OSError):
+                    return None
+
+            def ready(value):
+                state["busy"] = False
+                if self.content is not page:
+                    return
+                actions.set_sensitive(value is not None)
+                if value is None:
+                    status.set_text("Peer speed unavailable")
+                    return
+                left, fast = value
+                start.set_sensitive(not left)
+                cancel.set_sensitive(bool(left))
+                status.set_text(f"Fast offer · {left}s left · {fast} fast links" if left else "Steady cover")
+
+            self.later(request, ready)
+
+        def confirm():
+            if self.message("Offer faster transfers for one minute?",
+                            "Each accepting peer link can use 60 MB plus network overhead, even when idle. "
+                            "The speed change is visible. Steady cover resumes automatically.", True):
+                control(b"FAST\n")
+
+        start = pack(actions, button("Offer a fast minute", confirm))
+        cancel = pack(actions, button("Return to steady", lambda: control(b"SLOW\n")))
+
+        def refresh():
+            if self.content is not page:
+                return False
+            control(b"RATE\n")
+            return True
+
+        refresh()
+        GLib.timeout_add_seconds(2, refresh)
+
     def privacy(self):
         route = pack(self.content, style(column(7), "hero"))
         style(route, "route")
@@ -1098,6 +1157,8 @@ class Desktop:
         self.route_detail = pack(route, label("", "caption", True))
         self.discovery = pack(route, label("", "fine", True))
         self.connection()
+        if not (SOURCE or DESTINATION):
+            self.speed_controls()
         toggle = pack(self.content, Gtk.CheckButton(label="Screen privacy"))
         toggle.set_active(self.shield)
         pack(self.content, label("Hide taskbar titles, tooltips and Home connection details. "

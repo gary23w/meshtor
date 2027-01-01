@@ -530,8 +530,9 @@ mod tests {
         let (a, a_inbox) = MeshNode::new(Identity::from_seed([41; 32]), Delivery::Local);
         let (hub, hub_inbox) = MeshNode::new(Identity::from_seed([42; 32]), Delivery::Local);
         let (b, b_inbox) = MeshNode::new(Identity::from_seed([43; 32]), Delivery::Local);
-        connect_nodes(&a, &hub).unwrap();
-        connect_nodes(&hub, &b).unwrap();
+        // Both ends of each test leg explicitly select the bulk clock.
+        crate::node::connect_nodes_fast(&a, &hub).unwrap();
+        crate::node::connect_nodes_fast(&hub, &b).unwrap();
         let service = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = service.local_addr().unwrap().port();
         let local = TcpListener::bind("127.0.0.1:0")

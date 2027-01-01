@@ -18,19 +18,25 @@ Global web access works with zero peers. Check **Internets** for the current web
 
 ## Bandwidth and privacy
 
-Run `status` to see the peer count on Global. The handshake binds both ends to MeshTor link v4. After key confirmation each direction writes a 1,992-byte authenticated record on an 80 ms schedule. Blank slots carry encrypted cover. A large frame spans several records. The length and padding are encrypted. Each side uses [Noise rekey](https://noiseprotocol.org/noise.html#rekey) on the corresponding direction after each successful record. A delayed write does not cause a catch-up burst.
+Run `status` to see the Global peer count. On MeshTor link v5 every connection uses encrypted 498-byte records. Both directions keep the same schedule whether the queue holds a file or is empty. A record can carry several frames, part of a large frame or just cover. After each authenticated record the corresponding direction advances its key using [Noise rekey](https://noiseprotocol.org/noise.html#rekey). Missed slots never cause a catch-up burst.
 
-**On a metered connection, count idle time.** The following upper bounds include both directions and exclude Tor and other network overhead.
+**Steady is the default.** Each direction schedules one record every 80 ms. The figures below include both directions in decimal MB before Tor, discovery, retransmissions and other network costs. They assume connected peers and no stalls. With no peers the gateway can still browse over Tor.
 
-| Connected links | Per minute | Per hour |
+| Links | Per minute | Per hour |
 | --- | ---: | ---: |
 | 0 | 0 B of link cover | 0 B of link cover |
-| 1 | 2.99 MB | 179.28 MB |
-| 4 | 11.96 MB | 717.12 MB |
+| 1 | 0.747 MB | 44.82 MB |
+| 4 | 2.988 MB | 179.28 MB |
 
-Global normally targets four peers and admits up to eight. The service limits the total to 16 paced links to leave space for private connections and directory handoffs. Additional CLI processes have separate budgets. A full process refuses new links. Each circuit counts separately. A direction can carry about 24 KiB/s of payload at most. Small frames, relays and congestion can reduce throughput. External web transfers do not go through this scheduler, but share the network connection.
+The earlier development build used 717.12 MB per hour across four links. The savings come with a smaller steady payload budget of about 5.85 KiB/s per direction per link. A fresh 1 MiB of incompressible data needs at least 175 seconds at that rate. Public text and selected file blocks can be compressed independently. A repeated block with the same length and digest in the current manifest only needs one verified copy. Clearing it drops that data. These optimizations leave credentials and browser streams alone.
 
-Observers can still see discovery, connection timing, circuit behavior, stalls and session duration. Relays handle routing metadata. Tor may combine or delay records. Key updates do not repair a compromised endpoint.
+### Offer a faster minute
+
+Open **Privacy → Offer a fast minute**, or run `meshtor speed fast`. Check `meshtor speed` for the remaining time and number of accepting links. Run `meshtor speed steady` or choose **Return to steady** to stop early. The other side must also offer. A remote peer, a web page or a new download cannot turn on your offer. Changing the rate is visible. It applies to any consenting link in that service, including new connections during the minute. The standalone terminal commands have their own process. Run `meshtor fast serve --password -` and `meshtor fast connect - -` to start a one-time offer at the first authenticated connection.
+
+During the overlap, each direction schedules 40 records every 40 ms. **Budget up to 59.76 MB per accepting link per minute plus overhead, even when idle.** Four accepting links can use 239 MB in that minute. The payload ceiling is about 468 KiB/s per direction per link. Slow paths, small frames, relay hops and congestion can lower throughput. Each hop has its own agreement. Expiry returns that connection to steady without dropping the session. Cover does not guarantee constant timing outside MeshTor. Tor can combine or delay records.
+
+Global targets four peers and admits up to eight. The process allows 16 total links including private connections, parallel circuits and directory handoffs. A full process refuses new connections. Web and external Mail use the Tor gateway and share the underlying network. Discovery, link lifetime, circuit behavior and stalls remain observable. Relays can see routing metadata. Key updates cannot repair a compromised endpoint.
 
 ## Offline roles
 

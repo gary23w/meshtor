@@ -20,7 +20,7 @@ Global finds peers automatically and [uses connection quality](docs/privacy.md#h
 
 **New in 0.7.1** · [Customize Loom](docs/loom.md), hide task names when sharing your screen or review [optional Steam setup](docs/loom.md#steam-for-linux). Chat and public listings can recover after a link drops. Try [Meridian Storm](docs/graphics.md#meridian-storm) while typing in Agent Garrett. [See the test results](docs/testing.md).
 
-**Building from source** · All peer links now use [padded records and timed cover](docs/tfc.md). Start Global or Private as usual. Web access follows the selected Internet's settings. Allow up to 3 MB per minute per connected link plus network overhead, including idle time. All peers need the updated build. The 0.7.1 download still has the earlier optional profiles.
+**Building from source** · All peer links now use [padded records and timed cover](docs/tfc.md). Start Global or Private as usual. Web access follows the selected Internet's settings. Steady cover uses about 44.82 MB per hour per connected link plus overhead. A faster minute needs consent from both peers. All peers need the updated build. The 0.7.1 download still has the earlier optional profiles.
 
 Press **Super+G** to connect Agent Garrett with a private key. The sign-in window works without page scripts. If Tor drops, hosted requests stay offline. [See the walkthrough](docs/desktop.md#open-agent-garrett) · [Release notes](docs/release-0.7.1.md)
 

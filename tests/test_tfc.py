@@ -70,6 +70,43 @@ class Policy(unittest.TestCase):
         self.assertLess(guard.index("nftables-isolated"), guard.index("nftables-offline"))
 
 
+@unittest.skipUnless(os.environ.get("MESHTOR_TEST_DISPLAY") and
+                     os.environ.get("MESHTOR_TEST_DISPLAY") == os.environ.get("DISPLAY"),
+                     "Use a disposable MeshTor test display")
+class PeerSpeed(unittest.TestCase):
+    def test_opening_privacy_or_declining_cannot_speed_up_a_link(self):
+        import desktop
+        page = desktop.column()
+        self.addCleanup(page.destroy)
+        ui = SimpleNamespace(content=page, message=Mock(return_value=False),
+                             later=lambda request, ready: ready(request()))
+        with (patch.object(desktop, "socket") as local,
+              patch.object(desktop.GLib, "timeout_add_seconds") as timer):
+            control = local.socket.return_value.__enter__.return_value
+            control.makefile.return_value.readline.side_effect = [b"0 0\n", b"60 0\n", b"53 1\n", b"0 0\n"]
+            desktop.Desktop.speed_controls(ui)
+            status, _, actions = page.get_children()
+            start, stop = actions.get_children()
+            self.assertFalse(stop.get_sensitive())
+            start.clicked()
+            control.sendall.assert_called_once_with(b"RATE\n")
+            self.assertIn("60 MB", ui.message.call_args.args[1])
+            ui.message.return_value = True
+            start.clicked()
+            control.sendall.assert_called_with(b"FAST\n")
+            self.assertFalse(start.get_sensitive())
+            self.assertTrue(stop.get_sensitive())
+            refresh = timer.call_args.args[1]
+            self.assertTrue(refresh())
+            self.assertIn("53s", status.get_text())
+            stop.clicked()
+            control.sendall.assert_called_with(b"SLOW\n")
+            self.assertTrue(start.get_sensitive())
+            self.assertFalse(stop.get_sensitive())
+            ui.content = None
+            self.assertFalse(refresh())
+
+
 class SealedMail(unittest.TestCase):
     def test_provider_roundtrip_without_a_key(self):
         with tempfile.TemporaryDirectory() as work:

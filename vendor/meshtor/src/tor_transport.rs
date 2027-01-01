@@ -77,16 +77,17 @@ impl<S: AsyncReadExt + AsyncWriteExt + Unpin> AsyncLink<S> {
                 Self::write_msg(&mut stream, &session.confirm()?).await?;
             }
             let session = std::sync::Arc::new(std::sync::Mutex::new(session));
+            let pace = tfc::Pace::connected();
             let (r, w) = stream.split();
             Ok(Self {
                 reader: AsyncLinkReader {
                     stream: r,
                     session: session.clone(),
                     peer_addr,
-                    records: tfc::Receiver::new(),
+                    records: tfc::Receiver::new(pace.clone()),
                 },
                 writer: AsyncLinkWriter {
-                    records: tfc::Sender::start(w, session, permit),
+                    records: tfc::Sender::start(w, session, permit, pace),
                     peer_addr,
                 },
             })
@@ -151,6 +152,25 @@ impl AsyncLinkWriter {
             "frame too large"
         );
         self.records.send(encode_frame(t, payload)).await
+    }
+
+    /// Pack only frames already queued in their scheduled order.
+    pub async fn send_many(&mut self, batch: Vec<(FrameType, Vec<u8>)>) -> Result<()> {
+        anyhow::ensure!(
+            batch.len() <= 32
+                && batch
+                    .iter()
+                    .all(|(_, b)| b.len() < crate::crypto::MAX_PLAINTEXT),
+            "batch too large"
+        );
+        self.records
+            .send_many(
+                batch
+                    .into_iter()
+                    .map(|(kind, data)| encode_frame(kind, &data))
+                    .collect(),
+            )
+            .await
     }
 }
 
@@ -446,6 +466,7 @@ mod tests {
             x.compat(),
             std::sync::Arc::new(std::sync::Mutex::new(a)),
             tfc::reserve().unwrap(),
+            tfc::Pace::default(),
         );
         let mut wire = [0; tfc::CELL];
         let start = Instant::now();
@@ -464,7 +485,7 @@ mod tests {
         let mut corrupt = wire;
         corrupt[5] ^= 1;
         assert!(b.open_cell(&corrupt).is_err());
-        assert_eq!(&b.open_cell(&wire).unwrap()[..5], &[0, 3, 1, 2, 3]);
+        assert_eq!(&b.open_cell(&wire).unwrap()[..6], &[0, 0, 3, 1, 2, 3]);
         assert!(b.open_cell(&wire).is_err());
         drop(tx);
         let mut tail = vec![];
@@ -545,10 +566,11 @@ mod tests {
             x.compat(),
             std::sync::Arc::new(std::sync::Mutex::new(a)),
             tfc::reserve().unwrap(),
+            tfc::Pace::default(),
         );
         let mut r = AsyncLinkReader {
             stream: y.compat(),
-            records: tfc::Receiver::new(),
+            records: tfc::Receiver::new(tfc::Pace::default()),
             session: std::sync::Arc::new(std::sync::Mutex::new(b)),
             peer_addr: [0; 16],
         };

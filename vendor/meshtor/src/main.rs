@@ -8,6 +8,15 @@ use meshtor::capability::{self, ProbeConfig};
 
 fn main() {
     let mut args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|v| v == "fast") {
+        if !args.get(2).is_some_and(|op| tfc_network(op)) {
+            eprintln!("Use meshtor fast followed by a network command.");
+            std::process::exit(2);
+        }
+        eprintln!("Offering fast cover for one minute from the first connection. Each consenting link can use 60 MB plus overhead, even idle.");
+        meshtor::tfc::offer_on_first_link();
+        args.remove(1);
+    }
     if args.get(1).is_some_and(|v| v == "tfc") {
         match tfc_command(&args[2..]) {
             Ok(true) => {
@@ -94,7 +103,7 @@ fn tfc_command(args: &[String]) -> io::Result<bool> {
         eprintln!("  meshtor tfc collect PACKET         read one packet from a binary pipe");
         eprintln!("  meshtor tfc open KEY PACKET OUT    verify and save once, offline");
         eprintln!(
-            "All mesh links use padding and cover by default, up to 3 MB/min per link plus overhead."
+            "All mesh links use padding and cover by default, about 44.82 MB/hour per link plus overhead."
         );
         return Ok(false);
     }
@@ -181,6 +190,7 @@ fn usage() {
     eprintln!("                                   expose the embedded Tor as a SOCKS5 proxy");
     eprintln!("  meshtor status                   what this machine can actually do");
     eprintln!("  meshtor keygen                   derive a node address from a fresh key");
+    eprintln!("  meshtor fast COMMAND ...         offer a faster minute to consenting peers (60 MB per link plus overhead)");
     eprintln!("  meshtor tfc help                 offline file transfer and link protection");
     eprintln!("  meshtor bench                    local performance measurements");
     eprintln!("  meshtor host [--name N] [--password P] [--rotate | --network ID] [--seed W]");
@@ -292,8 +302,8 @@ fn usage() {
 fn cmd_status() {
     let caps = capability::probe(&ProbeConfig::default());
     print!("{}", caps.report());
-    println!("Mesh link v4 uses padded records, key updates and timed cover by default.");
-    println!("Allow up to 3 MB/min per link plus network overhead, including idle links.");
+    println!("Mesh link v5 uses padded records, key updates and timed cover by default.");
+    println!("Steady cover uses about 44.82 MB/hour per link plus overhead. Run meshtor fast COMMAND for a mutual fast minute.");
 }
 
 fn cmd_keygen() {

@@ -10,13 +10,28 @@ See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer test
 
 These checks used development builds and isolated discovery labels. The published 0.7.1 image has its original optional profiles.
 
-- Two LAN peers with the default transport on loopback exchanged group messages and a sealed file. Both directions delivered 1,992-byte records on idle links before and after the transfer.
+- The two-peer loopback check measures both directions before, during and after a transfer. It checks that one offer alone leaves the link steady, that both sides send fast cover even when idle, and that either can return the active session to steady.
 - The Tor Project HTTPS check passed with zero peers and while a Global peer served a signed page. The complete page verified. Revoking web access closed the browser lease.
 - Global and Private-only services resolved public DNS and reached HTTPS over Tor. Disabling web access closed SOCKS and refused external DNS. A new private Internet started closed. Local names still resolved there.
 - A six-node simulation sent the first post before or after the first relay became ready. Both orderings reached the five readers in 12 repeats each. A late first link previously missed one reader. The same 48-write limit applies.
-- The full 3 MiB relay test verified every byte. Fixed pacing takes over two minutes at that size. The test still limits a stalled socket to 25 seconds and checks the final reply after the receiver has the file.
+- The full 3 MiB relay check opts into the fast clock on both local test legs. It verifies every byte, limits a stalled socket to 25 seconds and checks the final reply after the receiver has the file. The interactive tests use the normal clock.
 
-See [the bandwidth calculation and test commands](tfc.md). These tests do not cover a newly built ISO, physical data diodes or provider account sign-in.
+#### Protected transfer measurements
+
+The comparison used two native Linux debug builds on the same host over loopback. Timing started with a file request after the offer appeared and ended when the verified file was saved. The files each contained 96 KiB in four blocks. One was a repeated log line and the other contained random bytes. These are single local trials. The fast-minute timer and both peers' approval preceded the fast trial.
+
+| Test | Earlier mandatory build `cfd40dc` | Current steady | Mutually approved fast minute |
+| --- | ---: | ---: | ---: |
+| Scheduled four-link cover per hour, both directions | 717.12 MB | 179.28 MB | One minute only |
+| One idle loopback link, measured in both directions | 48.8 kB/s | 12.45 kB/s | Up to 996 kB/s by design |
+| Two short chat deliveries | 71 and 82 ms | 62 and 80 ms | — |
+| Repeated log | 5.64 s | 0.40 s | — |
+| Random bytes | 5.65 s | 16.72 s | 0.41 s |
+| Sealed 64 KiB packet | — | — | 0.28 s |
+
+Steady cover saved 75% of scheduled peer bytes. The random file took nearly three times as long in steady mode. A trial at 250 ms per record saved more bandwidth but failed five existing chat, directory and game timing checks. Keeping the 80 ms interval restored those checks without changing their deadlines. The tests measure protected peer records before Tor overhead. They do not establish a speed advantage over a direct web connection.
+
+See [the bandwidth calculation and test commands](tfc.md). These checks cover source builds. A combined ISO, physical data diodes and provider account sign-in need separate testing.
 
 ### Release 0.7.1 checks
 

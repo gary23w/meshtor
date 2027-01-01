@@ -220,7 +220,7 @@ class Chat:
         self.files_window = self.peer_job = self.feed_job = None
         self.ready = None
         if self.private:
-            self.shelf = Shelf(self.send_event, self.file_notice)
+            self.shelf = Shelf(self.send_event, self.file_notice, root.after)
         else:
             self.internets = Internets(self)
 
