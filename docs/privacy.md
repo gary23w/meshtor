@@ -10,6 +10,10 @@
 
 [Browser permissions and privacy](desktop.md#privacy-in-web) · [Disk encryption](installation.md#what-disk-encryption-covers)
 
+## Optional TFC profile
+
+Source builds with [TFC protection](tfc.md) offer separate masked Global and Private links. External gateways stay closed in both. Two offline roles handle application files with a separately provisioned key. Read the bandwidth and hardware limits before using them.
+
 ## Agent Garrett in MeshTor OS
 
 The [desktop launcher](../rootfs/usr/local/lib/meshtor/garrett_host.py) checks for the MeshTor firewall before starting Garrett. It gives the app a local SOCKS proxy with remote name resolution. Only the loopback names and addresses used on this computer bypass that proxy. The [network firewall](../rootfs/etc/nftables.conf) drops direct Internet connections from the desktop user, including processes that ignore proxy settings. Only the MeshTor services can make outbound Internet TCP connections. If Tor stops, the firewall stays in place. A pending chat request may resume when Tor reconnects.

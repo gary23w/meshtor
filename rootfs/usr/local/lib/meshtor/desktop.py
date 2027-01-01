@@ -508,12 +508,15 @@ class Desktop:
         if self.page == "Privacy":
             update_label(self.route_state, f"{flag}  ·  {peers}")
             update_label(self.route_detail, (
+                "Non-loopback traffic is blocked. Use the terminal for sealed files." if SOURCE or DESTINATION else
+                "Timed TFC cover is on for peer links. Web and public DNS are blocked." if TFC and ready else
                 "Local cable only. Nearby peers can see your LAN address." if OFFLINE else
                 "Waiting for a confirmed Tor route. Apps cannot fall back to direct internet." if not ready else
                 "This Internet allows peer traffic only. Public web access is off." if not web else
                 "Web and DNS use your Tor gateway. A login can still identify you."))
             update_label(self.discovery, (
                 "Global discovery is off for this boot." if OFFLINE or PRIVATE else
+                "Only the TFC Global network is discoverable." if TFC else
                 "Global discovery is on. Private boot turns it off."))
 
         if self.page == "Home":

@@ -28,6 +28,7 @@
 - [Find people, follow threads and share Internets in Chat](networks.md#chat-and-private-networks)
 - [Share Global pages](global-pages.md) or [use assets from participating sites](site-images.md)
 - [Choose a network mode and see who can access your data](privacy.md)
+- [Try TFC link masking and offline file handoff in a source build](tfc.md)
 - [Review browser permissions and privacy limits](desktop.md#privacy-in-web)
 
 ## Reference
