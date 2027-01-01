@@ -45,7 +45,7 @@ impl<S: AsyncReadExt + AsyncWriteExt + Unpin> AsyncLink<S> {
         Ok(buf)
     }
 
-    /// Every authenticated link owns a paced writer, including LAN and probes.
+    /// Every authenticated link owns a record writer, including LAN and probes.
     pub async fn handshake(
         mut stream: S,
         id: &Identity,
@@ -459,6 +459,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn standard_sends_only_needed_records_and_switches_without_losing_data() {
+        let (a, mut b) = session_pair();
+        let (x, mut y) = tokio::io::duplex(16 * tfc::CELL);
+        let pace = tfc::Pace::default();
+        let records = tfc::Assembly::new(pace.clone());
+        let tx = tfc::Sender::start(
+            x.compat(),
+            std::sync::Arc::new(std::sync::Mutex::new(a)),
+            tfc::reserve().unwrap(),
+            pace,
+        );
+        let mut wire = [0; tfc::CELL];
+        tx.send(vec![7; tfc::DATA + 6]).await.unwrap();
+        for n in [tfc::DATA + 6, 6] {
+            tokio::io::AsyncReadExt::read_exact(&mut y, &mut wire)
+                .await
+                .unwrap();
+            let body = b.open_cell(&wire).unwrap();
+            assert_eq!(body[0], 2);
+            assert_eq!(u16::from_be_bytes([body[1], body[2]]) as usize, n);
+        }
+        assert!(tokio::time::timeout(
+            tfc::PERIOD * 3,
+            tokio::io::AsyncReadExt::read_exact(&mut y, &mut wire)
+        )
+        .await
+        .is_err());
+        records.approve_fast_in_lab();
+        tx.send(vec![8, 9]).await.unwrap();
+        tokio::io::AsyncReadExt::read_exact(&mut y, &mut wire)
+            .await
+            .unwrap();
+        assert_eq!(&b.open_cell(&wire).unwrap()[..5], &[1, 0, 2, 8, 9]);
+        tokio::io::AsyncReadExt::read_exact(&mut y, &mut wire)
+            .await
+            .unwrap();
+        assert_eq!(&b.open_cell(&wire).unwrap()[..3], &[1, 0, 0]);
+    }
+
+    #[tokio::test]
     async fn tfc_wire_is_paced_even_when_idle_and_stops_on_drop() {
         let (a, mut b) = session_pair();
         let (x, mut y) = tokio::io::duplex(4 * tfc::CELL);
@@ -466,7 +506,7 @@ mod tests {
             x.compat(),
             std::sync::Arc::new(std::sync::Mutex::new(a)),
             tfc::reserve().unwrap(),
-            tfc::Pace::default(),
+            tfc::Pace::in_lab(Default::default()),
         );
         let mut wire = [0; tfc::CELL];
         let start = Instant::now();

@@ -126,7 +126,9 @@ For Chat, people on the same home Wi-Fi follow the same steps. Their connections
 
 In a private room select the audience first, then choose **Files → Host files**. Confirm the file selection and audience. A room-wide offer is also announced to later arrivals. Selecting a single member first restricts the offer and download to that peer's full session address.
 
-The sender hosts read-only copies in memory. Only selected regular files are eligible. The limit is 12 files and 16 MiB in total per room. There is no shared drive, incoming LAN socket or remote file path lookup. The recipient picks an offer and chooses **Save copy**. The client checks the length and SHA-256 before creating a new file and refuses to overwrite an existing one. The digest comes from the sender. It checks transfer integrity and cannot establish that a file is safe.
+In the current source, offer up to 12 regular files of up to 1 GiB each. Small snapshots share a 16 MiB memory budget. The sender reads larger files through a read-only descriptor and checks each window against its original digest. Keep the source unchanged. There is no shared drive or remote path lookup.
+
+The recipient picks an offer and chooses **Save copy**. Files above 16 MiB need temporary space beside the destination and a filesystem that supports hard links. Keep the room open for automatic retries. The same peer must offer the same file again within three minutes of the last progress. The receiver checks length and SHA-256 before publishing a new file and refuses to overwrite an existing one. The digest comes from the sender and cannot establish that a file is safe. See [peer timing and transfer limits](tfc.md).
 
 **Stop sharing** removes a hosted copy. Closing the Files panel leaves the room running. Close the room to stop all of its offers. Other members may already have saved copies. [Sharing code](../rootfs/usr/local/lib/meshtor/shelf.py)
 

@@ -630,6 +630,47 @@ impl Network {
         self.clone().attach(link, expected, true).await
     }
 }
+fn mode_file(lab: bool) -> &'static std::path::Path {
+    std::path::Path::new(if lab { "link-mode" } else { "/var/lib/meshtor-link/mode" })
+}
+
+fn load_mode(path: &std::path::Path) -> Result<bool> {
+    match std::fs::read(path) {
+        Ok(v) if v == b"tfc\n" => Ok(true),
+        Ok(v) if v == b"standard\n" => Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        _ => anyhow::bail!("unable to read peer timing preference"),
+    }
+}
+
+#[test]
+fn timing_preference_restores_but_never_guesses_at_a_broken_file() {
+    let folder = std::env::temp_dir().join(format!("mt-mode-{}", rand_core::OsRng.next_u64()));
+    std::fs::create_dir(&folder).unwrap();
+    let path = folder.join("mode");
+    assert!(!load_mode(&path).unwrap());
+    for enabled in [true, false, true] {
+        save_mode(&path, enabled).unwrap();
+        assert_eq!(load_mode(&path).unwrap(), enabled);
+    }
+    std::fs::write(&path, b"?").unwrap();
+    assert!(load_mode(&path).is_err());
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(folder).unwrap();
+}
+
+fn save_mode(path: &std::path::Path, enabled: bool) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = path.with_extension("next");
+    let mut f = std::fs::OpenOptions::new().create(true).truncate(true).write(true)
+        .mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&tmp)?;
+    f.write_all(if enabled { b"tfc\n" } else { b"standard\n" })?;
+    f.sync_all()?;
+    std::fs::rename(tmp, path)?;
+    Ok(())
+}
+
 async fn control(n: Arc<Network>, socket: &str) -> Result<()> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let path = std::path::Path::new(socket);
@@ -640,6 +681,8 @@ async fn control(n: Arc<Network>, socket: &str) -> Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o660))?;
     let bound = Arc::new(Semaphore::new(16));
     let rooms = Arc::new(Semaphore::new(4));
+    let changes = Arc::new(tokio::sync::Mutex::new(()));
+    let lab = socket == "control";
     loop {
         let (mut sock, _) = listener.accept().await?;
         let Ok(permit) = bound.clone().try_acquire_owned() else {
@@ -647,6 +690,7 @@ async fn control(n: Arc<Network>, socket: &str) -> Result<()> {
         };
         let n = n.clone();
         let rooms = rooms.clone();
+        let changes = changes.clone();
         tokio::spawn(async move {
             let _permit = permit;
             let mut msg = [0u8; 5];
@@ -656,14 +700,33 @@ async fn control(n: Arc<Network>, socket: &str) -> Result<()> {
             ) {
                 return;
             }
-            // Only on the local desktop control socket. Peer messages,
-            // browser requests and file sizes never change the clock.
-            if matches!(&msg, b"RATE\n" | b"FAST\n" | b"SLOW\n") {
-                if &msg != b"RATE\n" {
+            // Never accept timing choices from room messages or the web gateway.
+            if matches!(&msg, b"MODE\n" | b"TFC1\n" | b"TFC0\n" | b"RATE\n" | b"FAST\n" | b"SLOW\n") {
+                let _change = changes.lock().await;
+                if !matches!(&msg, b"MODE\n" | b"RATE\n") && !lab
+                    && !sock.peer_cred().is_ok_and(|p| matches!(p.uid(), 0 | 1000)) {
+                    let _ = sock.write_all(b"DENIED\n").await;
+                    return;
+                }
+                if matches!(&msg, b"TFC1\n" | b"TFC0\n") {
+                    let enable = &msg == b"TFC1\n";
+                    if !matches!(tokio::task::spawn_blocking(move || save_mode(mode_file(lab), enable)).await, Ok(Ok(()))) {
+                        let _ = sock.write_all(b"ERROR\n").await;
+                        return;
+                    }
+                    meshtor::tfc::set_cover(enable);
+                } else if matches!(&msg, b"FAST\n" | b"SLOW\n") {
                     meshtor::tfc::offer_fast(&msg == b"FAST\n");
                 }
                 let (left, fast) = meshtor::tfc::rate_status();
-                let _ = sock.write_all(format!("{left} {fast}\n").as_bytes()).await;
+                let reply = if matches!(&msg, b"MODE\n" | b"TFC1\n" | b"TFC0\n") {
+                    let (cover, incoming, reporting) = meshtor::tfc::cover_status();
+                    format!("{} {left} {fast} {incoming} {reporting}\n", cover as u8)
+                } else {
+                    format!("{left} {fast}\n")
+                };
+                drop(_change);
+                let _ = sock.write_all(reply.as_bytes()).await;
                 return;
             }
             if &msg == b"INFO\n" {
@@ -1144,6 +1207,8 @@ async fn serve() -> Result<()> {
     let boot = std::fs::read_to_string("/proc/cmdline")?;
     let has = |flag| boot.split_ascii_whitespace().any(|v| v == flag);
     ensure!(!has("meshtor.source") && !has("meshtor.destination"), "offline TFC endpoint");
+    // Restore before the first connection, including after automatic uplink recovery.
+    meshtor::tfc::set_cover(load_mode(mode_file(lab.is_some()))?);
     let label = lab.as_deref().unwrap_or("official-v1");
     let (dns, socks, http, path) = if lab.is_none() {
         (53, 9150, 8118, "/run/meshtor/control".to_owned())

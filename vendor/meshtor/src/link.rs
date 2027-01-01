@@ -255,20 +255,26 @@ fn write_records<W: Write>(
 ) -> io::Result<()> {
     let mut pending = None;
     let mut output = Transmitter::default();
-    let mut slot = Instant::now() + pace.period();
     loop {
+        let wait = output.wait(&pace, pending.is_some());
         if pending.is_none() {
-            match rx.recv_timeout(slot.saturating_duration_since(Instant::now())) {
+            match rx.recv_timeout(wait) {
                 Ok(frame) => pending = Some(frame),
                 Err(mpsc::RecvTimeoutError::Timeout) => (),
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
             }
         }
-        std::thread::sleep(slot.saturating_duration_since(Instant::now()));
+        let remaining = output.remaining();
+        if !remaining.is_zero() {
+            std::thread::sleep(remaining);
+        }
         output.prepare(&pace, &keys, pending.as_mut().map(|p| &mut p.batch))?;
+        if output.wire.is_empty() {
+            continue;
+        }
         stream.write_all(&output.wire)?;
         stream.flush()?;
-        slot = tfc::next_slot(slot, Instant::now(), pace.period());
+        output.written();
         if pending.as_ref().is_some_and(|p| p.batch.done()) {
             let _ = pending.take().unwrap().done.send(());
         }
@@ -357,7 +363,7 @@ mod tests {
     }
 
     #[test]
-    fn blocking_links_cover_idle_slots_and_handle_fragmented_frames() {
+    fn blocking_links_signal_standard_and_handle_fragmented_frames() {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = server.local_addr().unwrap();
         let key = crate::crypto::NetworkKey::random();

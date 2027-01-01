@@ -12,7 +12,7 @@
 
 ## Peer connections
 
-All peer links in the current source use [fixed-size records, timed cover and per-record key updates](tfc.md). Web and public DNS still follow the active Internet's gateway settings. Only the offline file transfer roles handle handoff keys on MeshTor OS. A public audience can read a public post even when each connection is protected.
+All peer links in the current source use [encrypted fixed-size records and per-record key updates](tfc.md). Standard sends on demand and exposes activity timing. **Settings → Config → TFC mode** adds a fixed outgoing schedule, including cover while idle. Incoming timing depends on the sender. Web and public DNS still follow the active Internet's gateway settings. Only the offline file transfer roles handle handoff keys on MeshTor OS. A public audience can read a public post even when each connection is protected.
 
 ## Agent Garrett in MeshTor OS
 

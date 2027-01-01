@@ -33,7 +33,8 @@ def stop(process):
 
 
 def start(stack, path, binary, lan):
-    path.mkdir()
+    path.mkdir(exist_ok=True)
+    assert not (path / "control").exists()
     dns = next(p for p in (port() for _ in range(64)) if 10000 <= p <= 50000 and abs(p-lan) > 2)
     env = dict(MT_LAB="tfc-local", MT_OFFLINE="1", MT_LAN_PORT=str(lan), MT_OFFSET=str(dns),
                HOME=str(path), PATH=os.defpath)
@@ -45,6 +46,25 @@ def start(stack, path, binary, lan):
         assert process.poll() is None, "lab daemon exited"
         time.sleep(.1)
     raise RuntimeError("lab failed to start")
+
+
+def restart_mode(root, live):
+    """The owner choice survives a service restart. Consent to high rates does not."""
+    home = root / "restart"
+    for enabled in (0, 1, 0):
+        with ExitStack() as stack:
+            path = start(stack, home, live, port())
+            def control(cmd):
+                with connect(stack, path, cmd) as sock:
+                    return tuple(map(int, sock.makefile("rb").readline(64).split()))
+            assert control(b"MODE\n") == (enabled, 0, 0, 0, 0)
+            if enabled:
+                assert control(b"TFC0\n")[0] == 0
+            else:
+                assert control(b"TFC1\n")[0] == 1
+                assert control(b"FAST\n")[0] > 0
+        path.unlink(missing_ok=True)
+    print("Fresh boot, service restart, offer reset and restored Standard passed.")
 
 
 def connect(stack, path, command):
@@ -135,7 +155,17 @@ def observe_link(stack, listener, destination):
         for events, n in zip(samples, start):
             assert 80 <= len(events) - n <= 800, "expected fast cover even when idle"
 
-    return check_cover, check_fast
+    def check_idle(covered=()):
+        time.sleep(.25)
+        start = [len(events) for events in samples]
+        time.sleep(1.2)
+        counts = [len(events) - n for events, n in zip(samples, start)]
+        assert not errors
+        for index, count in enumerate(counts):
+            assert (10 <= count <= 18 if index in covered else count <= 2), counts
+        print(f"Idle sample (1.2 s) · {counts} records, {sum(counts) * 498} B before Tor")
+
+    return check_cover, check_fast, check_idle
 
 
 def pair(root, live, sealed):
@@ -156,26 +186,26 @@ def pair(root, live, sealed):
         up = stack.enter_context(a.makefile("rb"))
         ida = expect(up, b"READY\t").split(b"\t")[1]
         b = connect(stack, join, b"ROOM\nPEER " + token + b" 127.0.0.1\n")
-        check_cover, check_fast = observe_link(stack, listener, lan)
+        check_cover, check_fast, check_idle = observe_link(stack, listener, lan)
         down = stack.enter_context(b.makefile("rb"))
         idb = expect(down, b"READY\t").split(b"\t")[1]
         expect(up, b"PEERS\t" + idb)
         expect(down, b"PEERS\t" + ida)
-        check_cover()
         def rate(path, message=b"RATE\n"):
             with connect(stack, path, message) as sock:
                 return tuple(map(int, sock.makefile("rb").readline(64).split()))
 
-        assert rate(host) == rate(join) == (0, 0)
-        assert rate(host, b"FAST\n")[0] > 0
-        check_cover()
-        assert rate(join) == (0, 0) and rate(host)[1] == 0
-        for sender, receiver, peer in [(a, down, ida), (b, up, idb)]:
-            sent = time.monotonic()
-            sender.sendall(b"1\t*\tgroup traffic\n")
-            assert expect(receiver, b"IN\t") == b"IN\t" + peer + b"\t0\tgroup traffic"
+        def chat(label):
+            for speaker, listener, peer in [(a, down, ida), (b, up, idb)]:
+                sent = time.monotonic()
+                speaker.sendall(b"1\t*\tgroup traffic\n")
+                assert expect(listener, b"IN\t") == b"IN\t" + peer + b"\t0\tgroup traffic"
+                print(f"{label} chat delivered in {1000 * (time.monotonic() - sent):.0f} ms.")
 
-            print(f"Steady chat delivered in {1000 * (time.monotonic() - sent):.0f} ms.")
+        assert rate(host, b"MODE\n") == rate(join, b"MODE\n") == (0, 0, 0, 0, 1)
+        assert rate(host, b"FAST\n") == (0, 0)
+        check_idle()
+        chat("Standard")
 
         def send(sock, dest, event):
             sock.sendall(b"1\t" + dest + b"\t" + json.dumps(event, separators=(",", ":")).encode() + b"\n")
@@ -205,9 +235,21 @@ def pair(root, live, sealed):
         # Same four chunks, very different amounts of information.
         repeated = root / "sample.log"
         repeated.write_bytes((b"field guide: signed reference material\n" * 3000)[:4 * CHUNK])
-        sample(repeated, "Steady-compressible")
         unique = root / "random.dat"
         unique.write_bytes(os.urandom(4 * CHUNK))
+        sample(unique, "Standard-random")
+        assert rate(host, b"TFC1\n")[0] == 1
+        check_idle((1,))
+        assert rate(join, b"MODE\n") == (0, 0, 0, 1, 1)
+        chat("Mixed")
+        assert rate(join, b"TFC1\n")[0] == 1
+        check_cover()
+        assert rate(host) == rate(join) == (0, 0)
+        assert rate(host, b"FAST\n")[0] > 0
+        check_cover()
+        assert rate(join) == (0, 0) and rate(host)[1] == 0
+        chat("Steady")
+        sample(repeated, "Steady-compressible")
         sample(unique, "Steady-random")
         check_cover()
         assert rate(join, b"FAST\n")[0] > 0
@@ -238,6 +280,13 @@ def pair(root, live, sealed):
         assert rate(host, b"SLOW\n")[0] == 0
         check_cover()
         print("Both directions kept cover. One offer had no effect. Either side can stop.")
+        assert rate(host, b"FAST\n")[0] > 0
+        for path in (host, join):
+            assert rate(path, b"TFC0\n")[:2] == (0, 0)
+            assert rate(path) == (0, 0)
+        check_idle()
+        chat("Restored Standard")
+        sample(unique, "Restored-random")
 
 
 def main():
@@ -269,6 +318,7 @@ def main():
         assert (root / "collected").read_bytes() == packet.read_bytes()
         assert sealed_mail.unpack(sealed_mail.load(copy)) == packet.read_bytes()
         run("relay", key, root / "refused", error=True)
+        restart_mode(root, live)
         pair(root, live, copy)
         out = root / "verified"
         run("open", key, root / "received.mtp", out)

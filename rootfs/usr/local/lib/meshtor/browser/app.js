@@ -613,7 +613,7 @@ function preferences() {
     field("Welcome text","intro","textarea",s.doc.intro,320);
     field("Page accent","color",colors,s.doc.color);
   } else field("Open the browser on","start",[home,...Object.keys(s.doc?.pages || {})],s.start);
-  note("Peer links use encryption, padding and timed cover. Steady cover uses about 45 MB per hour per link plus network overhead. Open Privacy to offer a faster minute.");
+  note("Peer links are encrypted. Standard sends on demand. For fixed outgoing cover, open Settings → Config → TFC mode. Web traffic uses a separate gateway.");
   if (s.mode !== "offline") {
     field("Allow web and public DNS through Tor","web","checkbox",s.web);
     note("Changing this affects all apps using the local gateways. Existing connections close. Chat and other mesh tools run separately.");

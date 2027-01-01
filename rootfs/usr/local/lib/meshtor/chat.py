@@ -1090,7 +1090,7 @@ class Chat:
                 self.root.after(2, self.pump)
 
     def send_event(self, dest, event):
-        self.transmit(dest, json.dumps(event, separators=(",", ":")))
+        return self.transmit(dest, json.dumps(event, separators=(",", ":")))
 
     def file_notice(self, msg):
         self.status(msg, GOLD)
@@ -1106,8 +1106,8 @@ class Chat:
         panel = box(w, padx=18, pady=14)
         panel.pack(fill="both", expand=True)
         label(panel, "Shared files", TEXT, 17, True).pack(fill="x")
-        label(panel, "Host read-only copies in memory while this window’s room is open. "
-              "Closing the room stops sharing. Recipients can keep downloads.",
+        label(panel, "Keep shared files unchanged and the room open. Large files are read from disk as needed. "
+              "Recipients can keep their copies. In TFC mode both peers can offer a fast minute in Config.",
               DIM, 9, wraplength=654).pack(fill="x", pady=6)
         rows = tk.Listbox(panel, bg=PANEL, fg=TEXT, selectbackground=LINE, selectforeground=MINT,
                           highlightthickness=0, relief="flat", exportselection=False, height=9)
@@ -1115,7 +1115,7 @@ class Chat:
         keys = []
         footer = box(panel)
         footer.pack(fill="x", pady=6)
-        self.file_status = label(panel, "12 files maximum · 16 MiB total · Open only files you trust.", DIM, 9, wraplength=660)
+        self.file_status = label(panel, "Up to 12 files · 1 GiB each · Open only files you trust.", DIM, 9, wraplength=660)
         self.file_status.pack(fill="x")
         progress = label(panel, "", MINT, 9)
         progress.pack(fill="x")
@@ -1134,7 +1134,9 @@ class Chat:
                     rows.insert("end", f"  {who}    ·    {format_size(info['size'])}    ·    {info['name']}")
             p = self.shelf.pending
             if p:
-                progress.config(text=f"Receiving   {100 * len(p['buf']) // p['meta']['size']}%")
+                rate = p["received"] / 1024 / max(.01, time.monotonic() - p["started"])
+                state = "Waiting for peer" if p["paused"] else f"Receiving · {rate:.1f} KiB/s average"
+                progress.config(text=f"{state} · {100 * p['received'] // p['meta']['size']}%")
             else:
                 progress.config(text="No active download")
             w.after(400, update)
@@ -1146,12 +1148,21 @@ class Chat:
             if not names or not messagebox.askyesno("Share selected files",
                     f"Allow {audience} to download {len(names)} selected file(s) while you host them?", parent=w):
                 return
-            try:
+            def prepare():
                 for path in names:
-                    self.shelf.publish(path, dest)
-                self.file_notice("Sharing with " + audience + ".")
-            except (ValueError, OSError) as error:
-                self.file_notice(str(error))
+                    yield from self.shelf.publish_steps(path, dest)
+            steps = prepare()
+            def step():
+                try:
+                    amount = next(steps)
+                except StopIteration:
+                    self.file_notice("Sharing with " + audience + ".")
+                except (ValueError, OSError) as error:
+                    self.file_notice(str(error))
+                else:
+                    self.file_notice("Checking selected file · " + format_size(amount))
+                    self.root.after(1, step)
+            step()
 
         def selected():
             choice = rows.curselection()
@@ -1169,7 +1180,7 @@ class Chat:
                 try:
                     self.shelf.request(key, target)
                     self.file_notice("Receiving a private copy. Do not run untrusted downloads.")
-                except ValueError as error:
+                except (OSError, ValueError) as error:
                     self.file_notice(str(error))
 
         def stop():

@@ -34,6 +34,9 @@ SOURCE = "meshtor.source" in BOOT
 DESTINATION = "meshtor.destination" in BOOT
 PRIVATE = "meshtor.private" in BOOT or SOURCE or DESTINATION
 OWNER = accounts.administrator()
+# Match the local transport socket's owner check, including a live boot
+# where the owner has not set a sudo password.
+LINK_OWNER = os.getuid() in (0, 1000)
 ORBIT = ["/usr/bin/python3", "-I", "/usr/local/lib/meshtor/orbit.py"]
 NAV = (("Home", "loom-home-symbolic"), ("Applications", "loom-apps-symbolic"),
        ("Studio", "loom-studio-symbolic"), ("Software", "loom-software-symbolic"),
@@ -919,6 +922,9 @@ class Desktop:
                     or (title == "Files" and q in "pcmanfm file manager")):
                 items.append((title, lambda c=command: self.run(*c), icon))
         if q:
+            if not (SOURCE or DESTINATION) and q in ("config", "tfc", "tfc mode", "peer speed", "cover traffic"):
+                device_match = ("Config · TFC mode", lambda: self.go("Settings", device="Config"),
+                                "loom-privacy-symbolic")
             if q in "customize loom appearance typeface font text size colour color palette spacing theme scale":
                 items.append(("Customize Loom", lambda: self.go("Settings", device="Loom"), "preferences-color-symbolic"))
             for title, icon, keywords in DEVICES:
@@ -1094,26 +1100,51 @@ class Desktop:
 
     def speed_controls(self):
         page = self.content
-        status = pack(page, label("Checking peer speed…", "block", True))
-        pack(page, label("Steady cover uses about 45 MB per hour per link. A faster minute needs both peers. "
-                         "Web browsing uses its own Tor connection.", "fine", True))
+        line = pack(page, row())
+        pack(line, label("TFC mode", "heading"), True)
+        toggle = pack(line, Gtk.Switch())
+        toggle.set_valign(Gtk.Align.CENTER)
+        toggle.get_accessible().set_name("TFC mode")
+        toggle.set_sensitive(False)
+        status = pack(page, label("Checking peer settings…", "block", True))
+        pack(page, label("Standard sends on demand. Transfer timing is visible. TFC sends at a fixed pace, "
+                         "even when idle. Each outgoing link uses about 22 MB/hour plus overhead and carries "
+                         "up to 5.85 KiB/s at steady speed.", "fine", True))
+        pack(page, label("Both modes encrypt peer links. For cover in both directions, both people must enable TFC. "
+                         "Web traffic is separate. No mode guarantees anonymity.", "fine", True))
         actions = pack(page, row())
-        state = {"busy": False}
+        state = {"busy": False, "enabled": None, "updating": False}
+
+        def reflect(enabled):
+            state["updating"] = True
+            toggle.set_active(enabled)
+            toggle.set_state(enabled)
+            state["updating"] = False
 
         def control(command):
             if self.content is not page or state["busy"]:
                 return
             state["busy"] = True
+            toggle.set_sensitive(False)
             actions.set_sensitive(False)
 
             def request():
                 try:
-                    with socket.socket(socket.AF_UNIX) as sock:
-                        sock.settimeout(1)
-                        sock.connect("/run/meshtor/control")
-                        sock.sendall(command)
-                        left, fast = map(int, sock.makefile("rb").readline(64).split())
-                        return left, fast
+                    def ask(cmd):
+                        with socket.socket(socket.AF_UNIX) as sock:
+                            sock.settimeout(2)
+                            sock.connect("/run/meshtor/control")
+                            sock.sendall(cmd)
+                            with sock.makefile("rb") as reply:
+                                return tuple(map(int, reply.readline(64).split()))
+                    if command in (b"FAST\n", b"SLOW\n"):
+                        left, fast = ask(command)
+                        command_mode = b"MODE\n"
+                    else:
+                        command_mode = command
+                    enabled, left, fast, incoming, total = ask(command_mode)
+                    if enabled in (0, 1) and 0 <= left <= 60 and 0 <= incoming <= total <= 16:
+                        return bool(enabled), left, fast, incoming, total
                 except (ValueError, OSError):
                     return None
 
@@ -1121,16 +1152,47 @@ class Desktop:
                 state["busy"] = False
                 if self.content is not page:
                     return
-                actions.set_sensitive(value is not None)
                 if value is None:
-                    status.set_text("Peer speed unavailable")
+                    reflect(bool(state["enabled"]))
+                    status.set_text("Peer settings unavailable. Retrying…")
+                    if command != b"MODE\n":
+                        self.message("TFC mode", "Could not confirm the change. Check the current mode before sending.")
                     return
-                left, fast = value
+                enabled, left, fast, incoming, total = value
+                state["enabled"] = enabled
+                reflect(enabled)
+                toggle.set_sensitive(LINK_OWNER)
+                actions.set_sensitive(enabled and LINK_OWNER)
                 start.set_sensitive(not left)
                 cancel.set_sensitive(bool(left))
-                status.set_text(f"Fast offer · {left}s left · {fast} fast links" if left else "Steady cover")
+                title = "TFC · Steady outgoing cover" if enabled else "Standard · On demand"
+                if left:
+                    title = f"TFC · Fast offer · {left}s left · {fast} fast links"
+                status.set_text(title + (f"\n{incoming} of {total} links report incoming cover" if total else
+                                         "\nNo peer reports yet"))
 
             self.later(request, ready)
+
+        def switch_mode(_, enabled):
+            if state["updating"]:
+                return False
+            previous = state["enabled"]
+            if not LINK_OWNER or state["busy"] or previous is None or previous == enabled:
+                return True
+            state["busy"] = True
+            reflect(previous)
+            prompt = ("Enable TFC mode?", "All outgoing mesh links will send cover even when idle. "
+                      "Allow about 45 MB/hour per link when both sides use steady cover, plus overhead. "
+                      "Large transfers will take longer.") if enabled else (
+                      "Return to Standard?", "Outgoing transfer timing will become visible. "
+                      "This stops cover and cancels any fast offer. Peer links stay encrypted.")
+            accepted = self.message(*prompt, True)
+            state["busy"] = False
+            if accepted:
+                control(b"TFC1\n" if enabled else b"TFC0\n")
+            return True
+
+        toggle.connect("state-set", switch_mode)
 
         def confirm():
             if self.message("Offer faster transfers for one minute?",
@@ -1144,7 +1206,7 @@ class Desktop:
         def refresh():
             if self.content is not page:
                 return False
-            control(b"RATE\n")
+            control(b"MODE\n")
             return True
 
         refresh()
@@ -1273,6 +1335,14 @@ class Desktop:
                                          Gtk.IconSize.BUTTON)
 
     def settings(self, device=None):
+        if device == "Config" and not (SOURCE or DESTINATION):
+            pack(self.content, button("Back to Settings", lambda: self.go("Settings"), "go-previous-symbolic"))
+            pack(self.content, label("Config", "key"))
+            self.speed_controls()
+            pack(self.content, label("The owner sets this for everyone on this machine. Installed systems "
+                                     "remember it. A fresh live boot starts in Standard. "
+                                     "Both peers must offer a fast minute.", "fine", True))
+            return
         if device == "Loom":
             import loom_ui
             self.content.themes = {}
@@ -1284,6 +1354,9 @@ class Desktop:
             DevicePanel(self, device)
             return
         import stacks
+        if not (SOURCE or DESTINATION):
+            pack(self.content, button("Config · TFC mode", lambda: self.go("Settings", device="Config"),
+                                      "loom-privacy-symbolic"))
         library = stacks.menu()
         if library["items"]:
             line = pack(self.content, row())

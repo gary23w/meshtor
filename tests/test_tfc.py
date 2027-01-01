@@ -80,31 +80,72 @@ class PeerSpeed(unittest.TestCase):
         self.addCleanup(page.destroy)
         ui = SimpleNamespace(content=page, message=Mock(return_value=False),
                              later=lambda request, ready: ready(request()))
-        with (patch.object(desktop, "socket") as local,
+        with (patch.object(desktop, "LINK_OWNER", True), patch.object(desktop, "socket") as local,
               patch.object(desktop.GLib, "timeout_add_seconds") as timer):
             control = local.socket.return_value.__enter__.return_value
-            control.makefile.return_value.readline.side_effect = [b"0 0\n", b"60 0\n", b"53 1\n", b"0 0\n"]
+            control.makefile.return_value.__enter__.return_value.readline.side_effect = [
+                b"0 0 0 0 1\n", b"1 0 0 0 1\n", b"60 0\n", b"1 60 0 0 1\n",
+                b"1 53 1 1 1\n", b"0 0\n", b"1 0 0 1 1\n", b"0 0 0 1 1\n", b"ERROR\n"]
             desktop.Desktop.speed_controls(ui)
-            status, _, actions = page.get_children()
+            line, status, _, _, actions = page.get_children()
+            toggle = line.get_children()[1]
             start, stop = actions.get_children()
+            self.assertIn("Standard", status.get_text())
+            self.assertFalse(actions.get_sensitive())
+            toggle.set_active(True)
+            self.assertFalse(toggle.get_active())
+            control.sendall.assert_called_once_with(b"MODE\n")
+            ui.message.return_value = True
+            toggle.set_active(True)
+            self.assertTrue(toggle.get_active())
+            control.sendall.assert_called_with(b"TFC1\n")
+            self.assertTrue(actions.get_sensitive())
             self.assertFalse(stop.get_sensitive())
+            ui.message.return_value = False
             start.clicked()
-            control.sendall.assert_called_once_with(b"RATE\n")
+            self.assertEqual(control.sendall.call_count, 2)
             self.assertIn("60 MB", ui.message.call_args.args[1])
             ui.message.return_value = True
             start.clicked()
-            control.sendall.assert_called_with(b"FAST\n")
+            self.assertEqual(control.sendall.call_args_list[-2].args, (b"FAST\n",))
             self.assertFalse(start.get_sensitive())
             self.assertTrue(stop.get_sensitive())
             refresh = timer.call_args.args[1]
             self.assertTrue(refresh())
             self.assertIn("53s", status.get_text())
             stop.clicked()
-            control.sendall.assert_called_with(b"SLOW\n")
+            self.assertEqual(control.sendall.call_args_list[-2].args, (b"SLOW\n",))
             self.assertTrue(start.get_sensitive())
             self.assertFalse(stop.get_sensitive())
+            ui.message.return_value = False
+            toggle.set_active(False)
+            self.assertTrue(toggle.get_active())
+            ui.message.return_value = True
+            toggle.set_active(False)
+            control.sendall.assert_called_with(b"TFC0\n")
+            self.assertFalse(toggle.get_active())
+            self.assertIn("Standard", status.get_text())
+            self.assertTrue(refresh())
+            self.assertFalse(toggle.get_sensitive())
+            self.assertIn("unavailable", status.get_text())
             ui.content = None
             self.assertFalse(refresh())
+
+    def test_secondary_account_sees_mode_without_write_controls(self):
+        import desktop
+        page = desktop.column()
+        self.addCleanup(page.destroy)
+        ui = SimpleNamespace(content=page, message=Mock(), later=lambda job, ready: ready(job()))
+        with (patch.object(desktop, "LINK_OWNER", False), patch.object(desktop, "socket") as local,
+              patch.object(desktop.GLib, "timeout_add_seconds")):
+            control = local.socket.return_value.__enter__.return_value
+            control.makefile.return_value.__enter__.return_value.readline.return_value = b"1 0 0 1 2\n"
+            desktop.Desktop.speed_controls(ui)
+            line, status, _, _, actions = page.get_children()
+            self.assertFalse(line.get_children()[1].get_sensitive())
+            self.assertFalse(actions.get_sensitive())
+            self.assertIn("1 of 2", status.get_text())
+            control.sendall.assert_called_once_with(b"MODE\n")
 
 
 class SealedMail(unittest.TestCase):
