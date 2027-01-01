@@ -14,6 +14,17 @@ See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer test
 - The build started from the verified 0.6.9 image, with its kernel, installer and boot files. We compiled the Rust executables and Storm, regenerated desktop assets and reinstalled the verified Garrett package. The Debian package status file matched the verified 0.6.5 image byte for byte. We restored its missing package records before installing the 14 additional packages for Luanti. The 845-package image passed `dpkg --audit`. This check did not exercise a disk installation or a paid AI request.
 - The [publisher](../tools/publish_iso.py) checks the tagged runtime files against the actual ISO before it can release a draft.
 
+#### Live Tor checks on 0.7.0
+
+We checked the [release ISO checksum](installation.md#verify-the-download) and extracted its network service. These tests ran that service under Linux in WSL with temporary identities and separate, randomly named discovery groups. They used live Tor without joining the public Global group.
+
+- **Browsing with zero peers.** The [Web gateway test](../tests/live_global_web.py) delayed the first TLS exchange. Both HTTPS requests passed the Tor Project’s exit check. The first connection finished on its original circuit. The second used a different exit and completed in 0.728 seconds. Disabling web access closed the route.
+- **Discovery and chat.** The [peer test](../tests/live_peers.py) resolved a public name through the gateway over UDP and TCP, then fetched an HTTPS page through both proxies. Two peers discovered each other and exchanged test messages in both directions. After one disconnected, the other removed it and connected to a fresh third peer automatically.
+- **Posts, replies and discovery through a relay.** Three clients connected to each other. We limited the [signed message forwarding](../rootfs/usr/local/lib/meshtor/public_mesh.py) in the test to A ↔ B ↔ C while keeping all three transport links open. C received A’s post through B. A received C’s reply through B in the same thread. C also received A’s signed listing through B and verified the invitation against A’s original network. The [earlier VM test](#earlier-test-with-a-chain-of-peers) used a chain with no direct A–C link.
+- **Switching providers.** In the [three-peer test](../tests/live_quality.py), all three peers measured both neighbors. The reader estimated 0.741 and 0.939 seconds for its two links. We paused its preferred provider. The reader switched after 2.383 seconds and verified all 21,560 bytes of the signed page in 3.179 seconds, including the wait. The first provider became eligible again when it resumed.
+
+These results describe individual connections. They don’t measure public peer availability, guarantee a faster route or establish anonymity.
+
 ### Release 0.6.9 checks
 
 - **Boot media** — We verified the 0.6.8 ISO hash, retained its Debian packages, kernel, Tor gateway and signed Garrett 1.1.79 bundle, then rebuilt the live filesystem and boot media. We compared the release ISO’s file list, kernel, initial RAM disk, boot menu and live filesystem to their inputs. The [release verifier](../tools/garrett_release.py) checked the upstream signature, package contents and separate MeshTor desk.

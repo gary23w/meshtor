@@ -6,9 +6,15 @@
 
 MeshTor OS is brought to you by the [Fuck Data Brokers community](https://agent.garrettstimpson.ca/discord).
 
-**Boot a USB drive and host your own Internet.** MeshTor OS is a Linux desktop that connects people peer to peer over Tor. Open **Web → Create Internet**, name your network and send a friend an invitation. They can open your signed front page, read a sensor at `garden.mesh` or get files from you. You need no MeshTor account, rented server, public domain or router setup.
+**Browse, chat and host your own Internet over Tor.** Boot MeshTor OS from a USB drive and connect to Wi-Fi or Ethernet. The default **Global** mode routes web traffic, mail, public DNS lookups and peer-to-peer connections through Tor. The [firewall](docs/privacy.md#what-keeps-ordinary-apps-offline) blocks desktop apps from connecting directly to the Internet, even if Tor drops.
+
+Global finds peers automatically and [uses connection quality](docs/privacy.md#how-global-chooses-a-connection) to choose relays and page providers. You can browse as soon as **TOR READY** appears, even with zero peers. No MeshTor account, subscription or router setup required.
 
 **[Download MeshTor OS 0.7.0 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.7.0/meshtor-os-0.7.0-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.7.0) · [Demos and designs](docs/demos.md)
+
+**Your Linux desktop.** Press **Ctrl+L** in Web to enter an HTTPS address or a full onion address. You can [install Debian apps](docs/desktop.md#owner-access-and-apps), [start a private room](docs/networks.md#create-a-private-room-for-friends-or-family) or [publish a page](docs/global-pages.md) without renting a server.
+
+**What websites see.** Public sites normally see a Tor exit address. Some block Tor connections. Signing in can identify you, and sites can link visits through cookies or browser fingerprints. MeshTor Web has different fingerprinting protections from Tor Browser. [See what stays private](docs/privacy.md#who-can-see-what).
 
 [![Loom’s Start panel with Garrett, quick launch and network status in a live MeshTor OS VM](docs/loom-start.png)](docs/desktop.md)
 
@@ -34,9 +40,13 @@ Boot the ISO for [themed desktops and apps](docs/demos.md#desktop-and-apps), [Me
 
 ## How the peers meet
 
-On a standard boot, **Global** finds other computers through rotating onion addresses. A volunteer introduces two peers and steps out of the conversation. The peers make their own encrypted connection. Public posts and signed listings can travel beyond those immediate neighbors. For a quiet start, boot **Private networks only** to skip Global discovery.
+**Check your connection.** On a standard boot, Global looks for peers through rotating onion addresses and retries if you’re alone. The [peer count on Home](docs/installation.md#first-boot) shows the computers connected directly to yours. Once a peer connects, open **Chat** to exchange messages or **Web → Discover** to find Internets. Choose **Private networks only** at boot to skip Global discovery.
 
-**P2P behind a router.** Both computers make outbound connections that meet at a [rendezvous inside Tor](https://community.torproject.org/onion-services/overview/). This solves the NAT hole-punching problem without opening an inbound port or exchanging home IP addresses. The peer link stays inside Tor. MeshTor adds a [Noise handshake](docs/privacy.md#peer-to-peer) and fresh encryption keys for each link.
+**Peer to peer over Tor.** A volunteer introduces two computers and steps out of the conversation. Both computers make outbound connections that [meet inside Tor](https://community.torproject.org/onion-services/overview/). They exchange no home IP addresses and need no open inbound port. MeshTor adds a [Noise handshake](docs/privacy.md#peer-to-peer) and fresh encryption keys for each link.
+
+**How Global picks a route.** Your computer measures how quickly neighbors reply and how much data is waiting to go out. It favors responsive peers when forwarding public posts and signed listings. In a [three-peer test over live Tor](docs/testing.md#live-tor-checks-on-070), a signed post traveled from A through B to C. The reply came back through B, and C discovered A’s listed Internet the same way.
+
+**If a connection slows down.** Global keeps the parts of a page it has verified and can [ask another peer for the rest](docs/global-pages.md#how-global-switches-providers) when that peer offers the same signed copy. For an ordinary HTTPS site, Web can [try another Tor circuit on the next connection](docs/privacy.md#how-global-handles-a-slow-website). Existing connections stay on their original circuit. MeshTor peers never serve as your web exit.
 
 **How much does each device carry?** With $n$ computers, connecting every pair takes $n(n-1)/2$ links. Global [limits each computer to eight neighbors](src/live.rs). Each link has two ends, so the total number of direct links is bounded by
 
@@ -44,15 +54,15 @@ $$L \leq \frac{n\,\min(8,n-1)}{2}.$$
 
 At 1,000 computers that’s at most **4,000 links** across the mesh, compared with 499,500 for every pair. This bounds the number of peer connections per device. Delivery still depends on which peers are online and willing to relay.
 
-**How does Global handle a slow peer?** Each computer times replies from its own neighbors. If a download stalls, it can keep the blocks it verified and [request missing blocks from another provider](docs/global-pages.md#how-global-switches-providers) of the same signed page. Ordinary browsing works with zero neighbors. For a slow HTTPS site, Web can [try a different Tor circuit on the next connection](docs/privacy.md#how-global-handles-a-slow-website). MeshTor peers never serve as your web exit.
-
 ## Your Internet, your keys
+
+Open **Web → Create Internet**, name your network and invite a friend. They can open your signed front page, read a sensor at `garden.mesh` or get files from you.
 
 Leave **List on Global** off for an invitation-only Internet. MeshTor creates a random 128-bit membership secret and a separate signing key. An invitation lets a visitor join. Only the owner’s key can sign a new front page. Compare the full owner ID with your friend and send any passphrase separately. Keep your computer on that Internet while you host it. [Create your first Internet](docs/networks.md#start-an-internet) · [How the signatures work](docs/networks.md#how-access-and-signatures-work)
 
 [![Create an Internet in Web, with an optional passphrase and public listing turned off](docs/loom-create.png)](docs/networks.md#start-an-internet)
 
-**What stays private?** Your `.mesh` names resolve locally. New Internets start with public DNS and web access off. When enabled, ordinary web traffic uses your own Tor gateway, even with zero peers. Your neighbors never act as your web exits. Public posts are readable by strangers, and logins can identify you. Web has different fingerprinting protections from Tor Browser. [Privacy and network modes](docs/privacy.md)
+**What stays private?** Your `.mesh` names resolve locally. New Internets start with public DNS and web access off. You can [enable both through Tor](docs/networks.md#personal-dns-and-iot-readings). Anyone who receives a public post can read and save it. For local connections without Tor, choose **Offline peers on a local network** at boot. LAN peers can see your local IP address. [Compare network modes](docs/networks.md#internets-and-devices).
 
 ## Meet Agent Garrett on Loom
 
@@ -77,7 +87,7 @@ Switch themes under **Start → Settings** and watch the open desk change with t
 1. Mount the ISO as a virtual DVD in a VM, or write it as a disk image to a spare USB drive. **Writing the USB erases it.** The [VM launchers](docs/build.md#trying-a-build) default to 2 GiB of RAM.
 2. Boot from the DVD or USB. The default **Start MeshTor OS live - Automatic global mesh** joins Global. Choose **Private networks only** to skip it.
 3. Choose a private [administrator password](docs/desktop.md#owner-access-and-apps) and type it twice at the console. It lasts until shutdown.
-4. Click the hat or press **Super+Space** to open Start. Connect to Wi-Fi or Ethernet. When Home shows **TOR READY**, open **Web**. You can browse with zero peers.
+4. Click the hat or press **Super+Space** to open Start. Connect to Wi-Fi or Ethernet. When Home shows **TOR READY**, open **Web** and [check your Tor connection](docs/installation.md#check-your-tor-connection).
 
 Live sessions discard changes at shutdown. Public chat can reach people beyond your direct peers. [Privacy and network modes](docs/privacy.md)
 

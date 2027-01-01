@@ -40,8 +40,8 @@ Boot from your USB drive or virtual DVD and choose **Start MeshTor OS live**. If
 | What you see | What it means |
 | --- | --- |
 | CONNECTING | The local gateway is starting or the network link is down. Check the link and clock. The service retries automatically. |
-| TOR READY with 0 direct peers | Tor and the local gateway have started. You can try an HTTPS site now. Public chat has nobody to deliver to yet. |
-| One or more direct peers | Those peers can receive new chat lines and exchange contact hints with you. The count only covers your immediate neighbors. |
+| TOR READY with 0 direct peers | You can browse on Global now. MeshTor keeps looking for peers automatically. Public chat has nobody to deliver to yet. |
+| One or more direct peers | Open **Chat** to talk to your neighbors or **Web → Discover** to look for shared Internets. The count only covers your direct connections. Public posts, replies and signed listings can travel farther. |
 
 The status check reads a local control socket. The desktop also looks for a default IPv4 route. It cannot guarantee the next site is reachable. Turn off the network adapter if you want a completely disconnected session. Closing Chat leaves global discovery running on a standard boot.
 
@@ -52,6 +52,14 @@ Open [the desktop tour](desktop.md) to try Mail, browse the onion library or cre
 When you boot **Private networks only**, the Private Internet window lets you enter an invitation or an onion address that offers one. Check the design choice before joining. Choose **Skip** to start without joining.
 
 ![Private startup in the 0.7.0 UEFI live guest](private-start.png)
+
+### Check your Tor connection
+
+In **Global**, open **Web** and enter [https://check.torproject.org/](https://check.torproject.org/) in the address bar. The Tor Project checks whether that request came through a Tor exit. This works with zero MeshTor peers because Web uses your computer’s own Tor gateway. If the page says you aren’t using Tor, stop browsing and check your [network mode and firewall](privacy.md#what-keeps-ordinary-apps-offline).
+
+For a separate check of the peer connection, open **Chat** and exchange a message with a connected neighbor. Anyone who receives a public message can save or forward it. Use a [private room](networks.md#create-a-private-room-for-friends-or-family) for a conversation with friends.
+
+Global [chooses relays automatically](privacy.md#how-global-chooses-a-connection) using reply times and queued traffic. You can leave discovery running while you browse. A site may still block Tor, and a login can identify you even after a successful Tor check. [Who can see what](privacy.md#who-can-see-what)
 
 ## Encrypted installation
 
