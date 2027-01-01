@@ -65,10 +65,6 @@ pub(super) fn mesh_load(total: usize, slow: usize, now: Instant) -> bool {
         .is_some_and(|load| load.snapshot(total, slow, now))
 }
 
-fn allow_route(route: &str, tfc: bool) -> bool {
-    !tfc || route == "closed"
-}
-
 pub(super) async fn register(mut s: tokio::net::UnixStream, network: &Network) -> Result<()> {
     let c = &network.c;
     let _permit = WRITER.try_acquire()?;
@@ -90,8 +86,6 @@ pub(super) async fn register(mut s: tokio::net::UnixStream, network: &Network) -
             generation.is_empty()
                 || (generation.len() == 24 && generation.bytes().all(|v| v.is_ascii_hexdigit()))
         );
-        // A raw ZONE request must not be able to turn exit traffic back on.
-        ensure!(allow_route(route, meshtor::tfc::required()), "external gateways disabled");
         let online = match route {
             "closed" => false,
             "web" if c.is_some() => true,
@@ -863,14 +857,6 @@ pub async fn run(online: bool, dnsport: u16, socksport: u16, httpport: u16) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn tfc_allows_local_names_but_never_exit_routes() {
-        assert!(allow_route("closed", true));
-        for route in ["web", "global", "other"] {
-            assert!(!allow_route(route, true));
-            assert!(allow_route(route, false));
-        }
-    }
     #[test]
     fn adaptive_routes_require_public_browser_navigation() {
         let zone = Zone {

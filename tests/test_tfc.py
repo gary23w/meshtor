@@ -19,45 +19,42 @@ import sealed_mail
 
 
 class Policy(unittest.TestCase):
-    def test_profile_cannot_reenable_web_or_reuse_saved_owners(self):
-        for mode in ["global", "private"]:
-            with patch("networks.available", return_value=True), patch("pages.load") as load:
-                hub = Hub(mode, tfc=True)
+    def test_ordinary_modes_keep_profiles_and_honor_web_policy(self):
+        for mode, route in [("global", b"global@"), ("private", b"web@"), ("offline", b"closed")]:
+            with patch("networks.available", return_value=True), patch("pages.load", return_value={}) as load:
+                hub = Hub(mode)
             self.addCleanup(hub.close)
-            load.assert_not_called()
-            hub.record["web"] = True
+            load.assert_called_once_with(mode == "offline")
+            self.assertTrue(hub.storage)
             hub.zone = Mock()
             hub.zone.sock.recv.return_value = b"OK\n"
-            hub.routes()
-            self.assertTrue(hub.state()["tfc"])
-            self.assertFalse(hub.state()["web"])
-            self.assertFalse(hub.browser_gate()["web"])
-            self.assertFalse(hub.indicator()["web"])
-            self.assertTrue(hub.zone.sock.sendall.call_args.args[0].startswith(b"closed"))
-            self.assertFalse(hub.storage)
+            for enabled in [True, False, True]:
+                hub.record["web"] = enabled
+                hub.routes()
+                allowed = enabled and mode != "offline"
+                self.assertEqual(hub.browser_gate()["web"], allowed)
+                self.assertEqual(hub.indicator()["web"], allowed)
+                self.assertTrue(hub.zone.sock.sendall.call_args.args[0].startswith(route if allowed else b"closed"))
+            self.assertEqual(hub.state()["board"] is not None, mode == "global")
 
-    def test_global_peer_pages_can_publish_without_opening_an_exit(self):
-        hub = Hub("global", "/nonexistent", tfc=True)
-        self.addCleanup(hub.close)
-        hub.public = Mock(ready=True, peers=set())
-        hub.change(dict(action="global-publish", generation=hub.generation, public=True,
-                        title="Field notes", body="only on protected peers"))
-        self.assertTrue(hub.state()["board"]["current"]["sharing"])
-        self.assertFalse(hub.browser_gate()["web"])
-        private = Hub("private", "/nonexistent", tfc=True)
-        self.addCleanup(private.close)
-        self.assertIsNone(private.state()["board"])
-        self.assertFalse(private.public_pages())
-
-    def test_existing_defaults(self):
+    def test_one_ordinary_mesh_and_separate_offline_roles(self):
         hub = Hub("global", "/nonexistent")
         self.addCleanup(hub.close)
-        self.assertFalse(hub.state()["tfc"])
         self.assertTrue(hub.web())
+        self.assertNotIn("tfc", hub.state())
         menu = (ROOT / "grub.cfg").read_text()
         self.assertIn("set default=0", menu)
-        self.assertNotIn("meshtor.tfc", menu.split("submenu")[0])
-        self.assertIn("meshtor.tfc meshtor.private", menu)
+        self.assertNotIn("meshtor.tfc", menu)
+        self.assertIn("meshtor.source", menu)
+        self.assertIn("meshtor.destination", menu)
+        live = (ROOT / "src/live.rs").read_text()
+        self.assertIn('"official-v1"', live)
+        self.assertNotIn("official-tfc", live)
+        self.assertNotIn("MT_TFC", live)
+        social = (ROOT / "src/social.rs").read_text()
+        for room in ["Internet", "private group"]:
+            self.assertIn(f"MeshTor {room} rendezvous v1", social)
+            self.assertNotIn(f"TFC {room} rendezvous", social)
 
     def test_offline_roles_exclude_network_services(self):
         for name in ("meshtor.service", "mesh-tools.service", "mesh-pages.service",

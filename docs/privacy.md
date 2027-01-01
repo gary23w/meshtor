@@ -10,9 +10,9 @@
 
 [Browser permissions and privacy](desktop.md#privacy-in-web) · [Disk encryption](installation.md#what-disk-encryption-covers)
 
-## Optional TFC profile
+## Peer connections
 
-The live image offers separate masked Global and Private links under [Experimental TFC](tfc.md). External gateways stay closed in both. Two offline roles handle application files with a separately provisioned key. Read the bandwidth and hardware limits before using them.
+All peer links in the current source use [fixed-size records, timed cover and per-record key updates](tfc.md). Web and public DNS still follow the active Internet's gateway settings. Only the offline file transfer roles handle handoff keys on MeshTor OS. A public audience can read a public post even when each connection is protected.
 
 ## Agent Garrett in MeshTor OS
 

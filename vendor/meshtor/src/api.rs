@@ -76,12 +76,11 @@ where
             let start = Instant::now();
             let (mut count, mut size) = (0, 0);
             while let Some((kind, data)) = scheduled.pop() {
-                if writer.send_buffered(kind, &data).await.is_err() { return; }
+                if writer.send(kind, &data).await.is_err() { return; }
                 count += 1;
                 size += data.len();
                 if size >= 32 * 1024 { break; }
             }
-            if writer.flush().await.is_err() { break; }
             if let Some(leg) = drain.upgrade() {
                 leg.drained(count, size, start.elapsed());
             }
@@ -364,7 +363,7 @@ async fn dial_racing(
                     return;
                 }
             };
-            match AsyncLink::configured(stream, &id, true, id.network()).await {
+            match AsyncLink::handshake(stream, &id, true, id.network()).await {
                 Ok(l) => {
                     crate::diag!(
                         "  circuit {circuit}: stage=handshake OK after {:.0} ms",
@@ -425,7 +424,7 @@ async fn dial_legs(
                 .connect((onion.as_str(), crate::tor_transport::MESH_PORT))
                 .await
                 .map_err(|e| anyhow::Error::new(e).context(DialStage::Rendezvous))?;
-            AsyncLink::configured(stream, &id, true, id.network())
+            AsyncLink::handshake(stream, &id, true, id.network())
                 .await
                 .map_err(|e| e.context(DialStage::Handshake))
                 .map(|l| (leg, l))
@@ -649,7 +648,7 @@ fn spawn_accept_loop<R>(
                     }
                 };
                 crate::diag!("accept: inbound rendezvous, starting handshake");
-                let link = match AsyncLink::configured(ds, &id, false, id.network()).await {
+                let link = match AsyncLink::handshake(ds, &id, false, id.network()).await {
                     Ok(l) => l,
                     Err(_) => {
                         crate::diag!("accept: inbound handshake rejected");
@@ -940,7 +939,7 @@ impl Mesh {
             Some(r) => (r.token(), None),
         };
         let identity = network_identity(&network_id, &password).await?;
-        crate::diag!("serve: link=v3 rotating={}", rotation.is_some());
+        crate::diag!("serve: link=v4 rotating={}", rotation.is_some());
         let (tx, rx) = mpsc::unbounded_channel();
         let peers = Arc::new(Mutex::new(Vec::new()));
         let frames = Arc::new(AtomicU64::new(0));
@@ -1225,7 +1224,7 @@ impl Mesh {
         let paths: PathTable = Arc::new(Mutex::new(std::collections::HashMap::new()));
 
         crate::diag!(
-            "join: link=v3 race={race} legs={legs} candidates={}",
+            "join: link=v4 race={race} legs={legs} candidates={}",
             candidates.len()
         );
 
@@ -1308,7 +1307,7 @@ impl Mesh {
         }
         anyhow::ensure!(
             !opened.is_empty(),
-            "could not join the network. Check availability, the invitation and that all peers use link v3."
+            "could not join the network. Check availability, the invitation and that all peers use link v4."
         );
         let first = opened.remove(0);
         let extra = opened;

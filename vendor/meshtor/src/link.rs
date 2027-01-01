@@ -1,12 +1,15 @@
-//! Encrypted peer link over any byte stream.
+//! Encrypted peer link over a full-duplex byte stream.
 //!
 //! Generic over the stream so the same code runs over TCP, over a SOCKS5 connection to a
 //! .onion, or over a delay-injecting wrapper for measurement.
 
+use crate::tfc::{self, Assembly, Shared, CELL, DATA, PERIOD};
 use std::io::{self, Read, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
 
-use crate::crypto::{Handshake, Session};
+use crate::crypto::{Handshake, MAX_PLAINTEXT};
 use crate::identity::Identity;
 use crate::packet::{decode_frame, encode_frame, FrameType};
 
@@ -41,20 +44,41 @@ fn hs_err(e: crate::crypto::CryptoError) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, e.to_string())
 }
 
-pub struct Link<S: Read + Write> {
-    stream: S,
-    session: Arc<Mutex<Session>>,
-    peer_static: [u8; 32],
-    peer_addr: [u8; 16],
+/// A clone must refer to the same connection. Blocking links need an
+/// independent writer so cover continues even while the reader is idle.
+pub trait LinkStream: Read + Write + Send + Sized + 'static {
+    fn writer(&self) -> io::Result<Self>;
+    fn read_limit(&self) -> io::Result<Option<Duration>>;
+    fn shutdown_link(&self);
 }
 
-impl<S: Read + Write> Link<S> {
+impl LinkStream for std::net::TcpStream {
+    fn writer(&self) -> io::Result<Self> {
+        let writer = self.try_clone()?;
+        if writer.write_timeout()?.is_none() {
+            writer.set_write_timeout(Some(Duration::from_secs(30)))?;
+        }
+        Ok(writer)
+    }
+
+    fn read_limit(&self) -> io::Result<Option<Duration>> {
+        self.read_timeout()
+    }
+
+    fn shutdown_link(&self) {
+        let _ = self.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+pub struct Link<S: LinkStream> {
+    reader: LinkReader<S>,
+    writer: LinkWriter,
+    peer_static: [u8; 32],
+}
+
+impl<S: LinkStream> Link<S> {
     /// Dialing side: `-> e`, `<- e ee s es`, `-> s se psk`.
     pub fn initiate(mut stream: S, id: &Identity, psk: &[u8; 32]) -> io::Result<Self> {
-        #[cfg(feature = "tor")]
-        if crate::tfc::required() {
-            return Err(io::Error::other("TFC requires the paced async transport"));
-        }
         let mut hs = Handshake::new(&id.secret_bytes(), psk, true).map_err(hs_err)?;
         write_msg(&mut stream, &hs.write_message().map_err(hs_err)?)?;
         hs.read_message(&read_msg(&mut stream)?).map_err(hs_err)?;
@@ -64,10 +88,6 @@ impl<S: Read + Write> Link<S> {
 
     /// Accepting side.
     pub fn accept(mut stream: S, id: &Identity, psk: &[u8; 32]) -> io::Result<Self> {
-        #[cfg(feature = "tor")]
-        if crate::tfc::required() {
-            return Err(io::Error::other("TFC requires the paced async transport"));
-        }
         let mut hs = Handshake::new(&id.secret_bytes(), psk, false).map_err(hs_err)?;
         hs.read_message(&read_msg(&mut stream)?).map_err(hs_err)?;
         write_msg(&mut stream, &hs.write_message().map_err(hs_err)?)?;
@@ -82,6 +102,9 @@ impl<S: Read + Write> Link<S> {
         let peer_addr = crate::identity::derive_addr(&peer_static, psk);
         let initiator = hs.is_initiator();
         let mut session = hs.into_session().map_err(hs_err)?;
+        let permit = tfc::reserve()?;
+        let output = stream.writer()?;
+        let limit = stream.read_limit()?;
         if initiator {
             session
                 .verify_confirmation(&read_msg(&mut stream)?)
@@ -89,17 +112,32 @@ impl<S: Read + Write> Link<S> {
         } else {
             write_msg(&mut stream, &session.confirm().map_err(hs_err)?)?;
         }
+        let session = Arc::new(Mutex::new(session));
+        let (tx, rx) = mpsc::sync_channel(1);
+        let keys = Arc::clone(&session);
+        std::thread::Builder::new()
+            .name("mesh-writer".into())
+            .spawn(move || {
+                let _permit = permit;
+                let mut output = output;
+                let _ = write_records(&mut output, keys, rx);
+                output.shutdown_link();
+            })?;
         Ok(Link {
-            stream,
-            session: Arc::new(Mutex::new(session)),
+            reader: LinkReader {
+                stream,
+                session,
+                peer_addr,
+                limit,
+                next: Instant::now(),
+            },
+            writer: LinkWriter { tx, peer_addr },
             peer_static,
-            peer_addr,
         })
     }
 
-    /// Peer address, derived from the static key it presented.
     pub fn peer_addr(&self) -> [u8; 16] {
-        self.peer_addr
+        self.reader.peer_addr
     }
 
     pub fn peer_static(&self) -> &[u8; 32] {
@@ -107,70 +145,33 @@ impl<S: Read + Write> Link<S> {
     }
 
     pub fn send(&mut self, t: FrameType, payload: &[u8]) -> io::Result<()> {
-        let sealed = self
-            .session
-            .lock()
-            .unwrap()
-            .seal(&encode_frame(t, payload))
-            .map_err(|e| io::Error::other(e.to_string()))?;
-        write_msg(&mut self.stream, &sealed)
+        self.writer.send(t, payload)
     }
 
     pub fn recv(&mut self) -> io::Result<(FrameType, Vec<u8>)> {
-        let buf = read_msg(&mut self.stream)?;
-        let plain = self
-            .session
-            .lock()
-            .unwrap()
-            .open(&buf)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-        let (t, payload) = decode_frame(&plain)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "frame"))?;
-        Ok((t, payload.to_vec()))
+        self.reader.recv()
     }
 
-    pub fn into_inner(self) -> S {
-        self.stream
-    }
-}
-
-impl Link<std::net::TcpStream> {
-    /// Split into independently-owned read and write halves, so a relay is not half-duplex.
-    ///
-    /// Noise keeps a single transport state, so both halves share it behind one lock. The lock
-    /// is held only for the AEAD call, never across I/O.
-    pub fn split(
-        self,
-    ) -> io::Result<(
-        LinkReader<std::net::TcpStream>,
-        LinkWriter<std::net::TcpStream>,
-    )> {
-        let read_half = self.stream.try_clone()?;
-        let write_half = self.stream;
-        Ok((
-            LinkReader {
-                stream: read_half,
-                session: Arc::clone(&self.session),
-                peer_addr: self.peer_addr,
-            },
-            LinkWriter {
-                stream: write_half,
-                session: self.session,
-                peer_addr: self.peer_addr,
-            },
-        ))
+    pub fn split(self) -> io::Result<(LinkReader<S>, LinkWriter)> {
+        Ok((self.reader, self.writer))
     }
 }
 
 pub struct LinkReader<R: Read> {
     stream: R,
-    session: Arc<Mutex<Session>>,
+    session: Shared,
     peer_addr: [u8; 16],
+    limit: Option<Duration>,
+    next: Instant,
 }
 
-pub struct LinkWriter<W: Write> {
-    stream: W,
-    session: Arc<Mutex<Session>>,
+struct Pending {
+    frame: Zeroizing<Vec<u8>>,
+    done: mpsc::Sender<()>,
+}
+
+pub struct LinkWriter {
+    tx: mpsc::SyncSender<Pending>,
     peer_addr: [u8; 16],
 }
 
@@ -180,32 +181,92 @@ impl<R: Read> LinkReader<R> {
     }
 
     pub fn recv(&mut self) -> io::Result<(FrameType, Vec<u8>)> {
-        let buf = read_msg(&mut self.stream)?;
-        let plain = self
-            .session
-            .lock()
-            .unwrap()
-            .open(&buf)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-        let (t, payload) = decode_frame(&plain)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "frame"))?;
-        Ok((t, payload.to_vec()))
+        let start = Instant::now();
+        let mut frame = Assembly::default();
+        let mut wire = [0; CELL];
+        loop {
+            // Cover is traffic on the socket, but it cannot keep a SOCKS
+            // probe waiting for an application response indefinitely.
+            if self.limit.is_some_and(|limit| start.elapsed() >= limit) {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "mesh frame timeout",
+                ));
+            }
+            let now = Instant::now();
+            if self.next > now + PERIOD * 16 {
+                std::thread::sleep(self.next - (now + PERIOD * 16));
+            }
+            self.stream.read_exact(&mut wire)?;
+            self.next = self.next.max(Instant::now()) + PERIOD;
+            let plain = Zeroizing::new(
+                self.session
+                    .lock()
+                    .unwrap()
+                    .open_cell(&wire)
+                    .map_err(hs_err)?,
+            );
+            if frame.push(&plain)? {
+                let (kind, data) = decode_frame(&frame.bytes)
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "mesh frame"))?;
+                return Ok((kind, data.to_vec()));
+            }
+        }
     }
 }
 
-impl<W: Write> LinkWriter<W> {
+impl LinkWriter {
     pub fn peer_addr(&self) -> [u8; 16] {
         self.peer_addr
     }
 
     pub fn send(&mut self, t: FrameType, payload: &[u8]) -> io::Result<()> {
-        let sealed = self
-            .session
-            .lock()
-            .unwrap()
-            .seal(&encode_frame(t, payload))
-            .map_err(|e| io::Error::other(e.to_string()))?;
-        write_msg(&mut self.stream, &sealed)
+        if payload.len() >= MAX_PLAINTEXT {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "frame too large",
+            ));
+        }
+        let (done, ack) = mpsc::channel();
+        let closed = || io::Error::new(io::ErrorKind::BrokenPipe, "mesh writer stopped");
+        self.tx
+            .send(Pending {
+                frame: Zeroizing::new(encode_frame(t, payload)),
+                done,
+            })
+            .map_err(|_| closed())?;
+        ack.recv().map_err(|_| closed())
+    }
+}
+
+fn write_records<W: Write>(
+    stream: &mut W,
+    keys: Shared,
+    rx: mpsc::Receiver<Pending>,
+) -> io::Result<()> {
+    let mut pending = None;
+    let mut offset = 0;
+    loop {
+        let slot = Instant::now() + PERIOD;
+        if pending.is_none() {
+            match rx.recv_timeout(PERIOD) {
+                Ok(frame) => pending = Some(frame),
+                Err(mpsc::RecvTimeoutError::Timeout) => (),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+        }
+        std::thread::sleep(slot.saturating_duration_since(Instant::now()));
+        let remaining = pending.as_ref().map_or(&[][..], |p| &p.frame[offset..]);
+        let body = tfc::cell(remaining);
+        let wire = keys.lock().unwrap().seal_cell(&body[..]).map_err(hs_err)?;
+        stream.write_all(&wire)?;
+        stream.flush()?;
+        if remaining.len() > DATA {
+            offset += DATA;
+        } else if let Some(frame) = pending.take() {
+            offset = 0;
+            let _ = frame.done.send(());
+        }
     }
 }
 
@@ -219,6 +280,18 @@ pub struct DelayedStream<S> {
 impl<S> DelayedStream<S> {
     pub fn new(inner: S, one_way: std::time::Duration) -> Self {
         DelayedStream { inner, one_way }
+    }
+}
+
+impl<S: LinkStream> LinkStream for DelayedStream<S> {
+    fn writer(&self) -> io::Result<Self> {
+        Ok(Self::new(self.inner.writer()?, self.one_way))
+    }
+    fn read_limit(&self) -> io::Result<Option<Duration>> {
+        self.inner.read_limit()
+    }
+    fn shutdown_link(&self) {
+        self.inner.shutdown_link();
     }
 }
 
@@ -276,6 +349,39 @@ mod tests {
         assert_eq!(t, FrameType::Data);
         assert_eq!(echoed, pkt);
         h.join().unwrap();
+    }
+
+    #[test]
+    fn blocking_links_cover_idle_slots_and_handle_fragmented_frames() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = server.local_addr().unwrap();
+        let key = crate::crypto::NetworkKey::random();
+        let a = Identity::generate().in_network(&key);
+        let b = Identity::generate().in_network(&key);
+        let peer = thread::spawn(move || {
+            let (stream, _) = server.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut link = Link::accept(stream, &b, b.network()).unwrap();
+            let (t, bytes) = link.recv().unwrap();
+            assert_eq!((t, bytes.len()), (FrameType::Data, DATA * 3));
+            link.send(FrameType::Routed, &bytes).unwrap();
+        });
+        let socket = TcpStream::connect(addr).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let copy = socket.try_clone().unwrap();
+        let mut link = Link::initiate(socket, &a, a.network()).unwrap();
+        let mut cover = [0; CELL];
+        // Peek without consuming the authenticated record.
+        assert!(copy.peek(&mut cover).unwrap() > 0);
+        assert!(link.send(FrameType::Data, &vec![0; MAX_PLAINTEXT]).is_err());
+        let bytes = vec![27; DATA * 3];
+        link.send(FrameType::Data, &bytes).unwrap();
+        assert_eq!(link.recv().unwrap(), (FrameType::Routed, bytes));
+        peer.join().unwrap();
     }
 
     #[test]

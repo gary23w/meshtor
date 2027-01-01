@@ -31,7 +31,7 @@ On Windows with WSLg or Linux with KVM, the [optional QEMU launcher](https://git
 
 Boot from your USB drive or virtual DVD and choose **Start MeshTor OS live**. If the display stays blank, try **Safe graphics**. To keep files across boots, follow the [installation steps](#encrypted-installation).
 
-These steps describe the standard live desktop. The [Experimental TFC](tfc.md) submenu offers padded mesh links or offline file transfer roles. Those options disable external browsing and public DNS. Read the bandwidth costs before connecting.
+These steps describe the standard live desktop. Images built from this source protect all mesh connections automatically. [Check the bandwidth cost](tfc.md) before using a metered connection. Only the dedicated offline sender and receiver under **Offline file transfer** disable networking completely.
 
 ![Live administrator prompt before entering a password in a live VM](live-password.png)
 

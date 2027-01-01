@@ -5,7 +5,6 @@ path="/run/mesh-tools/cli"
 binary="/usr/local/lib/meshtor/meshtor"
 ops={"connect","serve","room","chat","directory","play","host","find"}
 allowed={"--name","--room","--topic","--nick","--as","--class","--seed","--no-gossip","--rounds","--hold","--settle","--rotate","--network","--password","--list","--raw","--directory","--web-forward","--forward","--as-node"}
-tfc_boot = "meshtor.tfc" in open("/proc/cmdline").read().split()
 def valid(args):
     if isinstance(args, list) and args[:1] == ["tfc"]:
         args = args[1:]
@@ -31,8 +30,6 @@ def handle(s):
             if flags&(socket.MSG_TRUNC|socket.MSG_CTRUNC) or len(fds)!=3:return
             args=json.loads(data)
             if not valid(args) or not all(os.isatty(f) for f in fds):return
-            if tfc_boot and args[0] != "tfc":
-                args.insert(0, "tfc")
             with subprocess.Popen([binary,*args],stdin=fds[0],stdout=fds[1],stderr=fds[2],cwd="/run/mesh-tools/private",env={"HOME":"/run/mesh-tools/private","PATH":"/usr/bin:/bin","TERM":"xterm-256color","LANG":"C.UTF-8"}) as p:
                 try:
                     while p.poll() is None:

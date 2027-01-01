@@ -84,8 +84,7 @@ class Stream:
 
 
 class Hub:
-    def __init__(self, mode, control=CONTROL, *, tfc=False):
-        self.tfc = tfc
+    def __init__(self, mode, control=CONTROL):
         self.mode, self.control = mode, control
         self.offline = mode == "offline"
         self.base = {"global": pages.GLOBAL, "private": pages.PRIVATE, "offline": pages.LOCAL}[mode]
@@ -94,7 +93,7 @@ class Hub:
         self.wake = threading.Event()
         self.records = {}
         self.warning = ""
-        self.storage = not tfc and networks.available() and control == CONTROL
+        self.storage = networks.available() and control == CONTROL
         if self.storage:
             try:
                 self.records = pages.load(self.offline)
@@ -137,11 +136,7 @@ class Hub:
         return self.record.get("doc") if self.owner else self.view
 
     def web(self):
-        return not self.tfc and not self.offline and self.record.get("web", self.active == "global")
-
-    def public_pages(self):
-        # Global board data uses paced peers, never the external browser gateway.
-        return self.active == self.mode == "global" and (self.tfc or self.web())
+        return not self.offline and self.record.get("web", self.active == "global")
 
     def routes(self):
         doc = self.effective_doc()
@@ -227,7 +222,7 @@ class Hub:
             self.public = Stream(self.control, "FIND")
         old = self.public.peers
         previous = self.public.relays
-        enabled = self.public_pages()
+        enabled = self.active == "global" and self.web()
         for peer, direct, payload in self.public.lines():
             if direct == "2":
                 with suppress(*BAD_DATA):
@@ -445,7 +440,7 @@ class Hub:
             doc = self.effective_doc()
             start = self.record.get("start", pages.HOME)
             directory = self.chat_directory()
-            return dict(mode=self.mode, tfc=self.tfc, base=self.base["title"], active=self.active, owner=self.owner,
+            return dict(mode=self.mode, base=self.base["title"], active=self.active, owner=self.owner,
                         title=self.record.get("alias") or self.record.get("name") or self.base["title"],
                         alias=self.record.get("alias", ""), saved=self.active in self.saved,
                         start=start if doc and start in doc["pages"] else pages.HOME,
@@ -458,7 +453,7 @@ class Hub:
                         peers=len(self.room.peers) if self.room else 0,
                         globalPeers=len(self.public.peers) if self.public else 0,
                         records=directory["records"], directory=directory["directory"], edition=self.edition.status(),
-                        board=self.board.status() if self.public_pages() else None,
+                        board=self.board.status() if self.active == self.mode == "global" and self.web() else None,
                         collection=self.collection.status())
 
     def persist(self, key, record):
@@ -501,8 +496,8 @@ class Hub:
                 self.next_share = now + 75
                 return {}
             if isinstance(action, str) and action.startswith("global-"):
-                require(self.public_pages() and self.public and self.public.ready,
-                        "Wait for TFC Global." if self.tfc else "Wait for Global or enable web access.")
+                require(key == self.mode == "global" and self.web() and self.public and self.public.ready,
+                        "Wait for Global or enable web access.")
                 result = self.board.change_public(data)
                 if action not in ("global-read", "global-image", "global-images", "global-saved"):
                     self.wake.set()
@@ -641,7 +636,7 @@ class Hub:
                     start = data.get("start", pages.HOME)
                     require(start == pages.HOME or start in (self.effective_doc() or {}).get("pages", {}))
                     record.update(start=start, alias=pages.text(data.get("alias", ""), 48, True),
-                                  web=not self.tfc and not self.offline and data.get("web") is True)
+                                  web=not self.offline and data.get("web") is True)
                     if key == "global":
                         require(data["color"] in pages.COLORS)
                         record.update(color=data["color"], intro=pages.text(data.get("intro", ""), 320, True))

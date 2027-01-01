@@ -570,10 +570,12 @@ mod tests {
         });
         hub.announce();
         c.write_all(&data).unwrap();
+        // The 25 s socket timeout bounds stalls, including the final reply.
+        // A 3 MiB stream needs over two minutes of paced records even on LAN.
+        assert!(receiver.join().unwrap() == data);
         let mut ack = [0; 2];
         c.read_exact(&mut ack).unwrap();
         assert_eq!(&ack, b"ok");
-        assert!(receiver.join().unwrap() == data);
         assert!(hub_inbox.try_recv().is_err());
         let count = hub.forwarded.load(Ordering::Relaxed);
         assert!(count > 1 && count < (n / 4096) as u64, "{count} frames");

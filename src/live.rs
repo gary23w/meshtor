@@ -303,14 +303,11 @@ impl Network {
                     body.extend(capability);
                     let hello = packet::build_ipv6(me.id.addr(), peer, &body);
                     if !matches!(
-                        timeout(WAIT, write.send_buffered(FrameType::Data, &hello)).await,
+                        timeout(WAIT, write.send(FrameType::Data, &hello)).await,
                         Ok(Ok(()))
                     ) {
                         return;
                     }
-                }
-                if !matches!(timeout(WAIT, write.flush()).await, Ok(Ok(()))) {
-                    return;
                 }
             }
             let mut tick = tokio::time::interval(Duration::from_secs(45));
@@ -386,11 +383,11 @@ impl Network {
                     if t != FrameType::Data {
                         return write.send(t, &data).await;
                     }
-                    write.send_buffered(t, &data).await?;
+                    write.send(t, &data).await?;
                     for next in queued_data(&mut rx, me.id.addr(), peer, data.len()) {
-                        write.send_buffered(FrameType::Data, &next).await?;
+                        write.send(FrameType::Data, &next).await?;
                     }
-                    write.flush().await
+                    Ok(())
                 };
                 if !matches!(timeout(WAIT, send).await, Ok(Ok(()))) {
                     break;
@@ -624,7 +621,7 @@ impl Network {
         };
         let link = timeout(
             WAIT,
-            AsyncLink::configured(stream, &self.id, true, self.id.network()),
+            AsyncLink::handshake(stream, &self.id, true, self.id.network()),
         )
         .await??;
         let _permit = permit;
@@ -664,7 +661,6 @@ async fn control(n: Arc<Network>, socket: &str) -> Result<()> {
                 return;
             }
             if &msg == b"WEBX\n" {
-                if meshtor::tfc::required() { return; }
                 drop(_permit);
                 let _ = gateway::browser(sock).await;
                 return;
@@ -1136,12 +1132,7 @@ async fn serve() -> Result<()> {
     let boot = std::fs::read_to_string("/proc/cmdline")?;
     let has = |flag| boot.split_ascii_whitespace().any(|v| v == flag);
     ensure!(!has("meshtor.source") && !has("meshtor.destination"), "offline TFC endpoint");
-    let tfc = has("meshtor.tfc") || (lab.is_some() && std::env::var_os("MT_TFC").is_some());
-    if tfc {
-        meshtor::tfc::require()?;
-    }
-    // Keep incompatible peers out of each other's public hint pools.
-    let label = lab.as_deref().unwrap_or(if tfc { "official-tfc-v1" } else { "official-v1" });
+    let label = lab.as_deref().unwrap_or("official-v1");
     let (dns, socks, http, path) = if lab.is_none() {
         (53, 9150, 8118, "/run/meshtor/control".to_owned())
     } else {
@@ -1205,7 +1196,7 @@ async fn serve() -> Result<()> {
         private: false,
         permits: Arc::new(Semaphore::new(MAX + 2)),
     });
-    gateway::run(!tfc, dns, socks, http).await?;
+    gateway::run(true, dns, socks, http).await?;
     let Some((_keep, requests)) = global else {
         return control(n, &path).await;
     };

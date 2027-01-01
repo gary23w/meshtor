@@ -6,6 +6,18 @@ See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer test
 
 ## What we tested
 
+### Peer protection in the current source
+
+These checks used development builds and isolated discovery labels. The published 0.7.1 image has its original optional profiles.
+
+- Two LAN peers with the default transport on loopback exchanged group messages and a sealed file. Both directions delivered 1,992-byte records on idle links before and after the transfer.
+- The Tor Project HTTPS check passed with zero peers and while a Global peer served a signed page. The complete page verified. Revoking web access closed the browser lease.
+- Global and Private-only services resolved public DNS and reached HTTPS over Tor. Disabling web access closed SOCKS and refused external DNS. A new private Internet started closed. Local names still resolved there.
+- A six-node simulation sent the first post before or after the first relay became ready. Both orderings reached the five readers in 12 repeats each. A late first link previously missed one reader. The same 48-write limit applies.
+- The full 3 MiB relay test verified every byte. Fixed pacing takes over two minutes at that size. The test still limits a stalled socket to 25 seconds and checks the final reply after the receiver has the file.
+
+See [the bandwidth calculation and test commands](tfc.md). These tests do not cover a newly built ISO, physical data diodes or provider account sign-in.
+
 ### Release 0.7.1 checks
 
 The build used the verified 0.7.0 ISO as the base. We retained the Debian packages, kernel, boot loaders and installer, updated the GRUB menu, mesh service and desktop, and rebuilt the native weather library. The publisher compares 159 tracked runtime files in the compressed image with the tag. It also checks the installed components, all three panel profiles, the signed Agent Garrett 1.1.80 bundle and the separate desktop binary.
@@ -53,7 +65,7 @@ During typing, 46 of 46 frames lasting at least 25 ms on Adapter B overlapped ho
 
 We excluded two trials on an earlier 0.7.1 candidate. A 912 ms frame coincided with a failure to reach Chat, leaving no verified typing workload. A second trial saw an extra QEMU process in one sample. Both trials in the table passed 64 single-guest checks each. A separate run on B enabled Mesa threading and disabled vertical synchronization for Garrett only. The worst focus frame fell to 21.875 ms in that run, but the worst typing interval grew to 283.945 ms. One of 418 key echoes again missed the deadline. The release does not enable those overrides. [Reproduce the test](graphics.md#meridian-storm).
 
-#### Experimental TFC
+#### Experimental TFC in the 0.7.1 image
 
 All four profiles booted in separate 1 GiB test guests with the release kernel, initrd and matching GRUB flags in diagnostic mode. These checks used direct kernel boot. Source and Destination reached the desktop with a restricted virtual NIC, the network and mesh services inactive, and loopback-only firewall rules. Global brought up its services with restricted networking. Private reached Tor with a working virtual NIC. Public DNS and proxy access stayed closed in the Private test.
 
