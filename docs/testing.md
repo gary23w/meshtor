@@ -4,6 +4,13 @@
 
 See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer tests.
 
+## Live console check
+
+1. Boot the live image and check that the temporary password prompt starts on a clear screen. Enter the password twice and let the desktop open.
+2. In the guest, press **Ctrl+Alt+F2**. Sign in as `user` with the temporary password. Run `seq 100`, then `clear`. Check the right and bottom edges for leftover boot options or Xorg text, especially after resizing a VM window.
+3. Run `echo tty2`. Return to the desktop with **Alt+F1**, then switch back to tty2. The shell and its output should still be there. Run `sudo journalctl -b -t meshtor-desktop` to inspect desktop startup messages. The live journal disappears at shutdown.
+4. Exit the shell and return to the desktop. Log out. Check that a clean sign-in prompt appears and that the temporary password opens the desktop again.
+
 ## What we tested
 
 ### Release 0.7.2 checks

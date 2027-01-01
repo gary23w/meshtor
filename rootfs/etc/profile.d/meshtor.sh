@@ -8,5 +8,12 @@ export no_proxy="$NO_PROXY"
 if [ -z "$DISPLAY" ] && [ "$(tty)" = /dev/tty1 ] && [ "$(id -u)" -ge 1000 ] &&
    id -nG | grep -qw meshdesk; then
  export XDG_SESSION_TYPE=x11
- exec startx /usr/local/bin/live-desktop -- :0 vt1 -nolisten tcp
+ set -- startx /usr/local/bin/live-desktop -- :0 vt1 -nolisten tcp
+ if [ ! -e /etc/meshtor-installed ]; then
+  # A smaller text mode can expose the edges of the old tty1 framebuffer.
+  # Start with it empty and send Xorg and client output to the volatile journal.
+  printf '\033[3J\033[2J\033[H'
+  exec systemd-cat -t meshtor-desktop --level-prefix=no -- "$@"
+ fi
+ exec "$@"
 fi

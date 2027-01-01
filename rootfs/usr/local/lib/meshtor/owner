@@ -19,7 +19,8 @@ def setup():
         raise SystemExit(1)
     # Never fall back to an echoed password if the console disappears.
     warnings.simplefilter("error", getpass.GetPassWarning)
-    print("\n  MeshTor OS    Live administrator\n")
+    # Remove firmware and boot text before drawing the password prompt.
+    print("\033[3J\033[2J\033[H\n  MeshTor OS    Live administrator\n")
     print("Set a private password for user. Use it with sudo for full administrator access.")
     print("It expires at shutdown. Typing is hidden. Use the US keyboard layout.\n")
     while True:
