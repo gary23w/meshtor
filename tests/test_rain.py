@@ -15,6 +15,68 @@ import storm_scene as storm
 
 
 class RainTest(unittest.TestCase):
+    def test_screen_gpu_timer_keeps_pending_slots_and_draws_every_frame(self):
+        g = Mock()
+        g.glGetQueryiv.return_value = 64
+        g.glGenQueries.return_value = [17, 18]
+        timer = storm.ScreenTimer(g)
+        timer.draw()
+        timer.draw()
+        g.glGetQueryObjectiv.assert_not_called()
+        g.glGetQueryObjectiv.return_value = False
+        timer.draw()
+        g.glGetQueryObjectuiv.assert_not_called()
+        # Frame 3 couldn't get a slot. It still drew, and the result for
+        # frame 1 stays attached to frame 1 instead of shifting by two.
+        self.assertEqual(g.glBeginQuery.call_count, 2)
+        self.assertEqual(g.glDrawArrays.call_count, 3)
+        g.glGetQueryObjectiv.return_value = True
+        g.glGetQueryObjectuiv.side_effect = [202, 101, 404]
+        timer.draw()
+        self.assertEqual(list(timer.finish(3)), [202, -1, 404])
+        self.assertEqual(g.glDrawArrays.call_count, 4)
+        self.assertEqual(g.glEndQuery.call_count, 3)
+        g.glDeleteQueries.assert_called_once()
+        g.glFinish.assert_not_called()
+
+    def test_screen_gpu_timer_rejects_unusable_readings(self):
+        g = Mock()
+        g.glGetQueryiv.return_value = 0
+        with self.assertRaisesRegex(RuntimeError, "timer"):
+            storm.ScreenTimer(g)
+        g.glGenQueries.assert_not_called()
+        g.glGetQueryiv.return_value = 32
+        g.glGenQueries.return_value = [101, 102, 103, 104]
+        g.glGetQueryObjectiv.side_effect = [True, True, False, True]
+        g.glGetQueryObjectuiv.side_effect = [0, 0xffffffff, 54321]
+        timer = storm.ScreenTimer(g)
+        for _ in range(4):
+            timer.draw()
+        self.assertEqual(list(timer.finish(4)), [-1, -1, -1, 54321])
+        g.glDeleteQueries.assert_called_once()
+
+    def test_screen_gpu_timer_rejects_missing_measurements_after_warmup(self):
+        g = Mock()
+        g.glGetQueryiv.return_value = 64
+        g.glGenQueries.return_value = [100, 101]
+        g.glGetQueryObjectiv.side_effect = [True, False]
+        g.glGetQueryObjectuiv.return_value = 1000
+        timer = storm.ScreenTimer(g)
+        timer.draw()
+        timer.draw()
+        with self.assertRaisesRegex(RuntimeError, "No valid"):
+            timer.finish(1)
+        g.glDeleteQueries.assert_called_once()
+
+    def test_screen_gpu_timer_ends_a_query_on_draw_error(self):
+        g = Mock()
+        g.glGetQueryiv.return_value = 64
+        g.glGenQueries.return_value = [104]
+        g.glDrawArrays.side_effect = RuntimeError("draw failed")
+        with self.assertRaisesRegex(RuntimeError, "draw failed"):
+            storm.ScreenTimer(g).draw()
+        g.glEndQuery.assert_called_once_with(g.GL_TIME_ELAPSED)
+
     def test_editor_ready_before_or_after_window_relabel(self):
         for title in ("Untitled - Mousepad", "Text editor · Untitled 1"):
             listing = "0x02 0 456 local Text editor · Another\n0x03 0 123 local " + title

@@ -1,4 +1,5 @@
 """Meridian Storm. A reflected city, elevated rail, traffic and blowing rain."""
+from array import array
 from ctypes import CDLL, POINTER, c_float, c_uint, c_uint32, c_void_p, addressof
 import mmap
 from math import cos, pi, sin
@@ -118,6 +119,63 @@ class Wind:
         if self.sample(self.field, CELLS, self.drops, PARTICLES, elapsed) != PARTICLES:
             raise RuntimeError("Weather simulation failed")
         return c_void_p(addressof(self.drops))
+
+
+class ScreenTimer:
+    """Opt-in GPU elapsed time for the final pass, preserving frame numbers."""
+    def __init__(self, gl):
+        self.gl = gl
+        if int(gl.glGetQueryiv(gl.GL_TIME_ELAPSED, gl.GL_QUERY_COUNTER_BITS)) < 32:
+            raise RuntimeError("A 32-bit or wider OpenGL elapsed timer is required")
+        self.ids = tuple(int(q) for q in gl.glGenQueries(32))
+        self.pending = [None] * len(self.ids)
+        self.ns = array("q")
+
+    def collect(self, slot):
+        frame = self.pending[slot]
+        if frame is None:
+            return True
+        g, query = self.gl, self.ids[slot]
+        if not g.glGetQueryObjectiv(query, g.GL_QUERY_RESULT_AVAILABLE):
+            return False
+        # The unsigned 32-bit API clamps a longer interval to UINT_MAX.
+        # A clipped value or zero from a stub driver is not a timing.
+        value = int(g.glGetQueryObjectuiv(query, g.GL_QUERY_RESULT))
+        if 0 < value < 0xffffffff:
+            self.ns[frame] = value
+        self.pending[slot] = None
+        return True
+
+    def draw(self):
+        g = self.gl
+        frame = len(self.ns)
+        slot = frame % len(self.ids)
+        self.ns.append(-1)
+        # Only poll a query when reusing its slot. Always submit the draw,
+        # even when the driver has not returned an earlier timing yet.
+        if not self.collect(slot):
+            g.glDrawArrays(g.GL_TRIANGLES, 0, 3)
+            return
+        g.glBeginQuery(g.GL_TIME_ELAPSED, self.ids[slot])
+        try:
+            g.glDrawArrays(g.GL_TRIANGLES, 0, 3)
+        finally:
+            g.glEndQuery(g.GL_TIME_ELAPSED)
+        self.pending[slot] = frame
+
+    def finish(self, frames):
+        # Called only after the existing final glFinish, outside scoring.
+        try:
+            for slot in range(len(self.ids)):
+                self.collect(slot)
+        finally:
+            self.gl.glDeleteQueries(len(self.ids), (c_uint * len(self.ids))(*self.ids))
+        if not 0 < frames <= len(self.ns):
+            raise RuntimeError("GPU query count does not cover the measured frames")
+        measured = self.ns[-frames:]
+        if max(measured) < 0:
+            raise RuntimeError("No valid OpenGL elapsed times")
+        return measured
 
 
 class Storm(Flythrough):
@@ -317,6 +375,12 @@ class Storm(Flythrough):
         if not steps or len(steps) != len(intervals):
             return
         worst = max(range(len(intervals)), key=intervals.__getitem__)
+        if self.screen_timer is not None:
+            elapsed = self.screen_timer.finish(len(intervals))
+            self.screen_timer = None
+            print("Storm screen GPU samples", sum(n > 0 for n in elapsed), "of", len(elapsed),
+                  "at longest frame", worst+1, "ns", elapsed[worst], flush=True)
+            print("Storm screen GPU ns (-1 unavailable)", *elapsed, flush=True)
         print("Storm weather at longest frame", worst+1, "CPU/wall µs", *steps[worst], flush=True)
         if self.trace and len(self.stages) >= len(intervals):
             stages = list(self.stages)[-len(intervals):]
