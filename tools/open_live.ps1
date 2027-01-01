@@ -4,6 +4,7 @@ param(
     [Parameter(Position=0)][string]$Iso,
     [switch]$TwoD,
     [switch]$Gaming,
+    [ValidateSet('AMD','Intel','NVIDIA')][string]$GpuVendor,
     [switch]$BasePages,
     [switch]$Clipboard,
     [switch]$Offline,
@@ -13,6 +14,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($Gaming -and $TwoD) { throw 'Choose either -Gaming or -TwoD.' }
+if ($GpuVendor -and -not $Gaming) { throw 'Use -GpuVendor together with -Gaming.' }
 if ($Gaming -and -not $PSBoundParameters.ContainsKey('MemoryMiB')) { $MemoryMiB = 4096 }
 $wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'
 function ConvertTo-WslPath([string]$File) {
@@ -66,7 +68,7 @@ $arguments += '/usr/bin/env'
 if ($arguments -contains '--reset-env') {
     $arguments += @('PULSE_SERVER=unix:/mnt/wslg/PulseServer', 'DISPLAY=:0', "XDG_RUNTIME_DIR=/run/user/$userId")
 }
-if (-not $TwoD) {
+if (-not $TwoD -and -not $GpuVendor) {
     # An optional hint for the verified WSL software-to-hardware fallback.
     # Never guess between multiple active adapters or persist device names.
     try {
@@ -83,6 +85,7 @@ if ($Iso) {
     $arguments += @('/usr/bin/python3', '-B', $helper, $image, '--single', '--memory-mib', "$MemoryMiB")
     if ($Gaming) { $arguments += '--gaming' }
     elseif (-not $TwoD) { $arguments += '--auto-graphics' }
+    if ($GpuVendor) { $arguments += @('--gpu-vendor', $GpuVendor) }
     if ($Clipboard) { $arguments += '--clipboard' }
     if ($Offline) { $arguments += '--offline' }
     if ($NoAudio) { $arguments += '--no-audio' }

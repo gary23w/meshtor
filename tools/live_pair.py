@@ -103,8 +103,45 @@ def display_backend(virgl, auto):
     return (bridge_environment(env, probe) if virgl else env), virgl
 
 
-def gaming_backend():
+def prime_device(vendor, drm=Path("/sys/class/drm")):
+    """Return a PCI hint for a matching local Mesa render node, if present."""
+    want = {"amd": "0x1002", "nvidia": "0x10de", "intel": "0x8086"}[vendor]
+    for node in sorted(drm.glob("renderD[0-9]*")):
+        try:
+            device = (node / "device").resolve(strict=True)
+            if ((device / "vendor").read_text().strip().lower() == want and
+                    re.fullmatch(r"[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]", device.name)):
+                return "pci-" + re.sub(r"[:.]", "_", device.name)
+        except OSError:
+            continue
+    return None
+
+
+def gaming_backend(vendor=None):
     """Require real host acceleration for the optional game profile."""
+    if vendor:
+        # Never persist a device preference. A Mesa substring or PRIME hint
+        # may silently choose a different adapter, so verify the renderer.
+        env = dict(os.environ, GDK_BACKEND="x11", GSETTINGS_BACKEND="memory")
+        env.pop("MESHTOR_HOST_DISPLAY", None)
+        wsl = os.access("/dev/dxg", os.R_OK | os.W_OK)
+        if wsl:
+            env.update(GALLIUM_DRIVER="d3d12", MESA_D3D12_DEFAULT_ADAPTER_NAME=vendor)
+        elif "DRI_PRIME" not in env:
+            hint = prime_device(vendor)
+            if hint:
+                env["DRI_PRIME"] = hint
+        probe = renderer(env)
+        name = next((line.partition(b":")[2].strip() for line in probe.lower().splitlines()
+                     if line.startswith(b"opengl renderer string:")), b"")
+        if not accelerated(probe) or not re.search(rb"\b" + vendor.encode("ascii") + rb"\b", name):
+            raise RuntimeError("The requested GPU could not be verified. Check the driver or omit --gpu-vendor.")
+        if wsl:
+            checked = bridge_environment(env, probe)
+            if checked is env:
+                raise RuntimeError("The requested GPU did not pass the WSL EGL window check.")
+            return checked
+        return env
     env, virgl = display_backend(False, True)
     if not virgl:
         raise RuntimeError("Gaming needs verified hardware OpenGL. Check glxinfo -B "
@@ -411,6 +448,8 @@ def main():
                         help="Experimentally place each KVM worker on a separate core with --single")
     parser.add_argument("--base-pages", action="store_true",
                         help="Try regular Linux pages in one new QEMU process for nested KVM")
+    parser.add_argument("--gpu-vendor", type=str.lower, choices=("amd", "intel", "nvidia"),
+                        help="For --gaming, require a verified adapter from this vendor")
     parser.add_argument("--memory-mib", type=int,
                         help="RAM per VM in MiB (2048 normally, 4096 for gaming). Use 1024 for the 1 GiB test.")
     backend = parser.add_mutually_exclusive_group()
@@ -429,6 +468,8 @@ def main():
     parser.add_argument("--arrange", nargs=2, type=int, metavar=("PID1", "PID2"),
                         help="Position an existing pair using its Linux QEMU process IDs")
     args = parser.parse_args()
+    if args.gpu_vendor and not args.gaming:
+        parser.error("--gpu-vendor requires --gaming")
     if args.gaming:
         args.single = args.spread_vcpus = True
     if args.memory_mib is None:
@@ -457,7 +498,7 @@ def main():
         parser.error("Run as a normal user with KVM access")
     if args.gaming:
         try:
-            env, virgl = gaming_backend(), True
+            env, virgl = gaming_backend(args.gpu_vendor), True
         except RuntimeError as exc:
             parser.error(str(exc))
         args.early_fences = supports_early_fences(env)

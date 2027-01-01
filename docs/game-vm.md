@@ -18,6 +18,14 @@ python3 tools/live_pair.py --gaming ./meshtor-os-0.7.1-amd64.iso
 
 The game profile requests one 4 GiB guest and hardware OpenGL. It stops if the host cannot verify acceleration. When the host has enough available cores it places each vCPU on a separate core. It checks the QEMU video device before enabling the optional early-fence extension. On stock QEMU it keeps the standard graphics path. The launcher only requests audio playback. Clipboard transfers require a separate opt-in. Set up KVM, QEMU and the GL utilities first. [Host setup and launch requirements](https://github.com/gary23w/meshtor/blob/v0.7.1/docs/build.md#trying-a-build).
 
+### Choose a graphics adapter
+
+Automatic selection remains the default. On a multi-GPU computer, add `-GpuVendor AMD`, `-GpuVendor Intel` or `-GpuVendor NVIDIA` to the PowerShell game command, or `--gpu-vendor amd`, `--gpu-vendor intel` or `--gpu-vendor nvidia` on Linux. The choice applies to that launch only. It distinguishes vendors, so two adapters from one vendor may still use the same device.
+
+The launcher checks the OpenGL renderer and stops on a mismatch. WSL also needs a matching EGL draw and swap. It uses [Mesa's D3D12 adapter hint](https://docs.mesa3d.org/drivers/d3d12.html#envvar-MESA_D3D12_DEFAULT_ADAPTER_NAME). On native Linux it respects an existing [DRI_PRIME setting](https://docs.mesa3d.org/envvars.html#envvar-DRI_PRIME) or tries a matching PCI render node. Some drivers lack these controls. Remove the vendor option to restore automatic selection.
+
+### Memory experiments
+
 On Linux the optional `--base-pages` switch requests normal pages for the emulator process. On Windows use `-BasePages`. Both leave the system and guest kernel settings untouched. Larger and smaller pages have different costs under nested virtualization. This switch is experimental and off by default. In paired trials both page policies still missed the 120 FPS target. The stock setting yielded shorter worst foreground frames on both adapters. [Linux process-level memory controls](https://www.kernel.org/doc/html/latest/admin-guide/mm/transhuge.html#process-thp-controls). To reproduce the small memory test use `-MemoryMiB 1024` or `--memory-mib 1024`. Keep other VMs closed. Steam's initial downloads need more writable space than a small diskless session provides.
 
 ## Check both OpenGL stacks
