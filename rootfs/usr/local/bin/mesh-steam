@@ -2,14 +2,23 @@
 # Do not pass URIs, arguments or user-provided commands through this wrapper.
 set -eu
 [[ $EUID != 0 && $# == 0 ]] || exit 2
-available=$(/usr/bin/df --output=avail -k "$HOME" | /usr/bin/tail -1)
+# Debian installs under .steam, which can be on a separate encrypted disk.
+storage=$HOME
+for candidate in "$HOME/.steam" "$HOME/.steam/debian-installation" "$HOME/.steam/root"; do
+    if [[ -d $candidate ]]; then storage=$candidate; fi
+done
+available=$(/usr/bin/df --output=avail -k -- "$storage" | /usr/bin/tail -1)
 if (( available < 4194304 )); then
-    printf '%s\n' 'Less than 4 GiB free in your home folder. Steam updates may run out of space.' \
+    printf '%s\n' 'Less than 4 GiB free on the Steam volume. Updates may run out of space.' \
         'Use an encrypted installation with room for the client and your games.'
 fi
-if [[ ! -x /usr/games/steam || ! -r /usr/lib/i386-linux-gnu/libproxychains.so.4 ||
-      ! -r /usr/lib/x86_64-linux-gnu/libproxychains.so.4 ]]; then
-    exec /usr/local/bin/apps --install steam
+ready() {
+    [[ -x /usr/games/steam && -r /usr/lib/i386-linux-gnu/libproxychains.so.4 &&
+       -r /usr/lib/x86_64-linux-gnu/libproxychains.so.4 ]]
+}
+if ! ready; then
+    /usr/local/bin/apps --install steam
+    ready || exit 1
 fi
 printf '%s\n' 'Steam can identify your account and hardware. Direct internet and UDP stay blocked.' \
     'Updates and online play may fail. For prepared games, choose Offline Mode in Steam.'

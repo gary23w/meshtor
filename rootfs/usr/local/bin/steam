@@ -1,0 +1,8 @@
+#!/bin/sh
+# Keep 'steam' on the same MeshTor path as Games. Debian's entry point
+# remains at /usr/games/steam, invoked only by mesh-steam.
+if [ "$#" -ne 0 ]; then
+    echo 'Open Steam without arguments, then select your game in Library.' >&2
+    exit 2
+fi
+exec /usr/local/bin/mesh-steam
