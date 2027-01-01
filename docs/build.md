@@ -51,7 +51,9 @@ Use `python3 -I -B tools/garrett_release.py verify path/to/image.iso` to check a
 
 For a public release, stage the ISO, SHA256SUMS, compressed desk, launcher, source files, SOURCE-SHA256SUMS and notes in a GitHub release draft with its matching tag and commit. Check the publishing account and boot the candidate. Use `python3 -I -B tools/publish_iso.py DRAFT_ID path/to/image.iso` with the authenticated GitHub CLI. This command publishes the draft as latest only after matching the uploaded ISO and checksum to the local image and running the Garrett check again. If Garrett has advanced, rebuild and retest before publication.
 
-For a release, run the publisher from a Git checkout with the release tag available locally. The [runtime check](../tools/verify_runtime.py) reads the SquashFS from the candidate ISO, compares each tracked file under `rootfs` to the tagged tree, checks the version and installed components, and verifies one logout handler per panel. You can run it before publishing with `python3 -IB tools/verify_runtime.py out/meshtor-os-0.7.1-amd64.iso --commit v0.7.1`. Allow room for the temporary filesystem image.
+For a release, run the publisher from a Git checkout with the release tag available locally. The [runtime check](../tools/verify_runtime.py) reads the SquashFS from the candidate ISO, compares each tracked file under `rootfs` to the tagged tree and checks the version and installed components. It also checks all three generated taskbars for the tagged launcher order and a single logout handler. You can run it before publishing with `python3 -IB tools/verify_runtime.py out/meshtor-os-0.7.1-amd64.iso --commit v0.7.1`. Allow room for the temporary filesystem image.
+
+When repacking an earlier image after a taskbar change, copy the updated runtime files first. Run `python3 -IB "$src/rootfs/usr/local/lib/meshtor/layout.py" "$PWD/root"` against the disposable image tree to regenerate the installed profiles before compression. A fresh build runs this step automatically.
 
 ### Trying a build
 

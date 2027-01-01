@@ -1,5 +1,6 @@
 """Verify the actual live files against the release commit before publishing."""
 import argparse
+import ast
 import hashlib
 import io
 from pathlib import Path
@@ -8,8 +9,10 @@ import tarfile
 import tempfile
 
 REPO = Path(__file__).resolve().parents[1]
-PANELS = ("etc/xdg/tint2/tint2rc", "usr/local/share/meshtor/ember.panel",
-          "usr/local/share/meshtor/garrett.panel")
+LAYOUT = "usr/local/lib/meshtor/layout.py"
+PANELS = {"etc/xdg/tint2/tint2rc": "standard",
+          "usr/local/share/meshtor/ember.panel": "ember",
+          "usr/local/share/meshtor/garrett.panel": "garrett"}
 REQUIRED = ("usr/local/lib/meshtor/storm.so", "usr/local/lib/meshtor/live",
             "usr/local/lib/meshtor/meshtor", "usr/local/bin/sunless",
             "usr/share/luanti/games/minetest_game/game.conf", "usr/games/luanti",
@@ -34,6 +37,19 @@ def sources(commit):
     return files
 
 
+def launcher_order(layout):
+    # Read the hash-checked release's defaults without executing code from an ISO.
+    for node in ast.parse(layout.read_bytes()).body:
+        if not isinstance(node, ast.Assign) or not isinstance(node.targets[0], ast.Name):
+            continue
+        name = node.targets[0].id
+        if name == "PINNED_APPS":
+            return ("home", *ast.literal_eval(node.value).values())
+        if name == "PINS":  # Releases through 0.7.1 used a literal tuple.
+            return ("home", *ast.literal_eval(node.value)[1:])
+    raise ValueError("Missing default taskbar launchers in layout.py")
+
+
 def check_tree(root, expected):
     for name, digest in expected.items():
         path = root / name
@@ -43,10 +59,17 @@ def check_tree(root, expected):
         path = root / name
         if not path.is_file() or path.is_symlink() or not path.stat().st_size:
             raise ValueError(f"Missing installed file {name}")
-    for panel in PANELS:
-        text = (root / panel).read_text()
-        if text.splitlines().count("button_lclick_command = /usr/local/bin/mesh-home --logout") != 1:
+    # The three tint2 profiles are generated at build time, outside the Git tree.
+    # A repack can refresh layout.py but leave the old buttons on the live desktop.
+    order = launcher_order(root / LAYOUT)
+    for panel, variant in PANELS.items():
+        lines = (root / panel).read_text(encoding="utf-8").splitlines()
+        if lines.count("button_lclick_command = /usr/local/bin/mesh-home --logout") != 1:
             raise ValueError(f"Expected one logout command in {panel}")
+        entries = (line.partition("=") for line in lines)
+        pins = [value.strip() for key, _, value in entries if key.strip() == "launcher_item_app"]
+        if pins != [f"/usr/local/share/meshtor/{variant}-{app}.desktop" for app in order]:
+            raise ValueError(f"Stale taskbar launchers in {panel}. Regenerate the profiles with layout.py.")
 
 
 def verify(iso, commit):
