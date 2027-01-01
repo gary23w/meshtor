@@ -19,8 +19,8 @@ pub const MAX_NOISE_MSG: usize = 65535;
 pub const MAX_PLAINTEXT: usize = MAX_NOISE_MSG - TAG_LEN;
 
 const PATTERN: &str = "Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s";
-const PROLOGUE: &[u8] = b"meshtor link v3";
-const CONFIRMATION: &[u8] = b"meshtor link v3 ready";
+const PROLOGUE: &[u8] = b"meshtor link v5 498 packed";
+const CONFIRMATION: &[u8] = b"meshtor link v5 ready";
 
 #[derive(Debug)]
 pub enum CryptoError {
@@ -146,20 +146,11 @@ impl Handshake {
         psk: &[u8; KEY_LEN],
         initiator: bool,
     ) -> Result<Self, CryptoError> {
-        Self::with_prologue(local_static, psk, initiator, PROLOGUE)
-    }
-
-    pub(crate) fn with_prologue(
-        local_static: &[u8; KEY_LEN],
-        psk: &[u8; KEY_LEN],
-        initiator: bool,
-        prologue: &[u8],
-    ) -> Result<Self, CryptoError> {
         let params = PATTERN
             .parse()
             .map_err(|e| CryptoError::Handshake(format!("{e:?}")))?;
         let builder = Builder::new(params)
-            .prologue(prologue)
+            .prologue(PROLOGUE)
             .map_err(|e| CryptoError::Handshake(format!("{e:?}")))?
             .local_private_key(local_static)
             .map_err(|e| CryptoError::Handshake(format!("{e:?}")))?
@@ -270,15 +261,13 @@ impl Session {
     }
 
     // Noise section 11.3. Advance only the successful direction, including
-    // cover. Keep the sequential nonces and leave v3 sessions unchanged.
-    #[cfg(feature = "tor")]
+    // cover. Noise continues its sequential nonce counter.
     pub(crate) fn seal_cell(&mut self, body: &[u8]) -> Result<Vec<u8>, CryptoError> {
         let sealed = self.seal(body)?;
         self.state.rekey_outgoing();
         Ok(sealed)
     }
 
-    #[cfg(feature = "tor")]
     pub(crate) fn open_cell(&mut self, wire: &[u8]) -> Result<Vec<u8>, CryptoError> {
         let plain = self.open(wire)?;
         self.state.rekey_incoming();
@@ -339,20 +328,27 @@ mod tests {
     }
 
     #[test]
-    fn v2_link_is_rejected_even_with_the_same_psk() {
-        let mut old = Builder::new(PATTERN.parse().unwrap())
-            .prologue(b"meshtor link v2")
-            .unwrap()
-            .local_private_key(&[1; KEY_LEN])
-            .unwrap()
-            .psk(3, &[2; KEY_LEN])
-            .unwrap()
-            .build_initiator()
-            .unwrap();
-        let mut buf = [0; 128];
-        let n = old.write_message(&[], &mut buf).unwrap();
-        let mut new = Handshake::new(&[3; KEY_LEN], &[2; KEY_LEN], false).unwrap();
-        assert!(new.read_message(&buf[..n]).is_err());
+    fn old_links_are_rejected_even_with_the_same_psk() {
+        for prologue in [
+            b"meshtor link v2".as_slice(),
+            b"meshtor link v3",
+            b"meshtor link v4 1992/80",
+            b"meshtor tfc link v1 1992/80",
+        ] {
+            let mut old = Builder::new(PATTERN.parse().unwrap())
+                .prologue(prologue)
+                .unwrap()
+                .local_private_key(&[1; KEY_LEN])
+                .unwrap()
+                .psk(3, &[2; KEY_LEN])
+                .unwrap()
+                .build_initiator()
+                .unwrap();
+            let mut buf = [0; 128];
+            let n = old.write_message(&[], &mut buf).unwrap();
+            let mut new = Handshake::new(&[3; KEY_LEN], &[2; KEY_LEN], false).unwrap();
+            assert!(new.read_message(&buf[..n]).is_err());
+        }
     }
 
     #[test]
@@ -383,6 +379,29 @@ mod tests {
         b.read_message(&m3)?;
 
         Ok((a.into_session()?, b.into_session()?))
+    }
+
+    #[test]
+    fn traffic_keys_advance_for_cover_and_data_in_each_direction() {
+        let (mut a, mut b) = run_handshake([5; KEY_LEN], [5; KEY_LEN]).unwrap();
+        a.verify_confirmation(&b.confirm().unwrap()).unwrap();
+        let cover = crate::tfc::cell(&[]);
+        let data = crate::tfc::cell(b"hello");
+        for record in [&cover, &data, &cover] {
+            let to_b = a.seal_cell(&record[..]).unwrap();
+            let to_a = b.seal_cell(&record[..]).unwrap();
+            assert_eq!(to_b.len(), crate::tfc::CELL);
+            assert_eq!(to_a.len(), crate::tfc::CELL);
+            assert_eq!(a.open_cell(&to_a).unwrap(), record[..]);
+            assert_eq!(b.open_cell(&to_b).unwrap(), record[..]);
+            assert!(a.open_cell(&to_a).is_err());
+            assert!(b.open_cell(&to_b).is_err());
+        }
+        // A receiver that opened a valid cell without advancing its
+        // incoming key cannot accept the next record at the next nonce.
+        let first = a.seal_cell(&cover[..]).unwrap();
+        b.open(&first).unwrap();
+        assert!(b.open_cell(&a.seal_cell(&data[..]).unwrap()).is_err());
     }
 
     #[test]

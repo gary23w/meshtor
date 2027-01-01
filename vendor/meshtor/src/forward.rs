@@ -530,8 +530,9 @@ mod tests {
         let (a, a_inbox) = MeshNode::new(Identity::from_seed([41; 32]), Delivery::Local);
         let (hub, hub_inbox) = MeshNode::new(Identity::from_seed([42; 32]), Delivery::Local);
         let (b, b_inbox) = MeshNode::new(Identity::from_seed([43; 32]), Delivery::Local);
-        connect_nodes(&a, &hub).unwrap();
-        connect_nodes(&hub, &b).unwrap();
+        // Both ends of each test leg explicitly select the bulk clock.
+        crate::node::connect_nodes_fast(&a, &hub).unwrap();
+        crate::node::connect_nodes_fast(&hub, &b).unwrap();
         let service = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = service.local_addr().unwrap().port();
         let local = TcpListener::bind("127.0.0.1:0")
@@ -570,10 +571,12 @@ mod tests {
         });
         hub.announce();
         c.write_all(&data).unwrap();
+        // The 25 s socket timeout bounds stalls, including the final reply.
+        // A 3 MiB stream needs over two minutes of paced records even on LAN.
+        assert!(receiver.join().unwrap() == data);
         let mut ack = [0; 2];
         c.read_exact(&mut ack).unwrap();
         assert_eq!(&ack, b"ok");
-        assert!(receiver.join().unwrap() == data);
         assert!(hub_inbox.try_recv().is_err());
         let count = hub.forwarded.load(Ordering::Relaxed);
         assert!(count > 1 && count < (n / 4096) as u64, "{count} frames");

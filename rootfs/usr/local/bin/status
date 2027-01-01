@@ -15,15 +15,11 @@ try:
     s.connect('/run/meshtor/control')
     s.sendall(b'INFO\n')
     n,_=s.recv(64).split()
-    if "meshtor.tfc" in boot:
-        print("Experimental TFC mesh · 1,992 bytes every 80 ms per link and direction.")
-        print("External web, public DNS, Mail and proxy access are disabled.")
-        print("Private discovery only." if "meshtor.private" in boot else f"TFC Global · {int(n)} direct peers")
-        sys.exit()
-    if "meshtor.offline" in open("/proc/cmdline").read().split():
+    print("All mesh links use padded, rekeyed records and timed cover, about 44.82 MB/hour per steady link plus overhead. Run meshtor speed for the current rate.")
+    if "meshtor.offline" in boot:
         print("Offline LAN. Open Internets to create or join. Peers see local IPs.")
         sys.exit()
-    if "meshtor.private" in open("/proc/cmdline").read().split():
+    if "meshtor.private" in boot:
         print("MeshTor is running. Global discovery is off. Use friends for a private network.")
         sys.exit()
     print('MeshTor is running. Direct peers online',int(n))

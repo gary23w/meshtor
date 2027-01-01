@@ -19,45 +19,42 @@ import sealed_mail
 
 
 class Policy(unittest.TestCase):
-    def test_profile_cannot_reenable_web_or_reuse_saved_owners(self):
-        for mode in ["global", "private"]:
-            with patch("networks.available", return_value=True), patch("pages.load") as load:
-                hub = Hub(mode, tfc=True)
+    def test_ordinary_modes_keep_profiles_and_honor_web_policy(self):
+        for mode, route in [("global", b"global@"), ("private", b"web@"), ("offline", b"closed")]:
+            with patch("networks.available", return_value=True), patch("pages.load", return_value={}) as load:
+                hub = Hub(mode)
             self.addCleanup(hub.close)
-            load.assert_not_called()
-            hub.record["web"] = True
+            load.assert_called_once_with(mode == "offline")
+            self.assertTrue(hub.storage)
             hub.zone = Mock()
             hub.zone.sock.recv.return_value = b"OK\n"
-            hub.routes()
-            self.assertTrue(hub.state()["tfc"])
-            self.assertFalse(hub.state()["web"])
-            self.assertFalse(hub.browser_gate()["web"])
-            self.assertFalse(hub.indicator()["web"])
-            self.assertTrue(hub.zone.sock.sendall.call_args.args[0].startswith(b"closed"))
-            self.assertFalse(hub.storage)
+            for enabled in [True, False, True]:
+                hub.record["web"] = enabled
+                hub.routes()
+                allowed = enabled and mode != "offline"
+                self.assertEqual(hub.browser_gate()["web"], allowed)
+                self.assertEqual(hub.indicator()["web"], allowed)
+                self.assertTrue(hub.zone.sock.sendall.call_args.args[0].startswith(route if allowed else b"closed"))
+            self.assertEqual(hub.state()["board"] is not None, mode == "global")
 
-    def test_global_peer_pages_can_publish_without_opening_an_exit(self):
-        hub = Hub("global", "/nonexistent", tfc=True)
-        self.addCleanup(hub.close)
-        hub.public = Mock(ready=True, peers=set())
-        hub.change(dict(action="global-publish", generation=hub.generation, public=True,
-                        title="Field notes", body="only on protected peers"))
-        self.assertTrue(hub.state()["board"]["current"]["sharing"])
-        self.assertFalse(hub.browser_gate()["web"])
-        private = Hub("private", "/nonexistent", tfc=True)
-        self.addCleanup(private.close)
-        self.assertIsNone(private.state()["board"])
-        self.assertFalse(private.public_pages())
-
-    def test_existing_defaults(self):
+    def test_one_ordinary_mesh_and_separate_offline_roles(self):
         hub = Hub("global", "/nonexistent")
         self.addCleanup(hub.close)
-        self.assertFalse(hub.state()["tfc"])
         self.assertTrue(hub.web())
+        self.assertNotIn("tfc", hub.state())
         menu = (ROOT / "grub.cfg").read_text()
         self.assertIn("set default=0", menu)
-        self.assertNotIn("meshtor.tfc", menu.split("submenu")[0])
-        self.assertIn("meshtor.tfc meshtor.private", menu)
+        self.assertNotIn("meshtor.tfc", menu)
+        self.assertIn("meshtor.source", menu)
+        self.assertIn("meshtor.destination", menu)
+        live = (ROOT / "src/live.rs").read_text()
+        self.assertIn('"official-v1"', live)
+        self.assertNotIn("official-tfc", live)
+        self.assertNotIn("MT_TFC", live)
+        social = (ROOT / "src/social.rs").read_text()
+        for room in ["Internet", "private group"]:
+            self.assertIn(f"MeshTor {room} rendezvous v1", social)
+            self.assertNotIn(f"TFC {room} rendezvous", social)
 
     def test_offline_roles_exclude_network_services(self):
         for name in ("meshtor.service", "mesh-tools.service", "mesh-pages.service",
@@ -71,6 +68,43 @@ class Policy(unittest.TestCase):
                          ['iifname "lo" accept', 'oifname "lo" accept'])
         guard = (LIB / "firewall").read_text()
         self.assertLess(guard.index("nftables-isolated"), guard.index("nftables-offline"))
+
+
+@unittest.skipUnless(os.environ.get("MESHTOR_TEST_DISPLAY") and
+                     os.environ.get("MESHTOR_TEST_DISPLAY") == os.environ.get("DISPLAY"),
+                     "Use a disposable MeshTor test display")
+class PeerSpeed(unittest.TestCase):
+    def test_opening_privacy_or_declining_cannot_speed_up_a_link(self):
+        import desktop
+        page = desktop.column()
+        self.addCleanup(page.destroy)
+        ui = SimpleNamespace(content=page, message=Mock(return_value=False),
+                             later=lambda request, ready: ready(request()))
+        with (patch.object(desktop, "socket") as local,
+              patch.object(desktop.GLib, "timeout_add_seconds") as timer):
+            control = local.socket.return_value.__enter__.return_value
+            control.makefile.return_value.readline.side_effect = [b"0 0\n", b"60 0\n", b"53 1\n", b"0 0\n"]
+            desktop.Desktop.speed_controls(ui)
+            status, _, actions = page.get_children()
+            start, stop = actions.get_children()
+            self.assertFalse(stop.get_sensitive())
+            start.clicked()
+            control.sendall.assert_called_once_with(b"RATE\n")
+            self.assertIn("60 MB", ui.message.call_args.args[1])
+            ui.message.return_value = True
+            start.clicked()
+            control.sendall.assert_called_with(b"FAST\n")
+            self.assertFalse(start.get_sensitive())
+            self.assertTrue(stop.get_sensitive())
+            refresh = timer.call_args.args[1]
+            self.assertTrue(refresh())
+            self.assertIn("53s", status.get_text())
+            stop.clicked()
+            control.sendall.assert_called_with(b"SLOW\n")
+            self.assertTrue(start.get_sensitive())
+            self.assertFalse(stop.get_sensitive())
+            ui.content = None
+            self.assertFalse(refresh())
 
 
 class SealedMail(unittest.TestCase):

@@ -4,7 +4,6 @@ import json
 import math
 import os
 import time
-import zlib
 from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -269,28 +268,8 @@ class Board(Edition):
         self.sent += len(indexes)
         self.uploaded += sum(len(self.blocks[i]) for i in indexes)
 
-    def post(self, room, peer, *fields):
-        if fields[0] == "piece":
-            # Independent frames. Never compress user's browsing or secrets.
-            _, key, tag, i, data = fields
-            if i * BLOCK < self.meta["text"]:
-                encoded = zlib.compress(self.blocks[i], 2)
-                if len(encoded) + 64 < len(self.blocks[i]):
-                    fields = ("piece", key, tag, i, "~" + base64.b64encode(encoded).decode())
-        super().post(room, peer, *fields)
-
     def piece(self, peer, tag, i, payload, now):
         require(type(i) is int and i in self.pending and type(tag) is str)
-        require(self.pending[i][:2] == (peer, tag) or self.late.get(i, ())[:2] == (peer, tag))
-        if type(payload) is str and payload.startswith("~"):
-            try:
-                decoder = zlib.decompressobj()
-                raw = decoder.decompress(base64.b64decode(payload[1:], validate=True), BLOCK + 1)
-                require(len(raw) <= BLOCK and decoder.eof and not decoder.unused_data)
-                payload = base64.b64encode(raw).decode()
-            except (ValueError, zlib.error):
-                self.cancel(peer, float("inf"))
-                return
         super().piece(peer, tag, i, payload, now)
         if i in self.blocks and peer in self.speeds:
             sample = self.speeds[peer]

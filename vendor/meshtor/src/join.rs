@@ -162,6 +162,7 @@ mod tests {
         let psk = crate::crypto::network_psk(crate::crypto::TEST_ONION, "shared-pw").unwrap();
         let server_id = Identity::from_seed([77u8; 32]).in_network(&psk);
         let server_addr = server_id.addr();
+        let (keep_host, shutdown) = std::sync::mpsc::channel::<()>();
 
         std::thread::spawn(move || {
             let (sock, _) = mesh.accept().unwrap();
@@ -172,6 +173,7 @@ mod tests {
             let (node, _inbox) =
                 crate::node::MeshNode::new(server_id, crate::node::Delivery::PingReply);
             node.attach(link).unwrap();
+            let _ = shutdown.recv();
         });
 
         let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -217,6 +219,7 @@ mod tests {
         let rtt = joined.measure_rtt(256, 3).unwrap();
         assert_eq!(rtt.len(), 3);
         assert_eq!(joined.measure_rtt(0, 1).unwrap().len(), 1);
+        drop(keep_host);
         assert_eq!(
             joined.measure_rtt(usize::MAX, 1).unwrap_err().kind(),
             io::ErrorKind::InvalidInput

@@ -30,7 +30,7 @@ fn allowed(ip: Ipv4Addr, lab: bool) -> bool {
 async fn link(node: Arc<Network>, stream: TcpStream, dial: bool) -> Result<()> {
     let enc = timeout(
         Duration::from_secs(10),
-        AsyncLink::configured(stream.compat(), &node.id, dial, node.id.network()),
+        AsyncLink::handshake(stream.compat(), &node.id, dial, node.id.network()),
     )
     .await??;
     node.attach(enc, None, dial).await

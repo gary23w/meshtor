@@ -8,6 +8,15 @@ use meshtor::capability::{self, ProbeConfig};
 
 fn main() {
     let mut args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|v| v == "fast") {
+        if !args.get(2).is_some_and(|op| tfc_network(op)) {
+            eprintln!("Use meshtor fast followed by a network command.");
+            std::process::exit(2);
+        }
+        eprintln!("Offering fast cover for one minute from the first connection. Each consenting link can use 60 MB plus overhead, even idle.");
+        meshtor::tfc::offer_on_first_link();
+        args.remove(1);
+    }
     if args.get(1).is_some_and(|v| v == "tfc") {
         match tfc_command(&args[2..]) {
             Ok(true) => {
@@ -47,30 +56,36 @@ fn tfc_network(op: &str) -> bool {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn tfc_allowed(boot: &str, op: &str) -> bool {
+fn tfc_allowed(boot: &str, mesh_os: bool, op: &str) -> bool {
     let has = |v| boot.split_ascii_whitespace().any(|arg| arg == v);
-    (!has("meshtor.source") || matches!(op, "keygen" | "fingerprint" | "seal" | "emit"))
-        && (!has("meshtor.destination") || matches!(op, "fingerprint" | "open" | "collect"))
-        && (!has("meshtor.tfc") || tfc_network(op) || matches!(op, "relay" | "emit" | "collect"))
+    match (has("meshtor.source"), has("meshtor.destination")) {
+        (true, true) => false,
+        (true, false) => matches!(op, "keygen" | "fingerprint" | "seal" | "emit"),
+        (false, true) => matches!(op, "fingerprint" | "open" | "collect"),
+        (false, false) => !mesh_os || tfc_network(op) || matches!(op, "relay" | "emit" | "collect"),
+    }
 }
 
 #[test]
 fn tfc_boot_roles_keep_key_operations_off_the_relay() {
     for op in ["open", "seal", "keygen", "fingerprint"] {
-        assert!(!tfc_allowed("boot=live meshtor.tfc meshtor.private", op));
+        assert!(tfc_allowed("quiet", false, op));
+        for boot in ["boot=live", "meshtor.private", "meshtor.offline", ""] {
+            assert!(!tfc_allowed(boot, true, op));
+        }
     }
     for op in ["serve", "connect", "relay"] {
-        assert!(tfc_allowed("meshtor.tfc", op));
-        assert!(!tfc_allowed("meshtor.source", op));
-        assert!(!tfc_allowed("meshtor.destination", op));
+        assert!(tfc_allowed("boot=live", true, op));
+        assert!(!tfc_allowed("meshtor.source", true, op));
+        assert!(!tfc_allowed("meshtor.destination", true, op));
     }
     for op in ["open", "collect"] {
-        assert!(!tfc_allowed("meshtor.source", op));
-        assert!(tfc_allowed("meshtor.destination", op));
+        assert!(!tfc_allowed("meshtor.source", true, op));
+        assert!(tfc_allowed("meshtor.destination", true, op));
     }
     for op in ["seal", "emit"] {
-        assert!(tfc_allowed("meshtor.source", op));
-        assert!(!tfc_allowed("meshtor.destination", op));
+        assert!(tfc_allowed("meshtor.source", true, op));
+        assert!(!tfc_allowed("meshtor.destination", true, op));
     }
 }
 
@@ -79,7 +94,7 @@ fn tfc_command(args: &[String]) -> io::Result<bool> {
     use std::path::Path;
     let op = args.first().map(String::as_str).unwrap_or("help");
     if matches!(op, "help" | "--help") {
-        eprintln!("Experimental MeshTor TFC (incompatible with Tinfoil Chat)");
+        eprintln!("MeshTor offline file transfer (independent of Tinfoil Chat)");
         eprintln!("  meshtor tfc keygen KEY             create a protected shared key");
         eprintln!("  meshtor tfc fingerprint KEY        compare over an independent channel");
         eprintln!("  meshtor tfc seal KEY INPUT PACKET  prepare an opaque file offline");
@@ -87,36 +102,25 @@ fn tfc_command(args: &[String]) -> io::Result<bool> {
         eprintln!("  meshtor tfc emit PACKET            write one packet to a binary pipe");
         eprintln!("  meshtor tfc collect PACKET         read one packet from a binary pipe");
         eprintln!("  meshtor tfc open KEY PACKET OUT    verify and save once, offline");
-        eprintln!("  meshtor tfc serve|connect|room|chat|host|play|directory|find ...");
         eprintln!(
-            "Both peers need TFC. Cover costs up to 24,900 bytes/s per link in each direction."
+            "All mesh links use padding and cover by default, about 44.82 MB/hour per link plus overhead."
         );
         return Ok(false);
     }
     #[cfg(target_os = "linux")]
-    if !tfc_allowed(&std::fs::read_to_string("/proc/cmdline")?, op) {
+    if !tfc_allowed(
+        &std::fs::read_to_string("/proc/cmdline")?,
+        Path::new("/etc/meshtor-version").try_exists()?,
+        op,
+    ) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "command unavailable in this boot role",
         ));
     }
+    // A previous release documented this prefix. It is now an alias.
     if tfc_network(op) {
-        if args
-            .iter()
-            .any(|v| v == "--socks" || v.starts_with("--socks="))
-        {
-            return Err(io::Error::other("TFC requires the embedded Tor transport"));
-        }
-        #[cfg(feature = "tor")]
-        {
-            meshtor::tfc::require().map_err(io::Error::other)?;
-            eprintln!("Experimental TFC links required. Timed cover is active while connected.");
-            return Ok(true);
-        }
-        #[cfg(not(feature = "tor"))]
-        return Err(io::Error::other(
-            "rebuild with --features tor for TFC links",
-        ));
+        return Ok(true);
     }
     let usage = || io::Error::other("use meshtor tfc help");
     if op == "emit" && args.len() == 2 && !io::stdout().is_terminal() {
@@ -186,7 +190,8 @@ fn usage() {
     eprintln!("                                   expose the embedded Tor as a SOCKS5 proxy");
     eprintln!("  meshtor status                   what this machine can actually do");
     eprintln!("  meshtor keygen                   derive a node address from a fresh key");
-    eprintln!("  meshtor tfc help                 experimental masked links and offline files");
+    eprintln!("  meshtor fast COMMAND ...         offer a faster minute to consenting peers (60 MB per link plus overhead)");
+    eprintln!("  meshtor tfc help                 offline file transfer and link protection");
     eprintln!("  meshtor bench                    local performance measurements");
     eprintln!("  meshtor host [--name N] [--password P] [--rotate | --network ID] [--seed W]");
     eprintln!("                                   start a network and serve the dungeon on it");
@@ -297,6 +302,8 @@ fn usage() {
 fn cmd_status() {
     let caps = capability::probe(&ProbeConfig::default());
     print!("{}", caps.report());
+    println!("Mesh link v5 uses padded records, key updates and timed cover by default.");
+    println!("Steady cover uses about 44.82 MB/hour per link plus overhead. Run meshtor fast COMMAND for a mutual fast minute.");
 }
 
 fn cmd_keygen() {
@@ -1001,8 +1008,7 @@ fn cmd_serve(_args: &[String]) {
     eprintln!("    cargo build --release --features tor");
     eprintln!();
     eprintln!("what this machine can currently do:");
-    let caps = capability::probe(&ProbeConfig::default());
-    print!("{}", caps.report());
+    cmd_status();
     std::process::exit(2);
 }
 

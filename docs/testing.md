@@ -12,6 +12,33 @@ The [browser test](../tests/web_files.py) runs the installed WebKitGTK browser o
 
 The local image used the 0.7.1 runtime with four browser files replaced. BIOS and UEFI live boots opened Web with scripts off. A separate private boot reached the Tor check and Debian over HTTPS. The offline tests used WebKitGTK 2.54.5, synthetic account callbacks and three silent video samples. These checks cover the tested paths. They do not certify the engine against unknown flaws or establish Tor Browser fingerprinting protection.
 
+### Peer protection in the current source
+
+These checks used development builds and isolated discovery labels. The published 0.7.1 image has its original optional profiles.
+
+- The two-peer loopback check measures both directions before, during and after a transfer. It checks that one offer alone leaves the link steady, that both sides send fast cover even when idle, and that either can return the active session to steady.
+- The Tor Project HTTPS check passed with zero peers and while a Global peer served a signed page. The complete page verified. Revoking web access closed the browser lease.
+- Global and Private-only services resolved public DNS and reached HTTPS over Tor. Disabling web access closed SOCKS and refused external DNS. A new private Internet started closed. Local names still resolved there.
+- A six-node simulation sent the first post before or after the first relay became ready. Both orderings reached the five readers in 12 repeats each. A late first link previously missed one reader. The same 48-write limit applies.
+- The full 3 MiB relay check opts into the fast clock on both local test legs. It verifies every byte, limits a stalled socket to 25 seconds and checks the final reply after the receiver has the file. The interactive tests use the normal clock.
+
+#### Protected transfer measurements
+
+The comparison used two native Linux debug builds on the same host over loopback. Timing started with a file request after the offer appeared and ended when the verified file was saved. The files each contained 96 KiB in four blocks. One was a repeated log line and the other contained random bytes. These are single local trials. The fast-minute timer and both peers' approval preceded the fast trial.
+
+| Test | Earlier mandatory build `cfd40dc` | Current steady | Mutually approved fast minute |
+| --- | ---: | ---: | ---: |
+| Scheduled four-link cover per hour, both directions | 717.12 MB | 179.28 MB | One minute only |
+| One idle loopback link, measured in both directions | 48.8 kB/s | 12.45 kB/s | Up to 996 kB/s by design |
+| Two short chat deliveries | 71 and 82 ms | 62 and 80 ms | — |
+| Repeated log | 5.64 s | 0.40 s | — |
+| Random bytes | 5.65 s | 16.72 s | 0.41 s |
+| Sealed 64 KiB packet | — | — | 0.28 s |
+
+Steady cover saved 75% of scheduled peer bytes. The random file took nearly three times as long in steady mode. A trial at 250 ms per record saved more bandwidth but failed five existing chat, directory and game timing checks. Keeping the 80 ms interval restored those checks without changing their deadlines. The tests measure protected peer records before Tor overhead. They do not establish a speed advantage over a direct web connection.
+
+See [the bandwidth calculation and test commands](tfc.md). These checks cover source builds. A combined ISO, physical data diodes and provider account sign-in need separate testing.
+
 ### Release 0.7.1 checks
 
 The build used the verified 0.7.0 ISO as the base. We retained the Debian packages, kernel, boot loaders and installer, updated the GRUB menu, mesh service and desktop, and rebuilt the native weather library. The publisher compares 159 tracked runtime files in the compressed image with the tag. It also checks the installed components, all three panel profiles, the signed Agent Garrett 1.1.80 bundle and the separate desktop binary.
@@ -59,7 +86,7 @@ During typing, 46 of 46 frames lasting at least 25 ms on Adapter B overlapped ho
 
 We excluded two trials on an earlier 0.7.1 candidate. A 912 ms frame coincided with a failure to reach Chat, leaving no verified typing workload. A second trial saw an extra QEMU process in one sample. Both trials in the table passed 64 single-guest checks each. A separate run on B enabled Mesa threading and disabled vertical synchronization for Garrett only. The worst focus frame fell to 21.875 ms in that run, but the worst typing interval grew to 283.945 ms. One of 418 key echoes again missed the deadline. The release does not enable those overrides. [Reproduce the test](graphics.md#meridian-storm).
 
-#### Experimental TFC
+#### Experimental TFC in the 0.7.1 image
 
 All four profiles booted in separate 1 GiB test guests with the release kernel, initrd and matching GRUB flags in diagnostic mode. These checks used direct kernel boot. Source and Destination reached the desktop with a restricted virtual NIC, the network and mesh services inactive, and loopback-only firewall rules. Global brought up its services with restricted networking. Private reached Tor with a working virtual NIC. Public DNS and proxy access stayed closed in the Private test.
 

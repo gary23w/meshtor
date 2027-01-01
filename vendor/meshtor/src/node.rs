@@ -49,7 +49,7 @@ pub trait PeerSink: Send + Sync {
     }
 }
 
-impl PeerSink for Mutex<LinkWriter<TcpStream>> {
+impl PeerSink for Mutex<LinkWriter> {
     fn send_frame(&self, t: FrameType, payload: &[u8]) -> io::Result<()> {
         self.lock().unwrap().send(t, payload)
     }
@@ -125,9 +125,12 @@ impl MeshNode {
         let (mut reader, writer) = link.split()?;
         self.attach_sink(peer, Arc::new(Mutex::new(writer)));
 
-        let node = Arc::clone(self);
+        // An idle reader must not keep the node and its cover writer alive.
+        let owner = Arc::downgrade(self);
         std::thread::spawn(move || loop {
-            match reader.recv() {
+            let frame = reader.recv();
+            let Some(node) = owner.upgrade() else { break };
+            match frame {
                 Ok((t, payload)) => node.handle_inbound(peer, t, payload),
                 Err(_) => {
                     node.peer_down(&peer);
@@ -606,6 +609,19 @@ impl MeshNode {
 
 /// Connect two nodes over a real TCP socket with a real handshake.
 pub fn connect_nodes(a: &Arc<MeshNode>, b: &Arc<MeshNode>) -> io::Result<()> {
+    connect_loopback(a, b, |_| {})
+}
+
+#[cfg(test)]
+pub(crate) fn connect_nodes_fast(a: &Arc<MeshNode>, b: &Arc<MeshNode>) -> io::Result<()> {
+    connect_loopback(a, b, Link::approve_fast_in_lab)
+}
+
+fn connect_loopback(
+    a: &Arc<MeshNode>,
+    b: &Arc<MeshNode>,
+    configure: fn(&Link<TcpStream>),
+) -> io::Result<()> {
     use std::net::TcpListener;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let addr = listener.local_addr()?;
@@ -615,6 +631,7 @@ pub fn connect_nodes(a: &Arc<MeshNode>, b: &Arc<MeshNode>) -> io::Result<()> {
         let (sock, _) = listener.accept()?;
         sock.set_nodelay(true)?;
         let link = Link::accept(sock, &b2.id, b2.id.network())?;
+        configure(&link);
         b2.attach(link)?;
         Ok(())
     });
@@ -622,6 +639,7 @@ pub fn connect_nodes(a: &Arc<MeshNode>, b: &Arc<MeshNode>) -> io::Result<()> {
     let sock = TcpStream::connect(addr)?;
     sock.set_nodelay(true)?;
     let link = Link::initiate(sock, &a.id, a.id.network())?;
+    configure(&link);
     a.attach(link)?;
     accepting
         .join()
@@ -835,7 +853,14 @@ mod tests {
         frame[33] = PACKET;
         a.handle_inbound(b.addr(), FrameType::Routed, frame);
 
-        std::thread::sleep(Duration::from_millis(500));
+        // Each relay now waits for its next protected transmission slot.
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while a.dropped_hop_limit.load(Ordering::Relaxed) == 0
+            && b.dropped_hop_limit.load(Ordering::Relaxed) == 0
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let total_dropped = a.dropped_hop_limit.load(Ordering::Relaxed)
             + b.dropped_hop_limit.load(Ordering::Relaxed);
         assert_eq!(total_dropped, 1, "exactly one node must finally drop it");

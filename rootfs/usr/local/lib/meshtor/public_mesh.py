@@ -36,6 +36,8 @@ class Recent:
     spare: int
     due: float
     proof: str = ""
+    # Only local events can be waiting for their first eligible link.
+    initial: tuple[int, str, bool] | None = None
     neighbors: set = field(default_factory=set)
     returned: set = field(default_factory=set)
     sent: dict = field(default_factory=dict)
@@ -197,7 +199,17 @@ class Relay:
             # Prefer an untried link. Allow one timeout retry, then wait for
             # the link to recover. No change can reset the event's budget.
             choices = healthy - item.known - {item.previous}
+            if item.initial and not late:
+                # An outbox can flush between link setup and the signed relay
+                # announcement. Give that first send the ordinary allocation.
+                credits, topic, reply = item.initial
+                preferred = self.routes.get(topic, ())
+                targets = branches(choices, event, credits, preferred, costs)
+                self.dispatch(stream, item, targets, now, topic, reply, preferred, limited=True)
+                item.due = now + (0.5 if item.initial else REPAIR_DELAY)
+                continue
             if late:
+                item.initial = None
                 # Carry no new traffic beyond the normal lifetime. Only a
                 # returning neighbor can get the author's final copy.
                 choices &= item.returned & getattr(stream, "recovery", set())
@@ -259,7 +271,12 @@ class Relay:
                       peer, spare, now + REPAIR_DELAY, proof=proof,
                       neighbors=set(self.neighbors) | stream.relays if proof else set())
         if not targets:
-            item.spare = min(8, credits)
+            if peer:
+                item.spare = min(8, credits)
+            else:
+                # Reserve only credits that were never issued. Repair uses
+                # the separate spare allowance, including after reconnection.
+                item.initial = (credits - spare, topic, reply)
         if item.spare:
             if kind == "list":
                 for e, old in list(self.recent.items()):
@@ -272,16 +289,23 @@ class Relay:
                 self.recent[event] = item
             if len(self.recent) > MAX_RECENT:
                 self.recent.popitem(last=False)
+        self.dispatch(stream, item, targets, now, topic, reply, preferred, limited=bool(peer))
+
+    def dispatch(self, stream, item, targets, now, topic, reply, preferred, *, limited):
+        kind = item.packet[0]
         delivered = []
         for target, left in targets:
             raw = item.frame(stream, target, left)
             require(len(raw) <= MAX_PACKET)
-            if peer and (not self.writes[kind].take(now) or not self.bytes[kind].take(now, len(raw))):
+            if limited and (not self.writes[kind].take(now) or not self.bytes[kind].take(now, len(raw))):
                 break
+            # Retire the allocation before handing off the first frame.
+            # Never reissue a branch if a later write fails.
+            item.initial = None
             item.attempt(target, now)
             stream.post(target, raw)
             delivered.append(target)
-        if topic and not reply:
+        if topic and not reply and topic in self.routes:
             self.routes[topic] = preferred + tuple(delivered)
 
     def publish(self, stream, address, body, wall, now):

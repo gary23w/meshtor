@@ -271,7 +271,11 @@ class Collections(unittest.TestCase):
         self.receive(pages.wire(part))
         self.assertFalse(self.rx.blocks or self.rx.files)
         self.assertIn("owner", self.rx.failed)
-        for _ in range(23):
+        # One get can now name fewer than four unique pieces. Exhaust the
+        # actual block budget, independent of the amount of repetition.
+        count = len(json.loads(req)[-1])
+        self.assertTrue(1 <= count <= 4)
+        for _ in range(96 // count - 1):
             self.tx.receive(self.owner, self.up, "reader", req, self.now)
         self.assertRaises(ValueError, self.tx.receive, self.owner, self.up, "reader", req, self.now)
 

@@ -1,189 +1,475 @@
-//! Opt-in, paced MeshTor links. No TFC wire compatibility. The separate
-//! Noise prologue makes a mixed pair fail *before* exchanging introductions.
-//! No retry with ordinary framing, and no peer-selected padding or rates.
+//! Fixed-size authenticated MeshTor records. Neither the application queue nor
+//! record contents select a clock. A faster clock requires two explicit offers.
 
 use crate::crypto::{Session, MAX_PLAINTEXT, TAG_LEN};
-use anyhow::{ensure, Context, Result};
-use futures::io::{AsyncReadExt, AsyncWriteExt};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
-use tokio::sync::{mpsc, oneshot, Semaphore, SemaphorePermit};
+use std::collections::VecDeque;
+use std::io::{self, ErrorKind};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
-pub(crate) const PROLOGUE: &[u8] = b"meshtor tfc link v1 1992/80";
-pub const CELL: usize = 1992;
+// One Tor relay payload per normal tick. In a mutually approved fast minute
+// send 40 records every 40 ms, including the same cover when the queue is empty.
+pub const CELL: usize = 498;
 pub const PERIOD: Duration = Duration::from_millis(80);
-pub const MAX_LINKS: usize = 8;
+const FAST_PERIOD: Duration = Duration::from_millis(40);
+const FAST_CELLS: usize = 40;
+const MAX_PACKED: usize = 32;
 const BODY: usize = CELL - TAG_LEN;
-const DATA: usize = BODY - 2;
-static SLOTS: Semaphore = Semaphore::const_new(MAX_LINKS);
-static REQUIRED: OnceLock<bool> = OnceLock::new();
+#[cfg(test)]
+pub(crate) const DATA: usize = BODY - 3;
+pub(crate) type Shared = Arc<Mutex<Session>>;
+pub const MAX_LINKS: usize = 16;
+static LINKS: AtomicUsize = AtomicUsize::new(0);
+static OFFER: Mutex<Offer> = Mutex::new(Offer::Steady);
+static FAST_LINKS: AtomicUsize = AtomicUsize::new(0);
 
-/// Call once at startup, before opening any links. This choice is irreversible
-/// for the process. Only the configured async transport implements pacing.
-pub fn require() -> Result<()> {
-    ensure!(*REQUIRED.get_or_init(|| true), "link policy already fixed");
-    Ok(())
+#[derive(Clone, Copy)]
+enum Offer {
+    Steady,
+    FirstLink,
+    Until(Instant),
 }
 
-pub fn required() -> bool {
-    *REQUIRED.get_or_init(|| false)
-}
-
-pub(crate) fn reserve() -> Result<SemaphorePermit<'static>> {
-    SLOTS.try_acquire().context("TFC link budget reached")
-}
-
-type Shared = Arc<Mutex<Session>>;
-struct Pending {
-    frame: Zeroizing<Vec<u8>>,
-    sent: oneshot::Sender<()>,
-}
-
-/// Only this task can write to the authenticated stream. Applications supply
-/// frames, never timing signals. Drop cancels even a stalled underlying write.
-pub(crate) struct Sender {
-    tx: mpsc::Sender<Pending>,
-    task: tokio::task::JoinHandle<()>,
-}
-
-impl Drop for Sender {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
-impl Sender {
-    pub(crate) fn start<W: AsyncWriteExt + Unpin + Send + 'static>(
-        stream: W,
-        session: Shared,
-        permit: SemaphorePermit<'static>,
-    ) -> Self {
-        let (tx, rx) = mpsc::channel(1);
-        let task = tokio::spawn(async move {
-            let _permit = permit;
-            let _ = pump(stream, session, rx).await;
-        });
-        Self { tx, task }
+impl Offer {
+    fn start(now: Instant) -> Self {
+        Self::Until(now + Duration::from_secs(60))
     }
 
-    pub(crate) async fn send(&self, frame: Vec<u8>) -> Result<()> {
-        ensure!(
-            !frame.is_empty() && frame.len() <= MAX_PLAINTEXT,
-            "invalid frame size"
-        );
-        let (sent, done) = oneshot::channel();
-        self.tx
-            .send(Pending {
-                frame: Zeroizing::new(frame),
-                sent,
-            })
-            .await
-            .map_err(|_| anyhow::anyhow!("TFC link closed"))?;
-        done.await.context("TFC write failed")
-    }
-}
-
-// Remaining length *including* this fragment, followed by data and zeroes.
-// A zero length is cover. Noise authenticates the entire fixed-size record.
-fn cell(remaining: &[u8]) -> Zeroizing<[u8; BODY]> {
-    let mut body = Zeroizing::new([0; BODY]);
-    let n = DATA.min(remaining.len());
-    body[..2].copy_from_slice(&(remaining.len() as u16).to_be_bytes());
-    body[2..2 + n].copy_from_slice(&remaining[..n]);
-    body
-}
-
-async fn pump<W: AsyncWriteExt + Unpin>(
-    mut stream: W,
-    session: Shared,
-    mut rx: mpsc::Receiver<Pending>,
-) -> Result<()> {
-    let mut pending: Option<Pending> = None;
-    let mut offset = 0;
-    loop {
-        // Sleep afresh. Never issue catch-up bursts after backpressure or resume.
-        tokio::time::sleep(PERIOD).await;
-        if pending.is_none() {
-            match rx.try_recv() {
-                Ok(p) => pending = Some(p),
-                Err(mpsc::error::TryRecvError::Empty) => (),
-                Err(mpsc::error::TryRecvError::Disconnected) => return Ok(()),
-            }
+    fn connected(&mut self, now: Instant) {
+        if matches!(self, Self::FirstLink) {
+            *self = Self::start(now);
         }
-        let remaining = pending.as_ref().map_or(&[][..], |p| &p.frame[offset..]);
-        let body = cell(remaining);
-        let sealed = session.lock().unwrap().seal_cell(&body[..])?;
-        tokio::time::timeout(Duration::from_secs(30), async {
-            stream.write_all(&sealed).await?;
-            stream.flush().await
-        })
-        .await
-        .context("stalled TFC writer")??;
-        if remaining.len() > DATA {
-            offset += DATA;
-        } else if let Some(p) = pending.take() {
-            offset = 0;
-            let _ = p.sent.send(());
+    }
+
+    fn remaining(self, now: Instant) -> Duration {
+        match self {
+            Self::Until(end) => end.saturating_duration_since(now),
+            _ => Duration::ZERO,
         }
+    }
+}
+
+/// The standalone command can spend longer bootstrapping than the offer.
+/// Start its single minute on the first authenticated connection.
+pub fn offer_on_first_link() {
+    *OFFER.lock().unwrap() = Offer::FirstLink;
+}
+
+/// Local policy only. Expiration is monotonic. A peer cannot arm or renew it.
+pub fn offer_fast(enable: bool) {
+    *OFFER.lock().unwrap() = if enable {
+        Offer::start(Instant::now())
+    } else {
+        Offer::Steady
+    };
+}
+
+pub fn rate_status() -> (u64, usize) {
+    let left = OFFER.lock().unwrap().remaining(Instant::now());
+    (
+        left.as_millis().div_ceil(1000) as u64,
+        FAST_LINKS.load(Ordering::Relaxed),
+    )
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Pace {
+    peer: Arc<AtomicBool>,
+    #[cfg(test)]
+    consent: Arc<AtomicBool>,
+}
+
+impl Pace {
+    pub(crate) fn connected() -> Self {
+        OFFER.lock().unwrap().connected(Instant::now());
+        Self::default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn in_lab(choice: Arc<AtomicBool>) -> Self {
+        Self {
+            consent: choice,
+            ..Self::default()
+        }
+    }
+
+    fn offering(&self) -> bool {
+        #[cfg(test)]
+        if self.consent.load(Ordering::Relaxed) {
+            return true;
+        }
+        !OFFER.lock().unwrap().remaining(Instant::now()).is_zero()
+    }
+
+    fn fast(&self) -> bool {
+        self.offering() && self.peer.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn period(&self) -> Duration {
+        if self.fast() {
+            FAST_PERIOD
+        } else {
+            PERIOD
+        }
+    }
+}
+
+// Anchor writes to the previous scheduled instant. Encoding an occupied
+// slot must not advance or permanently shift the clock. Skip a missed slot.
+pub(crate) fn next_slot(previous: Instant, now: Instant, period: Duration) -> Instant {
+    let next = previous + period;
+    if next <= now {
+        now + period
+    } else {
+        next
     }
 }
 
 #[derive(Default)]
-struct Assembly {
-    remaining: usize,
-    bytes: Vec<u8>,
+pub(crate) struct Transmitter {
+    fast: bool,
+    pub(crate) wire: Vec<u8>,
 }
 
-impl Assembly {
-    fn push(&mut self, body: &[u8]) -> Result<bool> {
-        ensure!(body.len() == BODY, "bad cell size");
-        let left = u16::from_be_bytes([body[0], body[1]]) as usize;
-        ensure!(left <= MAX_PLAINTEXT, "oversized TFC frame");
-        ensure!(
-            self.remaining == 0 || left == self.remaining,
-            "bad continuation"
-        );
-        let n = left.min(DATA);
-        ensure!(body[2 + n..].iter().all(|&b| b == 0), "bad padding");
-        self.bytes.extend_from_slice(&body[2..2 + n]);
-        self.remaining = left - n;
-        Ok(left != 0 && self.remaining == 0)
+impl Drop for Transmitter {
+    fn drop(&mut self) {
+        self.set_fast(false);
     }
 }
 
-/// Limit incoming work even if a member sends valid cover as fast as it can.
-/// Allow a short burst after Tor congestion. Keep the budget across frames.
-pub(crate) struct Receiver {
-    next: tokio::time::Instant,
-}
-
-impl Receiver {
-    pub(crate) fn new() -> Self {
-        Self {
-            next: tokio::time::Instant::now(),
+impl Transmitter {
+    fn set_fast(&mut self, fast: bool) {
+        if fast != self.fast {
+            self.fast = fast;
+            if fast {
+                FAST_LINKS.fetch_add(1, Ordering::Relaxed);
+            } else {
+                FAST_LINKS.fetch_sub(1, Ordering::Relaxed);
+            }
         }
     }
 
-    pub(crate) async fn receive<R: AsyncReadExt + Unpin>(
+    // A fixed number of independently authenticated and rekeyed records.
+    // Flush once per slot, even when the last data byte fit in record one.
+    pub(crate) fn prepare(
         &mut self,
-        stream: &mut R,
-        session: &Shared,
-    ) -> Result<Vec<u8>> {
-        let mut wire = [0; CELL];
-        let mut frame = Assembly::default();
-        loop {
-            let now = tokio::time::Instant::now();
-            if self.next > now + PERIOD * 16 {
-                tokio::time::sleep_until(self.next - PERIOD * 16).await;
+        pace: &Pace,
+        keys: &Shared,
+        mut batch: Option<&mut Batch>,
+    ) -> io::Result<()> {
+        let offering = pace.offering();
+        self.set_fast(offering && pace.peer.load(Ordering::Relaxed));
+        self.wire.clear();
+        let count = if self.fast { FAST_CELLS } else { 1 };
+        self.wire.reserve(count * CELL);
+        for _ in 0..count {
+            let mut body = Zeroizing::new([0; BODY]);
+            body[0] = offering as u8;
+            if let Some(b) = batch.as_deref_mut() {
+                b.pack(&mut body[1..]);
             }
-            tokio::time::timeout(Duration::from_secs(45), stream.read_exact(&mut wire))
+            let encrypted = keys
+                .lock()
+                .unwrap()
+                .seal_cell(&body[..])
+                .map_err(io::Error::other)?;
+            self.wire.extend_from_slice(&encrypted);
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct Permit(());
+pub(crate) fn reserve() -> io::Result<Permit> {
+    LINKS
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+            (n < MAX_LINKS).then_some(n + 1)
+        })
+        .map_err(|_| io::Error::other("mesh link budget reached"))?;
+    Ok(Permit(()))
+}
+
+impl Drop for Permit {
+    fn drop(&mut self) {
+        LINKS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+fn check(valid: bool, reason: &'static str) -> io::Result<()> {
+    if valid {
+        Ok(())
+    } else {
+        Err(io::Error::new(ErrorKind::InvalidData, reason))
+    }
+}
+
+/// Each length includes this fragment and all that remain of this frame.
+/// Several whole frames and the beginning of another can share one record.
+pub(crate) struct Batch {
+    frames: VecDeque<Zeroizing<Vec<u8>>>,
+    offset: usize,
+}
+
+impl Batch {
+    pub(crate) fn new(frames: Vec<Vec<u8>>) -> io::Result<Self> {
+        check(
+            (1..=MAX_PACKED).contains(&frames.len()),
+            "invalid frame count",
+        )?;
+        check(
+            frames
+                .iter()
+                .all(|f| (1..=MAX_PLAINTEXT).contains(&f.len())),
+            "invalid frame size",
+        )?;
+        check(
+            frames.iter().map(Vec::len).sum::<usize>() <= 128 * 1024,
+            "oversize batch",
+        )?;
+        Ok(Self {
+            frames: frames.into_iter().map(Zeroizing::new).collect(),
+            offset: 0,
+        })
+    }
+
+    pub(crate) fn done(&self) -> bool {
+        self.frames.is_empty()
+    }
+
+    fn pack(&mut self, mut dest: &mut [u8]) {
+        while dest.len() > 2 {
+            let Some(frame) = self.frames.front() else {
+                break;
+            };
+            let rest = &frame[self.offset..];
+            let n = (dest.len() - 2).min(rest.len());
+            dest[..2].copy_from_slice(&(rest.len() as u16).to_be_bytes());
+            dest[2..2 + n].copy_from_slice(&rest[..n]);
+            if n < rest.len() {
+                self.offset += n;
+                break;
+            }
+            self.frames.pop_front();
+            self.offset = 0;
+            dest = &mut dest[2 + n..];
+        }
+    }
+}
+
+/// One reader per direction. Validate a complete record before publishing
+/// any of its frames. Retain partial frames across subsequent reads.
+pub(crate) struct Assembly {
+    pace: Pace,
+    remaining: usize,
+    bytes: Zeroizing<Vec<u8>>,
+    ready: VecDeque<Zeroizing<Vec<u8>>>,
+    next: Instant,
+    drain_until: Instant,
+}
+
+impl Assembly {
+    pub(crate) fn new(pace: Pace) -> Self {
+        let now = Instant::now();
+        Self {
+            pace,
+            remaining: 0,
+            bytes: Zeroizing::default(),
+            ready: VecDeque::new(),
+            next: now,
+            drain_until: now,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn approve_fast_in_lab(&self) {
+        self.pace.consent.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn take(&mut self) -> Option<Zeroizing<Vec<u8>>> {
+        self.ready.pop_front()
+    }
+
+    // A peer cannot force unlimited cover decoding. Allow jitter, and a
+    // bounded drain for fast records already in flight on a congested path.
+    fn timing(&self, now: Instant) -> (Duration, Duration) {
+        if now < self.drain_until {
+            (FAST_PERIOD / FAST_CELLS as u32, FAST_PERIOD * 4)
+        } else {
+            (PERIOD, PERIOD * 8)
+        }
+    }
+
+    pub(crate) fn delay(&self) -> Duration {
+        let now = Instant::now();
+        let (_, burst) = self.timing(now);
+        self.next.saturating_duration_since(now + burst)
+    }
+
+    pub(crate) fn push(&mut self, body: &[u8]) -> io::Result<()> {
+        check(body.len() == BODY && body[0] <= 1, "bad record")?;
+        let mut rest = &body[1..];
+        let mut complete = VecDeque::new();
+        while rest.len() > 2 {
+            let left = u16::from_be_bytes([rest[0], rest[1]]) as usize;
+            if left == 0 {
+                break;
+            }
+            check(left <= MAX_PLAINTEXT, "oversized frame")?;
+            check(
+                self.remaining == 0 || left == self.remaining,
+                "bad continuation",
+            )?;
+            let n = left.min(rest.len() - 2);
+            self.bytes.extend_from_slice(&rest[2..2 + n]);
+            self.remaining = left - n;
+            rest = &rest[2 + n..];
+            if self.remaining == 0 {
+                check(complete.len() < MAX_PACKED, "too many frames")?;
+                complete.push_back(std::mem::take(&mut self.bytes));
+            }
+        }
+        check(
+            self.remaining == 0 || rest.is_empty(),
+            "missing continuation",
+        )?;
+        check(rest.iter().all(|b| *b == 0), "bad padding")?;
+        check(self.ready.is_empty(), "undrained frames")?;
+        self.ready = complete;
+        self.pace.peer.store(body[0] == 1, Ordering::Relaxed);
+        let now = Instant::now();
+        if self.pace.fast() {
+            self.drain_until = now + Duration::from_secs(3);
+        }
+        let (cost, _) = self.timing(now);
+        self.next = self.next.max(now) + cost;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn cell(remaining: &[u8]) -> Zeroizing<[u8; BODY]> {
+    let mut body = Zeroizing::new([0; BODY]);
+    let n = DATA.min(remaining.len());
+    body[1..3].copy_from_slice(&(remaining.len() as u16).to_be_bytes());
+    body[3..3 + n].copy_from_slice(&remaining[..n]);
+    body
+}
+
+#[cfg(feature = "tor")]
+pub(crate) use paced::{Receiver, Sender};
+
+#[cfg(feature = "tor")]
+mod paced {
+    use super::*;
+    use anyhow::{Context, Result};
+    use futures::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::sync::{mpsc, oneshot};
+
+    struct Pending {
+        batch: Batch,
+        sent: oneshot::Sender<()>,
+    }
+
+    pub(crate) struct Sender {
+        tx: mpsc::Sender<Pending>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl Drop for Sender {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    impl Sender {
+        pub(crate) fn start<W: AsyncWriteExt + Unpin + Send + 'static>(
+            stream: W,
+            session: Shared,
+            permit: Permit,
+            pace: Pace,
+        ) -> Self {
+            let (tx, rx) = mpsc::channel(1);
+            let task = tokio::spawn(async move {
+                let _permit = permit;
+                let _ = pump(stream, session, rx, pace).await;
+            });
+            Self { tx, task }
+        }
+
+        pub(crate) async fn send(&self, frame: Vec<u8>) -> Result<()> {
+            self.send_many(vec![frame]).await
+        }
+
+        pub(crate) async fn send_many(&self, frames: Vec<Vec<u8>>) -> Result<()> {
+            let batch = Batch::new(frames)?;
+            let (sent, done) = oneshot::channel();
+            self.tx
+                .send(Pending { batch, sent })
                 .await
-                .context("stalled TFC reader")??;
-            self.next = self.next.max(tokio::time::Instant::now()) + PERIOD;
-            let plain = Zeroizing::new(session.lock().unwrap().open_cell(&wire)?);
-            if frame.push(&plain)? {
-                return Ok(frame.bytes);
+                .map_err(|_| anyhow::anyhow!("link closed"))?;
+            done.await.context("mesh write failed")
+        }
+    }
+
+    async fn pump<W: AsyncWriteExt + Unpin>(
+        mut stream: W,
+        session: Shared,
+        mut rx: mpsc::Receiver<Pending>,
+        pace: Pace,
+    ) -> Result<()> {
+        let mut pending: Option<Pending> = None;
+        let mut output = Transmitter::default();
+        let mut slot = Instant::now() + pace.period();
+        loop {
+            tokio::time::sleep_until(slot.into()).await;
+            if pending.is_none() {
+                match rx.try_recv() {
+                    Ok(p) => pending = Some(p),
+                    Err(mpsc::error::TryRecvError::Empty) => (),
+                    Err(mpsc::error::TryRecvError::Disconnected) => return Ok(()),
+                }
+            }
+            output.prepare(&pace, &session, pending.as_mut().map(|p| &mut p.batch))?;
+            tokio::time::timeout(Duration::from_secs(30), async {
+                stream.write_all(&output.wire).await?;
+                stream.flush().await
+            })
+            .await
+            .context("stalled mesh writer")??;
+            slot = next_slot(slot, Instant::now(), pace.period());
+            if pending.as_ref().is_some_and(|p| p.batch.done()) {
+                let _ = pending.take().unwrap().sent.send(());
+            }
+        }
+    }
+
+    pub(crate) struct Receiver(Assembly);
+    impl Receiver {
+        pub(crate) fn new(pace: Pace) -> Self {
+            Self(Assembly::new(pace))
+        }
+
+        pub(crate) async fn receive<R: AsyncReadExt + Unpin>(
+            &mut self,
+            stream: &mut R,
+            session: &Shared,
+        ) -> Result<Zeroizing<Vec<u8>>> {
+            let mut wire = [0; CELL];
+            loop {
+                if let Some(frame) = self.0.take() {
+                    return Ok(frame);
+                }
+                let delay = self.0.delay();
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
+                }
+                tokio::time::timeout(Duration::from_secs(45), stream.read_exact(&mut wire))
+                    .await
+                    .context("stalled mesh reader")??;
+                let plain = Zeroizing::new(session.lock().unwrap().open_cell(&wire)?);
+                self.0.push(&plain)?;
             }
         }
     }
@@ -193,28 +479,116 @@ impl Receiver {
 mod tests {
     use super::*;
 
+    fn assemble() -> Assembly {
+        Assembly::new(Pace::default())
+    }
+
     #[test]
     fn only_canonical_bounded_fragments_reassemble() {
         for n in [1, DATA - 1, DATA, DATA + 1, MAX_PLAINTEXT] {
             let bytes: Vec<u8> = (0..n).map(|v| v as u8).collect();
-            let mut state = Assembly::default();
-            assert!(!state.push(&cell(&[])[..]).unwrap());
+            let mut rx = assemble();
+            rx.push(&cell(&[])[..]).unwrap();
+            assert!(rx.take().is_none());
             for pos in (0..n).step_by(DATA) {
-                assert_eq!(
-                    state.push(&cell(&bytes[pos..])[..]).unwrap(),
-                    pos + DATA >= n
-                );
+                rx.push(&cell(&bytes[pos..])[..]).unwrap();
+                if pos + DATA < n {
+                    assert!(rx.take().is_none());
+                }
             }
-            assert_eq!(state.bytes, bytes);
+            assert_eq!(*rx.take().unwrap(), bytes);
         }
-        let mut state = Assembly::default();
-        assert!(state.push(&[0; 10]).is_err());
+        let mut rx = assemble();
+        assert!(rx.push(&[0; 10]).is_err());
         let mut bad = cell(&[]);
         bad[BODY - 1] = 7;
-        assert!(state.push(&bad[..]).is_err());
-        assert!(state.push(&cell(&vec![0; MAX_PLAINTEXT + 1])[..]).is_err());
-        assert!(!state.push(&cell(&[0; DATA + 1])[..]).unwrap());
-        assert!(state.push(&cell(&[])[..]).is_err());
-        assert!(state.push(&cell(&[7; 2])[..]).is_err());
+        assert!(rx.push(&bad[..]).is_err());
+        assert!(rx.push(&cell(&vec![0; MAX_PLAINTEXT + 1])[..]).is_err());
+        rx.push(&cell(&[0; DATA + 1])[..]).unwrap();
+        assert!(rx.push(&cell(&[])[..]).is_err());
+        assert!(rx.push(&cell(&[7; 2])[..]).is_err());
+    }
+
+    #[test]
+    fn packed_frames_span_records_and_reject_malformed_tails() {
+        let frames = vec![
+            vec![3; 1],
+            vec![2; 32],
+            vec![7; DATA * 2],
+            vec![1; DATA - 45],
+            vec![4; 12],
+        ];
+        let mut batch = Batch::new(frames.clone()).unwrap();
+        let mut rx = assemble();
+        let mut observed = Vec::new();
+        let mut slots = 0;
+        while !batch.done() {
+            let mut body = [0; BODY];
+            batch.pack(&mut body[1..]);
+            rx.push(&body).unwrap();
+            while let Some(frame) = rx.take() {
+                observed.push(frame.to_vec());
+            }
+            slots += 1;
+        }
+        assert_eq!(observed, frames);
+        assert_eq!(slots, 4);
+        let mut corrupt = cell(&[8; 14]);
+        corrupt[BODY - 1] = 1;
+        assert!(rx.push(&corrupt[..]).is_err());
+        assert!(rx.take().is_none());
+        assert!(Batch::new(vec![vec![1]; 33]).is_err());
+        assert!(Batch::new(vec![vec![1; MAX_PLAINTEXT]; 3]).is_err());
+    }
+
+    #[test]
+    fn clock_skips_overruns_and_keeps_its_phase_under_load() {
+        let slot = Instant::now();
+        for period in [PERIOD, FAST_PERIOD] {
+            assert_eq!(next_slot(slot, slot, period), slot + period);
+            assert_eq!(next_slot(slot, slot + period / 2, period), slot + period);
+            let late = slot + period * 3;
+            assert_eq!(next_slot(slot, late, period), late + period);
+        }
+    }
+
+    #[test]
+    fn offers_wait_for_authentication_and_never_renew_on_reconnect() {
+        let now = Instant::now();
+        let mut offer = Offer::FirstLink;
+        let joined = now + Duration::from_secs(210);
+        assert!(offer.remaining(joined).is_zero());
+        offer.connected(joined);
+        assert_eq!(offer.remaining(joined), Duration::from_secs(60));
+        offer.connected(joined + Duration::from_secs(58));
+        assert_eq!(
+            offer.remaining(joined + Duration::from_secs(59)),
+            Duration::from_secs(1)
+        );
+        assert!(offer.remaining(joined + Duration::from_secs(60)).is_zero());
+        offer.connected(joined + Duration::from_secs(65));
+        assert!(offer.remaining(joined + Duration::from_secs(65)).is_zero());
+    }
+
+    #[test]
+    fn fast_needs_both_choices_and_ignores_data() {
+        let consent = Arc::new(AtomicBool::new(false));
+        let pace = Pace::in_lab(consent.clone());
+        let mut rx = Assembly::new(pace.clone());
+        let mut offer = cell(&[]);
+        offer[0] = 1;
+        rx.push(&offer[..]).unwrap();
+        assert_eq!(pace.period(), PERIOD);
+        consent.store(true, Ordering::Relaxed);
+        assert_eq!(pace.period(), FAST_PERIOD);
+        let mut data = cell(&[8; 30]);
+        data[0] = 1;
+        rx.push(&data[..]).unwrap();
+        assert_eq!(pace.period(), FAST_PERIOD);
+        rx.take().unwrap();
+        rx.push(&cell(&[])[..]).unwrap();
+        assert_eq!(pace.period(), PERIOD);
+        offer[0] = 2;
+        assert!(rx.push(&offer[..]).is_err());
     }
 }

@@ -142,7 +142,7 @@ function renderSubscriptions(board) {
       (feed.contributors === 1 ? " contributor · " : " contributors · ") : "";
     const line = row(feed.title,feed.origin + " · " + feed.message + " · " +
       sources + remaining + " KiB left · " + feed.minutes + " min");
-    if (feed.revision && !state.tfc) {
+    if (feed.revision) {
       const open = button("Open with assets",async () => {
         const pack = await api("global-saved",{id:feed.id,revision:feed.revision},generation);
         if (generation !== state?.generation || pack.origin !== feed.origin) return;
@@ -179,7 +179,7 @@ function renderBoard(board) {
     list.replaceChildren();
     if (key) {
       const generation = state.generation;
-      if (!board.items.length) list.append(tag("p",state.tfc ? "No public pages on nearby TFC peers yet." : "No public pages nearby yet. You can still browse over Tor."));
+      if (!board.items.length) list.append(tag("p","No public pages nearby yet. You can still browse over Tor."));
       for (const item of board.items) {
         const info = Math.ceil(item.total/1024) + " KiB · " + item.sources +
           (item.sources === 1 ? " provider" : " providers") +
@@ -234,7 +234,7 @@ function renderBoard(board) {
     if (c.complete) {
       actions.append(button(c.sharing ? "Stop sharing" : "Share this copy on Global",
         () => act("share",{enabled:!c.sharing})));
-      if (c.origin && c.imageToken && !state.tfc) {
+      if (c.origin && c.imageToken) {
         const open = button("Open " + c.origin + " with assets",async () => {
           const pack = await api("global-images",{id:c.id},session.generation);
           if (session !== publicSession || pack.id !== c.id || pack.origin !== c.origin) return;

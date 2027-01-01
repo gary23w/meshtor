@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -29,7 +30,6 @@ PROJECTS = HOME / "Projects"
 INSTALLED = Path("/etc/meshtor-installed").is_file()
 BOOT = Path("/proc/cmdline").read_text().split()
 OFFLINE = "meshtor.offline" in BOOT
-TFC = "meshtor.tfc" in BOOT
 SOURCE = "meshtor.source" in BOOT
 DESTINATION = "meshtor.destination" in BOOT
 PRIVATE = "meshtor.private" in BOOT or SOURCE or DESTINATION
@@ -486,8 +486,6 @@ class Desktop:
         if SOURCE or DESTINATION:
             title = "Offline source" if SOURCE else "Offline destination"
             flag, note = "ISOLATED", "Networking is off. Run meshtor tfc in Terminal."
-        elif TFC and ready:
-            flag, note = "TFC MESH", "Timed cover traffic. External gateways are off."
         elif OFFLINE:
             flag, note = "LAN ONLY", "Nearby peers can see your local IP."
         elif not ready:
@@ -509,15 +507,14 @@ class Desktop:
             update_label(self.route_state, f"{flag}  ·  {peers}")
             update_label(self.route_detail, (
                 "Non-loopback traffic is blocked. Use the terminal for sealed files." if SOURCE or DESTINATION else
-                "Timed TFC cover is on for peer links. Web and public DNS are blocked." if TFC and ready else
                 "Local cable only. Nearby peers can see your LAN address." if OFFLINE else
                 "Waiting for a confirmed Tor route. Apps cannot fall back to direct internet." if not ready else
                 "This Internet allows peer traffic only. Public web access is off." if not web else
                 "Web and DNS use your Tor gateway. A login can still identify you."))
             update_label(self.discovery, (
-                "Global discovery is off for this boot." if OFFLINE or PRIVATE else
-                "Only the TFC Global network is discoverable." if TFC else
-                "Global discovery is on. Private boot turns it off."))
+                "Offline file transfer. No peer discovery." if SOURCE or DESTINATION else
+                "Global discovery is off. Peer links use timed cover." if OFFLINE or PRIVATE else
+                "Global discovery is on. Peer links use timed cover."))
 
         if self.page == "Home":
             update_label(self.network, title)
@@ -1095,6 +1092,64 @@ class Desktop:
 
         self.later(installed_packs, loaded)
 
+    def speed_controls(self):
+        page = self.content
+        status = pack(page, label("Checking peer speed…", "block", True))
+        pack(page, label("Steady cover uses about 45 MB per hour per link. A faster minute needs both peers. "
+                         "Web browsing uses its own Tor connection.", "fine", True))
+        actions = pack(page, row())
+        state = {"busy": False}
+
+        def control(command):
+            if self.content is not page or state["busy"]:
+                return
+            state["busy"] = True
+            actions.set_sensitive(False)
+
+            def request():
+                try:
+                    with socket.socket(socket.AF_UNIX) as sock:
+                        sock.settimeout(1)
+                        sock.connect("/run/meshtor/control")
+                        sock.sendall(command)
+                        left, fast = map(int, sock.makefile("rb").readline(64).split())
+                        return left, fast
+                except (ValueError, OSError):
+                    return None
+
+            def ready(value):
+                state["busy"] = False
+                if self.content is not page:
+                    return
+                actions.set_sensitive(value is not None)
+                if value is None:
+                    status.set_text("Peer speed unavailable")
+                    return
+                left, fast = value
+                start.set_sensitive(not left)
+                cancel.set_sensitive(bool(left))
+                status.set_text(f"Fast offer · {left}s left · {fast} fast links" if left else "Steady cover")
+
+            self.later(request, ready)
+
+        def confirm():
+            if self.message("Offer faster transfers for one minute?",
+                            "Each accepting peer link can use 60 MB plus network overhead, even when idle. "
+                            "The speed change is visible. Steady cover resumes automatically.", True):
+                control(b"FAST\n")
+
+        start = pack(actions, button("Offer a fast minute", confirm))
+        cancel = pack(actions, button("Return to steady", lambda: control(b"SLOW\n")))
+
+        def refresh():
+            if self.content is not page:
+                return False
+            control(b"RATE\n")
+            return True
+
+        refresh()
+        GLib.timeout_add_seconds(2, refresh)
+
     def privacy(self):
         route = pack(self.content, style(column(7), "hero"))
         style(route, "route")
@@ -1102,6 +1157,8 @@ class Desktop:
         self.route_detail = pack(route, label("", "caption", True))
         self.discovery = pack(route, label("", "fine", True))
         self.connection()
+        if not (SOURCE or DESTINATION):
+            self.speed_controls()
         toggle = pack(self.content, Gtk.CheckButton(label="Screen privacy"))
         toggle.set_active(self.shield)
         pack(self.content, label("Hide taskbar titles, tooltips and Home connection details. "

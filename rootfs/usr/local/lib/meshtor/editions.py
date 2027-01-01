@@ -7,6 +7,9 @@ import math
 import re
 import secrets
 import time
+import zlib
+
+from shelf import encode_block, decode_block
 
 import destinations
 import pages
@@ -204,7 +207,13 @@ class Edition:
         require(sent + len(indexes) <= self.quota)
         self.budget[peer] = (since, sent + len(indexes))
         for i in indexes:
-            self.post(room, peer, "piece", self.key, tag, i, base64.b64encode(self.blocks[i]).decode())
+            # Explicit reading copies and signed page text only. Library
+            # bundles already select compression separately per asset.
+            if self.protocol == "reading1" or i * self.block_size < self.meta.get("text", 0):
+                data = encode_block(self.blocks[i])
+            else:
+                data = base64.b64encode(self.blocks[i]).decode()
+            self.post(room, peer, "piece", self.key, tag, i, data)
 
     def cancel(self, peer, until):
         self.failed[peer] = until
@@ -220,20 +229,27 @@ class Edition:
         started = task[2]
         try:
             require(type(payload) is str and len(payload) <= 4 * math.ceil(self.block_size / 3))
-            part = base64.b64decode(payload, validate=True)
-            require(len(part) == min(self.block_size, self.meta["size"] - self.block_size*i)
-                    and digest(part) == self.meta["hashes"][i])
-        except ValueError:
+            part = decode_block(payload, min(self.block_size, self.meta["size"] - self.block_size*i))
+            require(digest(part) == self.meta["hashes"][i])
+        except (ValueError, zlib.error):
             self.cancel(peer, float("inf"))
             return
-        del self.pending[i]
-        self.late.pop(i, None)
-        self.blocks[i] = part
+        # Only reuse immutable bytes verified against this exact manifest.
+        # A truncated final block must also have the advertised length.
+        for index, expected in enumerate(self.meta["hashes"]):
+            if (expected == self.meta["hashes"][i] and
+                    len(part) == min(self.block_size, self.meta["size"] - self.block_size*index)):
+                self.pending.pop(index, None)
+                self.late.pop(index, None)
+                self.blocks[index] = part
+        # Only verified progress can renew the inactivity timer. The
+        # signed expiry, upload budget and per-piece attempts still apply.
+        self.deadline = min(self.until, now + self.duration)
         self.used.add(peer)
         elapsed = max(.01, now - started)
         self.response[peer] = (min(elapsed, self.response.get(peer, (elapsed, now))[0]), now)
         self.speeds[peer] = .75 * self.speeds.get(peer, elapsed) + .25 * elapsed
-        if i != self.cursor:
+        if self.cursor not in self.blocks:
             return
         self.advance()
 
@@ -324,12 +340,24 @@ class Edition:
             return
         self.recover_tail(now)
         for peer, _, start in list(self.pending.values()):
-            timeout = min(10, max(3, 3 * self.speeds.get(peer, 2)))
-            if peer not in self.offers or now - start > timeout:
+            # A full 24 KiB block needs at least four seconds on a steady
+            # link. Allow for framing and competing traffic in its queue.
+            timeout = max(3 + min(self.block_size, self.meta["size"]) / 4400,
+                          min(10, 3 * self.speeds.get(peer, 2)))
+            progress = max(start, self.response.get(peer, (0, start))[1])
+            if peer not in self.offers or now - progress > timeout:
                 self.cancel(peer, now + 6)
         available = [p for p in self.offers if self.failed.get(p, 0) <= now]
         available.sort(key=lambda p: (self.rescued and p not in self.response, self.speeds.get(p, 1.5)))
-        missing = [i for i in range(len(self.meta["hashes"])) if i not in self.blocks and i not in self.pending]
+        hashes = self.meta["hashes"]
+        requested = {(hashes[i], min(self.block_size, self.meta["size"] - i*self.block_size))
+                     for i in self.pending}
+        missing = []
+        for i, expected in enumerate(hashes):
+            identity = (expected, min(self.block_size, self.meta["size"] - i*self.block_size))
+            if i not in self.blocks and identity not in requested:
+                missing.append(i)
+                requested.add(identity)
         # Never let timeouts cause unlimited requests. Resume is explicit.
         if any(self.attempts.get(i, 0) >= 3 for i in missing):
             self.sync = False

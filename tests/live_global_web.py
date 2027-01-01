@@ -2,6 +2,8 @@
 Deliberately delay the first TLS exchange locally. Never log exit addresses.
 """
 from contextlib import ExitStack
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 import http.client
 import io
 import json
@@ -110,12 +112,20 @@ def trial(exe, work, cleanup, with_peer):
     hub = client(exe, work / "reader", cleanup, label, offset)
     provider = None
 
+    fetch_started = None
+    measured = {}
+
     def wait_for(condition, seconds):
         start = time.monotonic()
         while time.monotonic() - start < seconds:
             if provider:
                 provider.tick()
             hub.tick()
+            if fetch_started is not None:
+                if hub.board.prefix and "first" not in measured:
+                    measured["first"] = time.monotonic() - fetch_started
+                if hub.board.complete and "full" not in measured:
+                    measured["full"] = time.monotonic() - fetch_started
             assert len(hub.public.peers) <= int(with_peer)
             if condition():
                 return time.monotonic() - start
@@ -138,22 +148,39 @@ def trial(exe, work, cleanup, with_peer):
     assert reply.read(1) == b"R"
     print("Global Web session ready. Neighbors", len(hub.public.peers), flush=True)
 
+    # Keep the two portals ticking during both browser requests. Otherwise
+    # the test itself delays the first verified block until HTTPS finishes.
+    paused, resume = Event(), Event()
     def pause():
-        assert not hub.public.web_busy
+        paused.set()
+        assert resume.wait(12), "browser reservation not observed"
+
+    pool = cleanup.enter_context(ThreadPoolExecutor(max_workers=1))
+    assert not hub.public.web_busy
+    first_request = pool.submit(check_exit, port, pause)
+    try:
+        wait_for(lambda: paused.is_set() or first_request.done(), 50)
+        if not paused.is_set():
+            first_request.result()
+            raise AssertionError("missing TLS exchange")
         elapsed = wait_for(lambda: hub.public.web_busy, 7)
         print("Delayed first TLS exchange. Local bandwidth reservation after %.3f s" % elapsed,
               flush=True)
         if provider:
+            fetch_started = time.monotonic()
             hub.board.change_public(dict(action="global-fetch", id=provider.board.key))
             hub.tick()
             assert len(hub.board.pending) == 4 and hub.board.window == 4
             print("Concurrent Global transfer limited to four pending blocks.", flush=True)
-
-    first = check_exit(port, pause)
+    finally:
+        resume.set()
+    wait_for(first_request.done, 55)
+    first = first_request.result()
     print("The original TLS connection completed and the Tor check passed.", flush=True)
-    start = time.monotonic()
-    second = check_exit(port)
-    print("Next HTTPS request passed the Tor check in %.3f s" % (time.monotonic()-start), flush=True)
+    second_request = pool.submit(check_exit, port)
+    elapsed = wait_for(second_request.done, 55)
+    second = second_request.result()
+    print("Next HTTPS request passed the Tor check in %.3f s" % elapsed, flush=True)
     # A different exit is sufficient evidence of a change. Tor can also pick
     # the same exit for distinct circuits, which is inconclusive here.
     if first == second:
@@ -163,7 +190,13 @@ def trial(exe, work, cleanup, with_peer):
     if provider:
         wait_for(lambda: hub.board.complete, 70)
         assert hub.board.prefix == text
-        print("Signed Global page verified in full.", flush=True)
+        before = hub.board.attempts.copy()
+        start = time.monotonic()
+        again = hub.board.change_public(dict(action="global-read", id=provider.board.key))
+        local_ms = (time.monotonic() - start) * 1000
+        assert again["text"] == text and before == hub.board.attempts
+        print(f"Signed page {len(text)} B, first verified text {measured['first']:.3f} s, "
+              f"complete {measured['full']:.3f} s, reread in memory {local_ms:.3f} ms.", flush=True)
     hub.record["web"] = False
     hub.routes()
     assert not hub.browser_gate()["web"] and reply.read(1) == b""
