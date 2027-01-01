@@ -1,22 +1,22 @@
 # MeshTor game VM trial
 
-The [0.7.2 launcher](https://github.com/gary23w/meshtor/releases/download/v0.7.2/meshtor-launcher-0.7.2.zip) includes an optional game profile. It starts a diskless guest, so a power-off discards game files. Steam itself and the games are separate downloads. For a library use an installed system with enough storage. Keep backups of your saves.
+The [0.7.3 launcher](https://github.com/gary23w/meshtor/releases/download/v0.7.3/meshtor-launcher-0.7.3.zip) includes an optional game profile. It starts a diskless guest, so a power-off discards game files. Steam itself and the games are separate downloads. For a library use an installed system with enough storage. Keep backups of your saves.
 
 ## Launch
 
 Extract the entire folder. In PowerShell with Ubuntu, WSLg, KVM and a working QEMU GTK/VirGL installation, run
 
 ```powershell
-.\tools\open_live.ps1 -Iso .\meshtor-os-0.7.2-amd64.iso -Gaming
+.\tools\open_live.ps1 -Iso .\meshtor-os-0.7.3-amd64.iso -Gaming
 ```
 
 On Linux under X11 with KVM, QEMU GTK, VirGL and glxinfo available, run
 
 ```sh
-python3 tools/live_pair.py --gaming ./meshtor-os-0.7.2-amd64.iso
+python3 tools/live_pair.py --gaming ./meshtor-os-0.7.3-amd64.iso
 ```
 
-The game profile requests one 4 GiB guest and hardware OpenGL. It stops if the host cannot verify acceleration. When the host has enough available cores it places each vCPU on a separate core. It checks the QEMU video device before enabling the optional early-fence extension. On stock QEMU it keeps the standard graphics path. The launcher only requests audio playback. Clipboard transfers require a separate opt-in. Set up KVM, QEMU and the GL utilities first. [Host setup and launch requirements](https://github.com/gary23w/meshtor/blob/v0.7.2/docs/build.md#trying-a-build).
+The game profile requests one 4 GiB guest and hardware OpenGL. It stops if the host cannot verify acceleration. When the host has enough available cores it places each vCPU on a separate core. It checks the QEMU video device before enabling the optional early-fence extension. On stock QEMU it keeps the standard graphics path. The launcher only requests audio playback. Clipboard transfers require a separate opt-in. Set up KVM, QEMU and the GL utilities first. [Host setup and launch requirements](https://github.com/gary23w/meshtor/blob/v0.7.3/docs/build.md#trying-a-build).
 
 ### Choose a graphics adapter
 
@@ -49,4 +49,4 @@ cc -std=c11 -O2 -s -m64 tools/game_gl.c -ldl -o gamegl64
 
 The binaries use the system X11 and OpenGL libraries at runtime. No driver files, game files or account data are included. [Valve's Linux client requirements](https://github.com/ValveSoftware/steam-for-linux) describe the 32-bit and 64-bit requirements.
 
-Use a standard boot with web access for [Steam setup on 0.7.2](https://github.com/gary23w/meshtor/blob/v0.7.2/docs/loom.md#steam-for-linux). This launcher leaves the OS network restrictions unchanged. Valve may reject connections through Tor. Some games require UDP or other services the OS blocks. Signing in identifies your account.
+Use a standard boot with web access for [Steam setup on 0.7.3](https://github.com/gary23w/meshtor/blob/v0.7.3/docs/loom.md#steam-for-linux). This launcher leaves the OS network restrictions unchanged. Valve may reject connections through Tor. Some games require UDP or other services the OS blocks. Signing in identifies your account.
