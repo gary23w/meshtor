@@ -73,7 +73,17 @@ Start at **100%**. Increase to **150%** or **200%** to raise pixel work while ke
 
 Storm applies the ordinary thresholds above and two extra checks. At 120 FPS at least 119 swaps must finish in **every rolling second**, allowing one boundary frame, and zero intervals may exceed **12.5 ms**. At 200 FPS the corresponding limits are 199 and 7.5 ms. The terminal reports the slowest frame, weather simulation CPU and elapsed time, and the process peak resident memory on Linux. The peak covers the process lifetime, including previous runs in the same window. The swap count cannot tell you how many updates reached the monitor.
 
-To reproduce the mixed workload in the disposable offline UI guest, run `python3 tests/harness_load.py --disposable --apps --storm --scale 100 --timings --cpu-reference --cpu-hz 16`. Pair it with `tests/display_input.py --disposable --storm-chat` on the dedicated host test display. Web, Mousepad and Terminal stay open. The guest checks Garrett health and available memory while the host measures visible key echoes. Keep only one virtual machine running and compare equal render sizes, vCPU counts and display paths. A short average key delay can hide a missed input, so record missed echoes and the longest delay separately.
+To reproduce the four-core workload in a disposable offline UI guest, run
+
+```sh
+python3 tests/harness_load.py --disposable --apps --storm --scale 100 --timings --cpu-reference --cpu-hz 16 --split-cores
+```
+
+The last flag pins Garrett and Storm to different guest CPUs. Web, Mousepad and Terminal share the other two. Leave it off to test the guest scheduler. Separately verify that the host runs the four vCPU threads on different cores. Keep just one virtual machine running.
+
+When the guest prints `HARNESS READY`, run `python3 tests/display_input.py --disposable --storm-chat` on the dedicated host test display. It measures visible motion while raising Garrett, then checks unsent letter and backspace echoes in Chat. Report missed echoes, the longest gap and the host update rate separately from the guest's swap rate. A VM window capture cannot measure physical panel scanout.
+
+Use `python3 tests/cadence.py --strict guest.log` on the complete guest timing log to count intervals over budget. At 120 Hz this stricter test requires at least 120 swaps in every rolling second and no interval above 8,334 µs, including during focus changes. Compare the full minute even when typing feels smooth.
 
 ## Display selection
 

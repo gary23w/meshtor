@@ -6,6 +6,72 @@ See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer test
 
 ## What we tested
 
+### Release 0.7.1 checks
+
+The build used the verified 0.7.0 ISO as the base. We retained the Debian packages, kernel, boot loaders and installer, updated the GRUB menu, mesh service and desktop, and rebuilt the native weather library. The publisher compares 159 tracked runtime files in the compressed image with the tag. It also checks the installed components, all three panel profiles, the signed Agent Garrett 1.1.80 bundle and the separate desktop binary.
+
+- In QEMU the BIOS boot opened Global and the UEFI boot opened Private. We checked the live password prompt, version 0.7.1 in Terminal, Start, and logout to the text login prompt with Super held and F9 pressed twice. These were diskless live boots. We did not repeat a full encrypted installation on this image.
+- All 449 Python tests passed on an isolated display with the staged system libraries. The offline account fixtures and the Preview, Studio, Workshop and Stacks browser suites passed, along with the site pack consent checks. The mesh service build passed 413 Rust tests.
+- **Steam setup is optional.** The upstream download returned HTTP 403 during testing over Tor. A local archive passed the Debian bootstrap checksum check and launched the updater on a disposable test system. We did not test a complete client update, sign-in or a Steam library title.
+
+#### Storm while typing
+
+We used one offline VM at a time, 1 GiB RAM, four vCPUs on separate host cores and a 1280 × 800 virtual desktop. Garrett and Storm each ran on a different guest CPU. Web, a text editor and Terminal shared the other two. The host used KVM, VirGL, an isolated X11 display and the experimental QEMU fence and scanout patches. This measures a virtual display path. Hardware displays and the standard QEMU package may differ.
+
+Storm ran for one minute at 100% scale, 1220 × 591 scene pixels, 639,140 triangles per frame, a 64 MiB wind field and 24,576 drops. We raised Garrett, switched to Chat and typed and erased letters without sending a message. The on-time cutoff was 125 ms. The foreground interval uses host input timestamps aligned approximately to the guest clock. The full minute includes the window switch.
+
+| Measure | Adapter A | Adapter B |
+|---|---:|---:|
+| Guest swaps/s, full minute | 98.841 | 109.979 |
+| Lowest rolling second, full minute | 56 | 4 |
+| p99 frame, full minute (ms) | 22.796 | 15.475 |
+| Longest frame, full minute (ms) | 68.154 | 242.361 |
+| Longest frame raising Garrett (ms) | 53.312 | 44.036 |
+| Longest visible gap raising Garrett (ms) | 55.2 | 47.1 |
+| Guest swaps/s during typing | 99.622 | 108.331 |
+| Lowest rolling second during typing | 85 | 4 |
+| p99 frame during typing (ms) | 20.717 | 14.692 |
+| Longest frame during typing (ms) | 68.154 | 242.361 |
+| Window changes/s during typing | 64.8 | 105.3 |
+| Lowest rolling second in VM window | 53 | 4 |
+| Longest visible gap during typing (ms) | 62.397 | 252.012 |
+| Key echoes within 125 ms | 418/418 | 417/418 |
+| On-time median / p95 / worst (ms) | 32.3 / 46.5 / 57.1 | 20.9 / 50.9 / 102.8 |
+| Frames over 8,334 µs | 3,728/5,932 | 3,271/6,600 |
+| Frames above 25 ms | 37 | 48 |
+| Least available guest memory (MiB) | 177 | 149 |
+| Successful health checks | 120 | 119 |
+| CRC median / peak (µs) | 58 / 523 | 60 / 3069 |
+| vCPU placement observations | 1260 | 1252 |
+| Strict 120 Hz pass | No | No |
+
+Strict 120 Hz requires every rolling second to contain at least 120 frames and every interval to fit within 8,334 µs. Neither run met that target. One input on Adapter B missed the echo deadline. The timing test cannot tell whether a late echo eventually appeared.
+
+On the earlier development image the worst focus frames were 95.626 and 32.532 ms. The corresponding values here were 53.312 and 44.036 ms, so there was no consistent improvement. The images also had different desktops and Garrett builds. On Adapter A, the final graphics draw took 49.828 ms of the 53.312 ms frame. Weather work used 2.217 ms of CPU time.
+
+During typing, 46 of 46 frames lasting at least 25 ms on Adapter B overlapped host samples with nested TLB page table reclamations. Only three of nine did on Adapter A. A fixed CPU calculation on B rose from a 60 µs median to 3,069 µs at its peak. The host counters are aggregate measurements aligned to the guest at roughly 100 ms resolution. They associate some stalls with the virtual machine layer but cannot prove what caused every pause.
+
+We excluded two trials on an earlier 0.7.1 candidate. A 912 ms frame coincided with a failure to reach Chat, leaving no verified typing workload. A second trial saw an extra QEMU process in one sample. Both trials in the table passed 64 single-guest checks each. A separate run on B enabled Mesa threading and disabled vertical synchronization for Garrett only. The worst focus frame fell to 21.875 ms in that run, but the worst typing interval grew to 283.945 ms. One of 418 key echoes again missed the deadline. The release does not enable those overrides. [Reproduce the test](graphics.md#meridian-storm).
+
+#### Experimental TFC
+
+All four profiles booted in separate 1 GiB test guests with the release kernel, initrd and matching GRUB flags in diagnostic mode. These checks used direct kernel boot. Source and Destination reached the desktop with a restricted virtual NIC, the network and mesh services inactive, and loopback-only firewall rules. Global brought up its services with restricted networking. Private reached Tor with a working virtual NIC. Public DNS and proxy access stayed closed in the Private test.
+
+Both the ordinary and masked loopback page checks passed. The release binaries exchanged ordinary v3 traffic with the older service in both host roles. An isolated two-peer Tor trial fetched a two-block Global page and checked private page updates and local DNS. An earlier development run timed out on the Global page, then two repeats passed. No live mailbox or physical one-way transfer device was tested. Read the [bandwidth costs and security limits](tfc.md).
+
+#### Recovering from a dropped route
+
+Two live Tor groups tested the recovery changes in a separate pre-TFC image on one uplink with independent VM networks. The final ISO uses a newer mesh service with the optional TFC changes. We did not repeat these two large groups on the combined image. We counted expected recipient deliveries, so one post to three readers counts three times.
+
+| Trial | Posts | Threaded replies | Signed listings | Total received |
+| --- | ---: | ---: | ---: | ---: |
+| Seven guests, one link disconnected for 73 seconds | 58 | 42 | 38 | 138 of 138 |
+| Six guests, two relays powered off 12 seconds apart | 19 | 15 | 15 | 49 of 49 |
+
+The returning guest caught up on seven missing items within 21 seconds of the link returning. Two queued sends went through automatically. One guest took about 196 seconds to reach Tor. Replies can arrive out of order. A late joiner still saw a withdrawn listing after 22 seconds and no longer saw it by 62 seconds. Counts exclude superseded listing titles for the offline guest.
+
+The queue lives in memory for the running session. Recent post and reply recovery is bounded to five minutes on supporting peers. After the first minute, catch-up is limited to returning neighbors without further forwarding. Listings can remain visible until their signed expiry. These trials do not establish guaranteed delivery, immediate withdrawal or capacity on independent uplinks.
+
 ### Release 0.7.0 checks
 
 - The BIOS guest reached Global, opened the 23-entry library and loaded Hacker News over Tor. The script-free Garrett form opened in both themes. We stopped before entering a credential or starting a payment. Holding Super and tapping F9 twice returned the live guest to the login console.

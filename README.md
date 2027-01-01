@@ -10,7 +10,7 @@ MeshTor OS is brought to you by the [Fuck Data Brokers community](https://agent.
 
 Global finds peers automatically and [uses connection quality](docs/privacy.md#how-global-chooses-a-connection) to choose relays and page providers. You can browse as soon as **TOR READY** appears, even with zero peers. No MeshTor account, subscription or router setup required. [See the seven-client test on the public mesh](#live-test-on-the-public-mesh).
 
-**[Download MeshTor OS 0.7.0 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.7.0/meshtor-os-0.7.0-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.7.0) · [Demos and designs](docs/demos.md)
+**[Download MeshTor OS 0.7.1 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.7.1/meshtor-os-0.7.1-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.7.1) · [Demos and designs](docs/demos.md)
 
 **Your Linux desktop.** Press **Ctrl+L** in Web to enter an HTTPS address or a full onion address. You can [install Debian apps](docs/desktop.md#owner-access-and-apps), [start a private room](docs/networks.md#create-a-private-room-for-friends-or-family) or [publish a page](docs/global-pages.md) without renting a server.
 
@@ -18,9 +18,11 @@ Global finds peers automatically and [uses connection quality](docs/privacy.md#h
 
 [![Loom’s Start panel with Garrett, quick launch and network status in a live MeshTor OS VM](docs/loom-start.png)](docs/desktop.md)
 
-**New in 0.7.0** · Open **Web** for the restored globe and Hacker News shortcut. Try [Private startup](docs/installation.md#first-boot) or [tour the desktop](docs/desktop.md). Each window has its own name and icon. Click **⇥** beside the clock to log out.
+**New in 0.7.1** · [Customize Loom](docs/loom.md), hide task names when sharing your screen or review [optional Steam setup](docs/loom.md#steam-for-linux). Chat and public listings can recover after a link drops. Try [Meridian Storm](docs/graphics.md#meridian-storm) while typing in Agent Garrett. [See the test results](docs/testing.md).
 
-Press **Super+G** to connect Agent Garrett with a private key. The sign-in window works without page scripts. If Tor drops, hosted requests stay offline. [See the walkthrough](docs/desktop.md#open-agent-garrett) · [Release notes](docs/release-0.7.0.md)
+The live boot menu also offers [Experimental TFC](docs/tfc.md) for padded mesh links and offline file transfers. Padded connections use up to 3 MB per minute per link plus Tor overhead, even when idle. Choose a regular boot for web access.
+
+Press **Super+G** to connect Agent Garrett with a private key. The sign-in window works without page scripts. If Tor drops, hosted requests stay offline. [See the walkthrough](docs/desktop.md#open-agent-garrett) · [Release notes](docs/release-0.7.1.md)
 
 ## Try the demos
 

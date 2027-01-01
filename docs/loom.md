@@ -25,6 +25,8 @@ Open the connection summary or press **F1** inside Start. The status comes from 
 
 ## Steam for Linux
 
+Choose a regular boot with web access. The experimental TFC profiles keep external gateways closed, so Steam setup cannot download packages in those profiles.
+
 Use an installed system with several gigabytes free for Steam, plus room for games and updates. A small live session can run out of writable memory during the first update. Prefer a separate local login for games. Steam and games run as that user and can access their files. A Steam login identifies the account.
 
 1. Choose **Games → Steam**, search Start for **Steam** or choose **Software → Steam for Linux**. Review the administrator prompt. Continuing enables i386 and Debian’s signed trixie contrib catalog. These changes remain if you stop at the second review.

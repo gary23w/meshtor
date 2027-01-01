@@ -12,7 +12,7 @@
 
 ## Optional TFC profile
 
-Source builds with [TFC protection](tfc.md) offer separate masked Global and Private links. External gateways stay closed in both. Two offline roles handle application files with a separately provisioned key. Read the bandwidth and hardware limits before using them.
+The live image offers separate masked Global and Private links under [Experimental TFC](tfc.md). External gateways stay closed in both. Two offline roles handle application files with a separately provisioned key. Read the bandwidth and hardware limits before using them.
 
 ## Agent Garrett in MeshTor OS
 
