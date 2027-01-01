@@ -290,15 +290,22 @@ def run():
             try:
                 check_desktop()
                 if composer:
-                    # Offline 0.6.8 Loom desktop. Do not send messages. Locate
+                    # Offline Loom desktop. Do not send messages. Locate
                     # actual glyph strokes, excluding the blinking caret.
                     # A click on the inactive client can just raise the window.
                     move(804, 18)
+                    if hasattr(time, "CLOCK_MONOTONIC_RAW"):
+                        print("RAISE", time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW) // 1000, flush=True)
                     click()
                     # A cold WebKit view can still be mounting its first tab.
                     # Re-select the same tab before calibrating, never during
                     # scoring. A missing glyph still fails the measurement.
-                    time.sleep(.9)
+                    if sys.argv[-1] == "--storm-chat":
+                        # Keep the same exposed strip and report focus stalls
+                        # separately from the subsequent 53 seconds of typing.
+                        motion_sample("Storm raising Garrett", .9, rect=(98, 255, 90, 120))
+                    else:
+                        time.sleep(.9)
                     move(481, 54)
                     click()
                     time.sleep(.42)

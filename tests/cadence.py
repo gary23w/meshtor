@@ -54,6 +54,7 @@ def analyse(intervals, hz=120):
         "p99_ms": ordered[ceil(.99 * n) - 1] / 1000,
         "max_ms": ordered[-1] / 1000,
         "max_end_us": ends[intervals.index(ordered[-1]) + 1],
+        "over_budget": sum(us > ceil(SECOND / hz) for us in intervals),
         "over_1_5_periods": sum(2 * us * hz > 3 * SECOND for us in intervals),
         "over_2_periods": sum(us * hz > 2 * SECOND for us in intervals),
         "over_25_ms": sum(us > 25_000 for us in intervals),

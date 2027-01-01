@@ -15,9 +15,50 @@ import storm_scene as storm
 
 
 class RainTest(unittest.TestCase):
+    def test_editor_ready_before_or_after_window_relabel(self):
+        for title in ("Untitled - Mousepad", "Text editor · Untitled 1"):
+            listing = "0x02 0 456 local Text editor · Another\n0x03 0 123 local " + title
+            with patch.object(harness_load.subprocess, "check_output", return_value=listing):
+                self.assertEqual(harness_load.find_window("Mousepad", 123), "0x03")
+
+    def test_distinct_cpus_in_a_disposable_guest(self):
+        cpus = {0, 2, 4, 6}
+        self.assertEqual(harness_load.split_cores("web", cpus), [0, 2])
+        self.assertEqual(harness_load.split_cores("garrett", cpus), [4])
+        self.assertEqual(harness_load.split_cores("rain", cpus), [6])
+        with self.assertRaises(ValueError):
+            harness_load.split_cores("rain", {0, 1})
+
+    def test_timing_rows_keep_every_interval_and_release_storage(self):
+        log = rain.FrameLog(4)
+        for i in range(12000):
+            log.append((i, 0, 75, 275000))
+        self.assertEqual(len(log), 12000)
+        self.assertEqual(len(log.data), 12000*4*8)
+        self.assertEqual(list(log)[-1], (11999, 0, 75, 275000))
+        log.clear()
+        self.assertEqual(len(log), 0)
+        log.append((4, 1, 2, 3))
+        self.assertEqual(list(log), [(4, 1, 2, 3)])
+
+    def test_storm_works_with_ordinary_pages(self):
+        with patch.object(storm, "CELLS", 16), patch.object(storm, "mmap", spec=()):
+            field = storm.wind_field()
+            self.assertEqual(len(field), 16)
+            field[-1] = 0x1234
+            self.assertEqual(field[15], 0x1234)
+
+    def test_storm_falls_back_when_a_private_mapping_is_denied(self):
+        with patch.object(storm, "CELLS", 16), patch.object(storm, "mmap") as memory:
+            memory.MAP_ANONYMOUS, memory.MAP_PRIVATE = 32, 2
+            memory.mmap.side_effect = PermissionError
+            field = storm.wind_field()
+            memory.mmap.assert_called_once_with(-1, 64, flags=34)
+            self.assertEqual(len(field), 16)
+
     def test_storm_has_a_fixed_cost_and_real_reflected_geometry(self):
         models = storm.storm_models()
-        vertices, indices, runs = meridian.indexed(models)
+        vertices, indices, runs = meridian.indexed(models, flat_normals=storm.Storm.flat_normals)
         self.assertLess(max(indices), len(vertices)//40)
         self.assertEqual([count for _, count in models], [26, 1, 384, 24576])
         self.assertEqual(storm.workload(runs), 639140)
@@ -29,16 +70,113 @@ class RainTest(unittest.TestCase):
         g = scene.gl = Mock()
         g.GL_COLOR_BUFFER_BIT, g.GL_DEPTH_BUFFER_BIT = 1, 2
         scene.stream, scene.mirror, scene.fbo = 6, 7, 9
+        scene.wait_ns, scene.fence = 0, None
+        scene.drops, scene.drop_vao, scene.vao, scene.aspect, scene.aspect_ratio = 23, 24, 25, 26, 1.6
         scene.group, scene.mirrored, scene.reflection, scene.positions = 8, 10, 11, 12
         scene.runs = runs
-        scene.draw_models()
-        self.assertEqual([c.args[1] for c in g.glBindFramebuffer.call_args_list], [7, 9])
-        self.assertEqual([c.args[4] for c in g.glDrawElementsInstanced.call_args_list],
-                         [26, 1, 384, 26, 1, 384, 24576])
+        scene.sheets = [m.open_count for m, _ in models[:3]]
+        self.assertEqual(scene.first_target(), scene.mirror)
+        scene.update_weather = g.update_weather
+        with patch.object(storm, "perf_counter_ns", side_effect=AssertionError):
+            scene.draw_models()
+        order = [call[0] for call in g.mock_calls]
+        self.assertEqual(order.count("glFlush"), 1)
+        self.assertEqual(order.count("update_weather"), 1)
+        self.assertEqual(order[:order.index("glFlush")].count("glDrawElementsInstanced"), 12)
+        self.assertLess(order.index("glFlush"), order.index("update_weather"))
+        self.assertLess(order.index("update_weather"), order.index("glBufferSubData"))
+        self.assertEqual(order[order.index("glBufferSubData"):].count("glDrawElementsInstanced"), 1)
+        g.glBindFramebuffer.assert_called_once_with(g.GL_FRAMEBUFFER, 9)
+        g.glClear.assert_called_once_with(3)
+        g.glEnable.assert_any_call(g.GL_CLIP_DISTANCE0)
+        g.glDisable.assert_any_call(g.GL_CLIP_DISTANCE0)
+        self.assertEqual([c.args[0] for c in g.glBindVertexArray.call_args_list], [24, 25])
+        g.glUseProgram.assert_called_once_with(scene.drops)
+        g.glUniform1f.assert_called_once_with(scene.aspect, scene.aspect_ratio)
+        calls = g.glDrawElementsInstanced.call_args_list
+        self.assertEqual([c.args[4] for c in calls], [26, 1, 384]*4+[24576])
+        self.assertEqual(sum(c.args[1]*c.args[4] for c in calls), 3*639140)
+        for i, (start, count, copies) in enumerate(runs[:3]):
+            for offset in (0, 6):
+                box, sheet = calls[offset+i].args, calls[offset+i+3].args
+                self.assertEqual(sheet[3].value or 0, start*2)
+                self.assertEqual(box[3].value, (start+sheet[1])*2)
+                self.assertEqual(box[1]+sheet[1], count)
+                self.assertEqual(box[1]%36, 0)
+        self.assertEqual([c.args[0] for c in g.glCullFace.call_args_list],
+                         [g.GL_BACK, g.GL_FRONT, g.GL_BACK])
+        self.assertEqual([c.args[0] for c in g.glDisable.call_args_list].count(g.GL_CULL_FACE), 2)
         g.glBufferData.assert_not_called()
         g.glBufferSubData.assert_called_once_with(g.GL_ARRAY_BUFFER, 0, 768 * 1024, 12)
         g.glDepthMask.assert_called_with(True)
         g.glDisable.assert_called_with(g.GL_BLEND)
+
+    def test_flat_indexing_preserves_every_shader_input_used_for_storm(self):
+        models = storm.storm_models()
+        full, src, runs = meridian.indexed(models)
+        compact, dst, draws = meridian.indexed(models, flat_normals=True)
+        self.assertEqual(runs, draws)
+        self.assertEqual(len(src), len(dst))
+        self.assertLess(len(compact), len(full))
+        for i, (before, after) in enumerate(zip(src, dst)):
+            a = full[before*40:(before+1)*40]
+            b = compact[after*40:(after+1)*40]
+            if i % 3 == 2:
+                self.assertEqual(a, b)
+            else:
+                self.assertEqual(a[:12]+a[24:], b[:12]+b[24:])
+
+    def test_storm_avoids_an_extra_flush_when_the_driver_is_idle(self):
+        scene = storm.Storm.__new__(storm.Storm)
+        scene.cost = (30, 5400)
+        scene.presented(800, 120)
+        self.assertFalse(scene.overlap)
+        scene.presented(3000, 120)
+        self.assertTrue(scene.overlap)
+        scene.cost = (1540, 1200)
+        scene.presented(600, 120)
+        self.assertTrue(scene.overlap)
+        scene.presented(600, 60)
+        self.assertFalse(scene.overlap)
+
+    def test_storm_waits_before_updating_the_drop_buffer(self):
+        scene = storm.Storm.__new__(storm.Storm)
+        g = scene.gl = Mock()
+        scene.wait_ns, scene.fence, scene.overlap = 0, 24, False
+        scene.stream_wait = True
+        scene.fbo, scene.reflection, scene.stream = 1, 2, 3
+        scene.drops, scene.aspect, scene.aspect_ratio, scene.drop_vao = 4, 5, 2, 6
+        scene.vao, scene.positions = 7, 8
+        scene.runs = [(0, 6, 1)] * 4
+        scene.draw_solids = g.solids
+        scene.update_weather = g.weather
+        g.GL_COLOR_BUFFER_BIT, g.GL_DEPTH_BUFFER_BIT = 0x4000, 0x100
+        g.glClientWaitSync.return_value = g.GL_CONDITION_SATISFIED
+        scene.draw_models()
+        self.assertIsNone(scene.fence)
+        events = [c[0] for c in g.mock_calls if c[0] in (
+            "solids", "weather", "glClientWaitSync", "glDeleteSync", "glBufferSubData")]
+        self.assertEqual(events, ["solids", "solids", "weather", "glClientWaitSync",
+                                  "glDeleteSync", "glBufferSubData"])
+        scene.fence = 25
+        g.glClientWaitSync.return_value = g.GL_TIMEOUT_EXPIRED
+        with self.assertRaises(RuntimeError):
+            scene.draw_models()
+        self.assertIsNone(scene.fence)
+        self.assertEqual(g.glBufferSubData.call_count, 1)
+
+    def test_resize_finishes_the_old_frame_before_touching_targets(self):
+        scene = storm.Storm.__new__(storm.Storm)
+        scene.scale, scene.fence, scene.stream_wait = 100, 11, True
+        scene.extent = (1200, 590)
+        g = scene.gl = Mock()
+        g.glClientWaitSync.return_value = g.GL_TIMEOUT_EXPIRED
+        with self.assertRaisesRegex(RuntimeError, "GPU timeout"):
+            meridian.Flythrough.draw(scene, 640, 480, 0.)
+        g.glDeleteSync.assert_called_once_with(11)
+        g.glBindFramebuffer.assert_not_called()
+        self.assertEqual(scene.extent, (1200, 590))
+        self.assertIsNone(scene.fence)
 
     def test_storm_never_reduces_load_to_pass(self):
         perfect = rain.score([1000/120]*1201)
@@ -57,10 +195,18 @@ class RainTest(unittest.TestCase):
         scene = storm.Storm.__new__(storm.Storm)
         scene.wind, scene.positions = object(), object()
         scene.physics = [(9000, 24000), (601, 630), (605, 1300), (610, 640)]
+        scene.trace = True
+        scene.usage = [(1, 2, 3, 4, 5, 6), (626, 45, 0, 0, 1, 0), (6, 5, 4, 3, 2, 1)]
+        scene.stages = [(9999,)*11, (4,)*11, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 37), (9,)*11]
         with patch.object(Path, "read_text", return_value="VmHWM:   121000 kB\n"), \
                 patch("builtins.print") as log:
             scene.report_weather([8.3, 18.1, 8.4])
             log.assert_any_call("Storm weather at longest frame", 2, "CPU/wall µs", 605, 1300, flush=True)
+            log.assert_any_call("Storm submit µs setup/mirror/city/kick/upload/drops/rebind/state/screen/fence, draw CPU incl fence at longest frame",
+                                2, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 37, flush=True)
+            log.assert_any_call("Storm submit", "mirror", "wall µs median/p95/max", 4, 9, 9, flush=True)
+            log.assert_any_call("Storm thread", 2, "user/sys µs, minor/major faults, voluntary/involuntary switches",
+                                626, 45, 0, 0, 1, 0, flush=True)
             log.assert_any_call("Storm physics", "CPU", "µs median/p95/max", 605, 610, 610,
                                 "steps", 3, flush=True)
             log.assert_any_call("Storm process peak RSS KiB", 121000, flush=True)
@@ -68,6 +214,8 @@ class RainTest(unittest.TestCase):
         self.assertIsNone(scene.wind)
         self.assertIsNone(scene.positions)
         self.assertEqual(scene.physics, [])
+        self.assertEqual(scene.stages, [])
+        self.assertEqual(scene.usage, [])
 
     def test_dense_sampling_does_not_expand_or_replay_the_health_interval(self):
         samples = []

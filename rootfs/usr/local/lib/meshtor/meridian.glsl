@@ -16,15 +16,40 @@ mat2 rotate(float a) {
     float c=cos(a), s=sin(a);
     return mat2(c,s,-s,c);
 }
+#ifdef DROP_VERTEX
+// Only this pass reads the dynamic instance buffer.
+layout(location=0) in vec2 point;
+layout(location=3) in vec4 drop;
+layout(location=4) in vec4 drift;
+uniform float aspect;
+out vec3 pigment, streak;
+flat out float strength;
+void main() {
+    vec3 p=drop.xyz;
+    p.xy+=point.y*drop.w*(vec2(drift.x,1.)-.38*p.xy/max(p.z,2.));
+    p.x+=point.x*max(.005,p.z*.0012);
+    pigment=mix(vec3(.33,.72,1.),vec3(1.,.62,.28),smoothstep(.78,1.,drift.z));
+    strength=drift.y*(.65+.35*drift.w);
+    streak=vec3(point,p.z);
+    gl_Position=vec4(p.x*1.72/aspect,p.y*1.72,p.z*1.00025-.26,p.z);
+}
+#endif
+#ifdef DROP_SURFACE
+in vec3 pigment, streak;
+flat in float strength;
+out vec4 color;
+void main() {
+    float z=max(streak.z,.1);
+    float tail=(1.-abs(streak.x))*(1.-streak.y);
+    float alpha=tail*strength*(.12+.33*exp(-.09*z))*smoothstep(.65,2.,z);
+    color=vec4(pigment,alpha);
+}
+#endif
 #ifdef VERTEX
 layout(location=0) in vec3 point;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec4 surface;
 uniform int groupID;
-#ifdef STORM
-layout(location=3) in vec4 drop;
-layout(location=4) in vec4 drift;
-#endif
 #ifdef ARCADE
 uniform vec4 objects[48]; // position in player space, spin
 #endif
@@ -48,20 +73,8 @@ void main() {
     mat=int(surface.a+.5);
     key=id;
 #ifdef STORM
-    if(groupID==3) {
-        // Camera-space streaks. A little perspective stretching near
-        // the lens keeps close drops moving outward as the camera flies.
-        p=drop.xyz;
-        p.xy+=point.y*drop.w*(vec2(drift.x,1.)-.38*p.xy/max(p.z,2.));
-        p.x+=point.x*max(.005,p.z*.0012);
-        pigment=mix(vec3(.33,.72,1.),vec3(1.,.62,.28),smoothstep(.78,1.,drift.z));
-        key=drift.y*(.65+.35*drift.w);
-        uvw=point;
-        eye=p;
-        norm=normal;
-        gl_Position=vec4(p.x*1.72/view.y,p.y*1.72,p.z*1.00025-.26,p.z);
-        return;
-    }
+    // Clip the reflected solids before shading so both views are opaque.
+    gl_ClipDistance[0]=1.;
 #endif
     if(groupID==0) {
         // All vertices of one building use the same block seed.
@@ -127,7 +140,10 @@ void main() {
         uvw=p;
     }
 #ifdef STORM
-    if(mirrorPass!=0) p.y=-p.y;
+    if(mirrorPass!=0) {
+        gl_ClipDistance[0]=(mat==1) ? -1. : uvw.y;
+        p.y=-p.y;
+    }
 #endif
 #ifdef PATROL
     // Aim down the flight path. Translation only, so both lasers converge
@@ -171,15 +187,6 @@ float stripe(float d, float width) {
 }
 void main() {
     float z=max(eye.z,.1);
-#ifdef STORM
-    if(mat==6) {
-        float tail=(1.-abs(uvw.x))*(1.-uvw.y);
-        float alpha=tail*key*(.12+.33*exp(-.09*z))*smoothstep(.65,2.,z);
-        color=vec4(pigment,alpha);
-        return;
-    }
-    if(mirrorPass!=0 && (mat==1 || uvw.y<0.)) discard;
-#endif
     vec3 dir=normalize(eye);
     vec3 n=faceforward(norm,dir,norm);
     vec3 result=pigment;

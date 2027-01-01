@@ -1,10 +1,17 @@
 """Meridian Storm. A reflected city, elevated rail, traffic and blowing rain."""
 from ctypes import CDLL, POINTER, c_float, c_uint, c_uint32, c_void_p, addressof
+import mmap
 from math import cos, pi, sin
 from pathlib import Path
 from time import perf_counter_ns, thread_time_ns
 
+try:
+    from resource import RUSAGE_THREAD, getrusage
+except ImportError:
+    getrusage = None
+
 from meridian import BLUE, DARK, GOLD, PINK, STEEL, Flythrough, Mesh, SECTORS, district, interceptor
+from rain import FrameLog
 
 TRAFFIC = 384
 PARTICLES = 24_576
@@ -13,8 +20,24 @@ FIELD_MIB = CELLS * 4 // 2**20
 STREAM_BYTES = PARTICLES * 8 * 4
 
 
+class StormMesh(Mesh):
+    """Keep two-sided sheets apart from the closed, outward-wound boxes."""
+    def __init__(self):
+        super().__init__()
+        self.boxes = Mesh()
+
+    def box(self, *args, **kwargs):
+        self.boxes.box(*args, **kwargs)
+
+    def finish(self):
+        self.open_count = len(self.data)//10
+        self.data.extend(self.boxes.data)
+        del self.boxes
+        return self
+
+
 def storm_models():
-    city = district()
+    city = district(StormMesh())
     for s in (-1, 1):
         # Suspended guide rails with illuminated ribs, sleepers and pylons.
         for level in range(2):
@@ -51,8 +74,8 @@ def storm_models():
                               point(i+4, 3.21, .63), point(i+3, 3.21, .12), STEEL)
     streak = Mesh()
     streak.face((-1,0,0), (1,0,0), (1,1,0), (-1,1,0), BLUE, 6)
-    ship = interceptor()
-    return ((city, SECTORS), (ship, 1), (ship, TRAFFIC), (streak, PARTICLES))
+    ship = interceptor(StormMesh()).finish()
+    return ((city.finish(), SECTORS), (ship, 1), (ship, TRAFFIC), (streak, PARTICLES))
 
 
 def workload(runs):
@@ -61,13 +84,32 @@ def workload(runs):
     return sum(triangles) + sum(triangles[:3])
 
 
+def wind_field():
+    # The field is densely populated once, then sampled in a scattered
+    # pattern every frame. Ask for large pages only for this mapping.
+    # Allocation remains private and works on ordinary pages too.
+    cells = c_uint32 * CELLS
+    if hasattr(mmap, "MADV_HUGEPAGE") and hasattr(mmap.mmap, "madvise"):
+        try:
+            region = mmap.mmap(-1, CELLS * 4, flags=mmap.MAP_ANONYMOUS | mmap.MAP_PRIVATE)
+        except (AttributeError, OSError, ValueError):
+            return cells()
+        try:
+            region.madvise(mmap.MADV_HUGEPAGE)
+        except (OSError, ValueError):
+            pass
+        # The ctypes array owns a memoryview until release_weather().
+        return cells.from_buffer(region)
+    return cells()
+
+
 class Wind:
     def __init__(self, library=None):
         engine = CDLL(str(library or Path(__file__).with_name("storm.so")))
         engine.storm_seed.argtypes = [POINTER(c_uint32), c_uint]
         engine.storm_sample.argtypes = [POINTER(c_uint32), c_uint, POINTER(c_float), c_uint, c_float]
         self.sample = engine.storm_sample
-        self.field = (c_uint32 * CELLS)()
+        self.field = wind_field()
         if not engine.storm_seed(self.field, CELLS):
             raise RuntimeError("Weather field unavailable")
         self.drops = (c_float * (8 * PARTICLES))()
@@ -79,21 +121,51 @@ class Wind:
 
 
 class Storm(Flythrough):
+    flat_normals = True
+    overlap = True
+
+    def presented(self, swap_us, target):
+        # Some drivers wait inside swap, others at the next fence. Spend
+        # an extra flush only if the two together used a quarter of a frame.
+        self.overlap = (self.cost[0] + swap_us) * target >= 250_000
+
+    def first_target(self):
+        return self.mirror
+
     def shader_config(self):
         return "#define STORM\n"
 
     def models(self):
-        return storm_models()
+        models = storm_models()
+        self.sheets = [mesh.open_count for mesh, _ in models[:3]]
+        return models
+
+    def extra_programs(self, program):
+        self.drops = program("DROP_VERTEX", "DROP_SURFACE")
 
     def __init__(self, gl, scale):
         super().__init__(gl, scale)
+        # Only the virtual path showed substantial previous-frame waits.
+        # Native drivers keep their existing submission order.
+        self.stream_wait = self.kind == "Virtual GPU"
         self.wind = None
-        self.physics = []
+        self.physics = FrameLog(2)
+        self.stages = FrameLog(11)
+        self.usage = FrameLog(6)
         self.reflection = gl.glGenTextures(1)
         self.mirror = gl.glGenFramebuffers(1)
         self.mirrored = gl.glGetUniformLocation(self.city, "mirrorPass")
         gl.glUseProgram(self.city)
         gl.glUniform1i(gl.glGetUniformLocation(self.city, "wetRoad"), 1)
+        # The two city passes do not consume the 768 KiB instance stream.
+        # Keep that binding and the streak shader off the solid geometry.
+        self.aspect = gl.glGetUniformLocation(self.drops, "aspect")
+        self.drop_vao = gl.glGenVertexArrays(1)
+        gl.glBindVertexArray(self.drop_vao)
+        gl.glBindBuffer(gl.GL_ELEMENT_ARRAY_BUFFER, self.indices)
+        gl.glBindBuffer(gl.GL_ARRAY_BUFFER, self.vertices)
+        gl.glEnableVertexAttribArray(0)
+        gl.glVertexAttribPointer(0, 2, gl.GL_FLOAT, False, 40, c_void_p(0))
         self.stream = gl.glGenBuffers(1)
         gl.glBindBuffer(gl.GL_ARRAY_BUFFER, self.stream)
         gl.glBufferData(gl.GL_ARRAY_BUFFER, STREAM_BYTES, None, gl.GL_STREAM_DRAW)
@@ -101,6 +173,7 @@ class Storm(Flythrough):
             gl.glEnableVertexAttribArray(index)
             gl.glVertexAttribPointer(index, 4, gl.GL_FLOAT, False, 32, c_void_p(offset))
             gl.glVertexAttribDivisor(index, 1)
+        gl.glBindVertexArray(self.vao)
         print("Storm triangles per frame", workload(self.runs), "vehicles", TRAFFIC+1,
               "drops", PARTICLES, "wind MiB", FIELD_MIB, "stream bytes", STREAM_BYTES, flush=True)
 
@@ -128,52 +201,141 @@ class Storm(Flythrough):
             if available is not None and available < (FIELD_MIB+64)*1024:
                 raise MemoryError
             self.wind = Wind()
-            self.physics = []
+            self.physics.clear()
+            self.overlap = True
 
     def draw(self, width, height, elapsed):
         self.start_weather()
+        self.aspect_ratio = width/height
+        self.elapsed = elapsed
+        if self.trace:
+            if getrusage:
+                previous = getrusage(RUSAGE_THREAD)
+            cpu = thread_time_ns()
+        super().draw(width, height, elapsed)
+        if self.trace:
+            end = perf_counter_ns()
+            # A driver call can sleep. These are CPU-side timings, not GPU
+            # timestamps. Avoid query readbacks on the measured path.
+            work = max(0, (thread_time_ns()-cpu)//1000-self.weather_cpu)
+            if getrusage:
+                now = getrusage(RUSAGE_THREAD)
+                self.usage.append((round((now.ru_utime-previous.ru_utime)*1e6),
+                                   round((now.ru_stime-previous.ru_stime)*1e6),
+                                   now.ru_minflt-previous.ru_minflt, now.ru_majflt-previous.ru_majflt,
+                                   now.ru_nvcsw-previous.ru_nvcsw, now.ru_nivcsw-previous.ru_nivcsw))
+            marks = (*self.marks, *self.present_marks, end)
+            spans = tuple((b-a)//1000 for a, b in zip(marks, marks[1:]))
+            setup = max(0, self.cost[1]+self.stream_wait_us-sum(spans))
+            # Physics is timed separately, but is already part of self.cost.
+            self.stages.append((setup, *spans[:3], *spans[4:], work))
+
+    def update_weather(self):
         start = perf_counter_ns()
         cpu = thread_time_ns()
-        self.positions = self.wind.step(elapsed)
-        active = (thread_time_ns()-cpu)//1000
-        cost = (perf_counter_ns()-start)//1000
-        super().draw(width, height, elapsed)
-        self.physics.append((active, cost))
-        self.cost = self.cost[0], self.cost[1]+cost
+        self.positions = self.wind.step(self.elapsed)
+        self.weather_cpu = (thread_time_ns()-cpu)//1000
+        self.physics.append((self.weather_cpu, (perf_counter_ns()-start)//1000))
+
+    def draw_solids(self, reflected):
+        g = self.gl
+        g.glUniform1i(self.mirrored, int(reflected))
+        # The camera looks down +Z. Reflection reverses the winding.
+        # Cull only sealed volumes. Leave wings, gates and turbines two-sided.
+        g.glEnable(g.GL_CULL_FACE)
+        g.glCullFace(g.GL_BACK if reflected else g.GL_FRONT)
+        for group, offset in enumerate(self.sheets):
+            start, count, copies = self.runs[group]
+            g.glUniform1i(self.group, group)
+            g.glDrawElementsInstanced(g.GL_TRIANGLES, count-offset, g.GL_UNSIGNED_SHORT,
+                                      c_void_p((start+offset)*2), copies)
+        g.glDisable(g.GL_CULL_FACE)
+        for group, count in enumerate(self.sheets):
+            start, _, copies = self.runs[group]
+            g.glUniform1i(self.group, group)
+            g.glDrawElementsInstanced(g.GL_TRIANGLES, count, g.GL_UNSIGNED_SHORT,
+                                      c_void_p(start*2), copies)
 
     def draw_models(self):
         g = self.gl
-        g.glBindBuffer(g.GL_ARRAY_BUFFER, self.stream)
-        # Flythrough waits for the preceding frame's fence before drawing.
-        # Reuse the allocation while still streaming all 768 KiB every frame.
-        g.glBufferSubData(g.GL_ARRAY_BUFFER, 0, STREAM_BYTES, self.positions)
+        if self.trace:
+            t0 = perf_counter_ns()
         g.glActiveTexture(g.GL_TEXTURE1)
         g.glBindTexture(g.GL_TEXTURE_2D, 0)
-        g.glBindFramebuffer(g.GL_FRAMEBUFFER, self.mirror)
-        g.glClear(g.GL_COLOR_BUFFER_BIT | g.GL_DEPTH_BUFFER_BIT)
-        g.glUniform1i(self.mirrored, 1)
-        super().draw_models(range(3))
+        g.glEnable(g.GL_CLIP_DISTANCE0)
+        self.draw_solids(True)
+        g.glDisable(g.GL_CLIP_DISTANCE0)
+        if self.trace:
+            t1 = perf_counter_ns()
         g.glBindFramebuffer(g.GL_FRAMEBUFFER, self.fbo)
-        g.glClear(g.GL_DEPTH_BUFFER_BIT)
+        g.glClear(g.GL_COLOR_BUFFER_BIT | g.GL_DEPTH_BUFFER_BIT)
         g.glBindTexture(g.GL_TEXTURE_2D, self.reflection)
         g.glActiveTexture(g.GL_TEXTURE0)
-        g.glUniform1i(self.mirrored, 0)
-        super().draw_models(range(3))
+        self.draw_solids(False)
+        g.glCullFace(g.GL_BACK)
+        if self.trace:
+            t2 = perf_counter_ns()
+        # Both views are independent of this frame's drops. Start their GPU
+        # work while we sample the wind, keeping a single frame in flight.
+        if self.overlap:
+            g.glFlush()
+        if self.trace:
+            t3 = perf_counter_ns()
+        self.update_weather()
+        # Both views run in the same GL command stream as the previous
+        # composite. Only the mutable instance upload needs a CPU wait.
+        before = self.wait_ns
+        if self.stream_wait:
+            self.finish_previous()
+        if self.trace:
+            self.stream_wait_us = (self.wait_ns-before)//1000
+            t4 = perf_counter_ns()
+        g.glBindBuffer(g.GL_ARRAY_BUFFER, self.stream)
+        # Flythrough has waited for the last frame to stop using this buffer.
+        g.glBufferSubData(g.GL_ARRAY_BUFFER, 0, STREAM_BYTES, self.positions)
+        if self.trace:
+            t5 = perf_counter_ns()
         g.glEnable(g.GL_BLEND)
         g.glBlendFuncSeparate(g.GL_SRC_ALPHA, g.GL_ONE, g.GL_ZERO, g.GL_ONE)
         g.glDepthMask(False)
-        super().draw_models((3,))
+        g.glUseProgram(self.drops)
+        g.glUniform1f(self.aspect, self.aspect_ratio)
+        g.glBindVertexArray(self.drop_vao)
+        start, count, copies = self.runs[3]
+        g.glDrawElementsInstanced(g.GL_TRIANGLES, count, g.GL_UNSIGNED_SHORT,
+                                  c_void_p(start*2), copies)
+        g.glBindVertexArray(self.vao)
         g.glDepthMask(True)
         g.glDisable(g.GL_BLEND)
+        if self.trace:
+            self.marks = t0, t1, t2, t3, t4, t5, perf_counter_ns()
 
     def report_weather(self, intervals):
         # Draws before the first measured present are warmup. No file reads,
         # sorting or log writes on the measured frame path.
-        steps = self.physics[-len(intervals):]
+        steps = list(self.physics)[-len(intervals):]
         if not steps or len(steps) != len(intervals):
             return
         worst = max(range(len(intervals)), key=intervals.__getitem__)
         print("Storm weather at longest frame", worst+1, "CPU/wall µs", *steps[worst], flush=True)
+        if self.trace and len(self.stages) >= len(intervals):
+            stages = list(self.stages)[-len(intervals):]
+            usage = list(self.usage)[-len(intervals):]
+            print("Storm submit µs setup/mirror/city/kick/upload/drops/rebind/state/screen/fence, draw CPU incl fence at longest frame",
+                  worst+1, *stages[worst], flush=True)
+            for label, times in zip(("setup", "mirror", "city", "kick", "upload", "drops", "rebind",
+                                     "state", "screen", "fence"), zip(*stages)):
+                values = sorted(times)
+                print("Storm submit", label, "wall µs median/p95/max", values[len(values)//2],
+                      values[(95*len(values)-1)//100], values[-1], flush=True)
+            # A CPU outlier can hide a different stall in the next frame.
+            # Keep the secondary outliers and their chronological indices.
+            for i in sorted(range(len(intervals)), key=intervals.__getitem__, reverse=True)[:8]:
+                print("Storm frame", i+1, "interval/weather CPU/wall/setup/mirror/city/kick/upload/drops/rebind/state/screen/fence/draw CPU µs",
+                      round(1000*intervals[i]), *steps[i], *stages[i], flush=True)
+                if len(usage) == len(intervals):
+                    print("Storm thread", i+1, "user/sys µs, minor/major faults, voluntary/involuntary switches",
+                          *usage[i], flush=True)
         for name, samples in zip(("CPU", "wall"), zip(*steps)):
             values = sorted(samples)
             print("Storm physics", name, "µs median/p95/max", values[len(values)//2],
@@ -188,4 +350,6 @@ class Storm(Flythrough):
 
     def release_weather(self):
         self.wind = self.positions = None
-        self.physics = []
+        self.physics.clear()
+        self.stages.clear()
+        self.usage.clear()

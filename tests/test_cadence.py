@@ -10,6 +10,8 @@ from cadence import analyse, read
 
 class CadenceTest(unittest.TestCase):
     def test_strict_checks_intervals_and_rolling_windows(self):
+        self.assertEqual(analyse([8333, 8333, 8334] * 80)["over_budget"], 0)
+        self.assertEqual(analyse([8333, 8333, 8334] * 80 + [8335])["over_budget"], 1)
         self.assertTrue(analyse([8333, 8333, 8334] * 80)["strict_pass"])
         self.assertFalse(analyse([8334] * 240)["strict_pass"])
         # A sequence can have exactly 120 completions per rolling second

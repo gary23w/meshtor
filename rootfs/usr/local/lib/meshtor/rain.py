@@ -7,6 +7,7 @@ from ctypes import c_void_p
 from math import ceil, isfinite
 import os
 from pathlib import Path
+from struct import Struct
 import time
 
 STREAMS, GLYPHS, DROPS = 280, 24, 1200
@@ -14,6 +15,25 @@ WARMUP, SECONDS = 1, 10
 TARGET = 120
 RATES = (120, 200)
 SCALES = (50, 75, 100, 150, 200)
+
+
+class FrameLog:
+    """Store fixed-width timing rows without retaining Python tuples per frame."""
+    def __init__(self, columns):
+        self.format = Struct(f"={columns}q")
+        self.data = bytearray()
+
+    def append(self, values):
+        self.data.extend(self.format.pack(*values))
+
+    def __len__(self):
+        return len(self.data) // self.format.size
+
+    def __iter__(self):
+        return self.format.iter_unpack(self.data)
+
+    def clear(self):
+        self.data.clear()
 
 
 def noise(value):
@@ -377,7 +397,7 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False, *, meridian=False, 
     result = 2
     pending = False
     samples = []
-    phases = []
+    phases = FrameLog(4)
     profile = meridian or timings
     flush_us = swap_us = 0
     extent = None
@@ -431,6 +451,8 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False, *, meridian=False, 
             canvas.swap()
             if profile:
                 swap_us = (time.perf_counter_ns()-before)//1000
+            if storm:
+                scene.presented(swap_us, target)
             painted(None)
             # The private SDL back buffer can hold the next frame while the
             # clock sleeps. Submit the work now instead of starting the GPU
@@ -527,6 +549,7 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False, *, meridian=False, 
                 if storm:
                     from storm_scene import Storm
                     scene = Storm(GL, scale)
+                    scene.trace = timings
                 elif meridian:
                     from meridian import Flythrough
                     scene = Flythrough(GL, scale)
@@ -587,6 +610,8 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False, *, meridian=False, 
                 print(phase_report(samples, phases), flush=True)
             if storm:
                 scene.report_weather(samples)
+                if timings:
+                    print("Storm first measured swap monotonic µs", round(first*1e6), flush=True)
             data = score(samples, run_seconds, target)
             if timings:
                 # Record chronological durations only after the last frame.

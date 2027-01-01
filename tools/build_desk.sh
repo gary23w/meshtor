@@ -5,7 +5,7 @@ set -euo pipefail
 repo=${1:?Supply a local Agent Garrett Git checkout}
 zig=${ZIG:-zig}
 [[ $("$zig" version) == 0.16.0 ]] || { echo 'Use Zig 0.16.0.' >&2; exit 1; }
-base=a487d0bfdf8082f0d6e624a40b1d56335614a50e
+base=e52e3583a715dfc4220a8d12e93df43a4a14b671
 project=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d /tmp/meshtor-desk.XXXXXXXX)
 trap 'rm -rf --one-file-system -- "$work"' EXIT
@@ -20,6 +20,6 @@ fi
 flags=(--release=fast -j3)
 if [[ -n ${GARRETT_PREFIX:-} ]]; then flags+=(--search-prefix "$GARRETT_PREFIX"); fi
 "$zig" build "${flags[@]}"
-test "$(zig-out/bin/garrett --build-version)" = 1.1.79
+test "$(zig-out/bin/garrett --build-version)" = 1.1.80
 install -Dm755 zig-out/bin/garrett "$project/out/bin/meshtor-desk"
 sha256sum "$project/out/bin/meshtor-desk"

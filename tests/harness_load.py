@@ -23,8 +23,11 @@ def find_window(title, pid):
         listing = subprocess.check_output(["wmctrl", "-lp"], text=True, timeout=3)
         for line in listing.splitlines():
             fields = line.split(None, 4)
-            if len(fields) == 5 and fields[2] == str(pid) and title in fields[4]:
-                return fields[0]
+            if len(fields) == 5 and fields[2] == str(pid):
+                # The desktop can relabel Mousepad before the first poll.
+                caption = fields[4]
+                if title in caption or (title == "Mousepad" and caption.split(" · ")[0] == "Text editor"):
+                    return fields[0]
         time.sleep(.1)
     raise RuntimeError("No matching test window for " + title)
 
@@ -91,6 +94,18 @@ def sample_interval(pattern, samples, begin, hz):
         time.sleep(delay)
 
 
+def split_cores(command, available):
+    """Isolate the two interactively measured applications on a four-vCPU guest."""
+    cpus = sorted(available)
+    if len(cpus) != 4:
+        raise ValueError("--split-cores requires four available guest CPUs")
+    if command == "rain":
+        return cpus[3:]
+    if command == "garrett":
+        return cpus[2:3]
+    return cpus[:2]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--disposable", required=True, action="store_true")
@@ -102,6 +117,8 @@ def main():
     parser.add_argument("--mixed", action="store_true",
                         help="switch from Terminal to Home after 37 seconds for the mixed host probe")
     parser.add_argument("--timings", action="store_true", help="include all Rain frame times")
+    parser.add_argument("--split-cores", action="store_true",
+                        help="keep Garrett and the scene on distinct guest CPUs, other apps on the first two")
     parser.add_argument("--cpu-reference", action="store_true",
                         help="time a small fixed CPU workload at each health check")
     parser.add_argument("--cpu-hz", type=int, choices=(2, 4, 8, 16), default=2,
@@ -122,7 +139,19 @@ def main():
     started = []
 
     def app(*command):
-        process = subprocess.Popen(command, stdin=subprocess.DEVNULL)
+        if args.split_cores:
+            # Start with the intended mask so child threads inherit it.
+            # Restore the probe even if spawning the application fails.
+            previous = os.sched_getaffinity(0)
+            cpus = split_cores(command[0], previous)
+            try:
+                os.sched_setaffinity(0, cpus)
+                process = subprocess.Popen(command, stdin=subprocess.DEVNULL)
+            finally:
+                os.sched_setaffinity(0, previous)
+            print("Assigned", command[0], cpus, flush=True)
+        else:
+            process = subprocess.Popen(command, stdin=subprocess.DEVNULL)
         started.append(process)
         return process
 
@@ -152,7 +181,7 @@ def main():
         if args.settings:
             subprocess.run(["mesh-home", "--toggle"], check=True, timeout=3)
         time.sleep(1.5)
-        print("HARNESS READY", args.target, flush=True)
+        print("HARNESS READY", args.target, time.monotonic_ns() // 1000, flush=True)
         references = []
         pattern = bytes(range(256))*1024 if args.cpu_reference else None
         initial = pressure()

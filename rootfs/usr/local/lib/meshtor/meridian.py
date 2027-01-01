@@ -39,8 +39,9 @@ STEEL = (.21, .25, .34)
 DARK = (.055, .075, .135)
 
 
-def district():
-    m = Mesh()
+def district(m=None):
+    if m is None:
+        m = Mesh()
     # Consecutive tiles share endpoints, even through banked sections.
     for n in range(6):
         z = n*8
@@ -79,8 +80,9 @@ def district():
     return m
 
 
-def interceptor():
-    m = Mesh()
+def interceptor(m=None):
+    if m is None:
+        m = Mesh()
     shell = (.68, .72, .78)
     for s in (-1, 1):
         # Swept wings, spine, tinted cockpit and two vectored nacelles.
@@ -109,13 +111,21 @@ def batches():
     return ((district(), SECTORS), (interceptor(), 1), (interceptor(), TRAFFIC))
 
 
-def indexed(models):
+def indexed(models, *, flat_normals=False):
     """Share identical corners, preserving hard edges, face order and materials."""
     vertices, indices = bytearray(), array("H")
     corners, runs = {}, []
     for mesh, copies in models:
         start = len(indices)
-        for (corner,) in iter_unpack("40s", mesh.data):
+        # Storm's fragment shader uses the last vertex's flat normal.
+        # Reuse a corner at the same position with the same material for
+        # the other two. Keep every provoking vertex byte-for-byte intact.
+        if flat_normals:
+            provoking = {p + ink: p + n + ink
+                         for p, n, ink in iter_unpack("80x12s12s16s", mesh.data)}
+        for i, (corner,) in enumerate(iter_unpack("40s", mesh.data)):
+            if flat_normals and i % 3 != 2:
+                corner = provoking.get(corner[:12] + corner[24:], corner)
             index = corners.get(corner)
             if index is None:
                 index = corners[corner] = len(corners)
@@ -128,6 +138,9 @@ def indexed(models):
 class Flythrough:
     """Render the same geometry at each resolution. Never adapt the test mid-run."""
     prepared = None
+    trace = False
+    flat_normals = False
+    stream_wait = False
 
     def models(self):
         return batches()
@@ -149,12 +162,17 @@ class Flythrough:
             return shaders.compileProgram(shader(vert, gl.GL_VERTEX_SHADER), shader(frag, gl.GL_FRAGMENT_SHADER))
         self.city = program("VERTEX", "SURFACE")
         self.post = program("SCREEN", "COMPOSITE")
+        self.extra_programs(program)
         self.vao = gl.glGenVertexArrays(1)
         gl.glBindVertexArray(self.vao)
-        data, indices, self.runs = indexed(self.models())
-        gl.glBindBuffer(gl.GL_ARRAY_BUFFER, gl.glGenBuffers(1))
+        if self.flat_normals:
+            gl.glProvokingVertex(gl.GL_LAST_VERTEX_CONVENTION)
+        data, indices, self.runs = indexed(self.models(), flat_normals=self.flat_normals)
+        self.vertices = gl.glGenBuffers(1)
+        self.indices = gl.glGenBuffers(1)
+        gl.glBindBuffer(gl.GL_ARRAY_BUFFER, self.vertices)
         gl.glBufferData(gl.GL_ARRAY_BUFFER, len(data), data, gl.GL_STATIC_DRAW)
-        gl.glBindBuffer(gl.GL_ELEMENT_ARRAY_BUFFER, gl.glGenBuffers(1))
+        gl.glBindBuffer(gl.GL_ELEMENT_ARRAY_BUFFER, self.indices)
         gl.glBufferData(gl.GL_ELEMENT_ARRAY_BUFFER, len(indices)*indices.itemsize,
                         indices.tobytes(), gl.GL_STATIC_DRAW)
         for loc, count, offset in ((0,3,0), (1,3,12), (2,4,24)):
@@ -169,6 +187,9 @@ class Flythrough:
         self.cost = (0, 0)
         if not self.shader_config():
             print("Meridian triangles per frame", sum(n*k//3 for _,n,k in self.runs), flush=True)
+
+    def extra_programs(self, program):
+        pass
 
     def resize(self, w, h):
         g = self.gl
@@ -193,6 +214,9 @@ class Flythrough:
         # Offscreen color and depth must be cleared after binding the FBO.
         pass
 
+    def first_target(self):
+        return self.fbo
+
     def draw_models(self, groups=None):
         g = self.gl
         for group in (range(len(self.runs)) if groups is None else groups):
@@ -201,22 +225,30 @@ class Flythrough:
             g.glDrawElementsInstanced(g.GL_TRIANGLES, count, g.GL_UNSIGNED_SHORT,
                                       c_void_p(start*2), copies)
 
-    def draw(self, width, height, elapsed):
+    def finish_previous(self):
         g = self.gl
-        w, h = max(1, width*self.scale//100), max(1, height*self.scale//100)
-        begin = perf_counter_ns()
         if self.fence is not None:
+            begin = perf_counter_ns()
             result = g.glClientWaitSync(self.fence, g.GL_SYNC_FLUSH_COMMANDS_BIT, 1_000_000_000)
             g.glDeleteSync(self.fence)
             self.fence = None
             if result not in (g.GL_ALREADY_SIGNALED, g.GL_CONDITION_SATISFIED):
                 raise RuntimeError("Meridian GPU timeout")
-        ready = perf_counter_ns()
+            self.wait_ns += perf_counter_ns()-begin
+
+    def draw(self, width, height, elapsed):
+        g = self.gl
+        w, h = max(1, width*self.scale//100), max(1, height*self.scale//100)
+        begin = perf_counter_ns()
+        self.wait_ns = 0
+        if not self.stream_wait or self.extent != (w,h):
+            self.finish_previous()
         old = 0 if self.private else int(g.glGetIntegerv(g.GL_DRAW_FRAMEBUFFER_BINDING))
-        g.glBindFramebuffer(g.GL_FRAMEBUFFER, self.fbo)
         g.glActiveTexture(g.GL_TEXTURE0)
         if self.extent != (w,h):
+            g.glBindFramebuffer(g.GL_FRAMEBUFFER, self.fbo)
             self.resize(w,h)
+        g.glBindFramebuffer(g.GL_FRAMEBUFFER, self.first_target())
         g.glViewport(0,0,w,h)
         g.glDisable(g.GL_BLEND)
         g.glEnable(g.GL_DEPTH_TEST)
@@ -227,11 +259,19 @@ class Flythrough:
         g.glUniform2f(self.view, elapsed, width/height)
         self.draw_models()
         g.glBindFramebuffer(g.GL_FRAMEBUFFER, old)
+        if self.trace:
+            rebound = perf_counter_ns()
         g.glViewport(0,0,width,height)
         g.glDisable(g.GL_DEPTH_TEST)
         g.glUseProgram(self.post)
         g.glUniform2f(self.light, elapsed, width/height)
         g.glBindTexture(g.GL_TEXTURE_2D, self.texture)
+        if self.trace:
+            drawable = perf_counter_ns()
         g.glDrawArrays(g.GL_TRIANGLES, 0, 3)
+        if self.trace:
+            self.present_marks = rebound, drawable, perf_counter_ns()
+        if self.fence is not None:
+            raise RuntimeError("Previous frame fence still pending")
         self.fence = g.glFenceSync(g.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
-        self.cost = ((ready-begin)//1000, (perf_counter_ns()-ready)//1000)
+        self.cost = (self.wait_ns//1000, (perf_counter_ns()-begin-self.wait_ns)//1000)

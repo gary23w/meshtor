@@ -35,7 +35,29 @@
 
      // AUTOMATION HOOK — poll <data>/.veil-desk/SIM.txt: whenever it exists AND the chat is idle + connected,
      // send its contents as a chat message and delete it. Drives multi-turn steering sims with zero synthetic
-@@ -840,7 +844,12 @@
+@@ -803,6 +807,7 @@
+         t.setUiScale(@as(f32, @floatFromInt(scale0)) / 100.0);
+         MSG_LINE_H = @round(19.0 * t.uiScale());
+         MSG_HEAD_H = @round(18.0 * t.uiScale());
++        var background_deadline: f64 = 0;
+         // Activity-gated frame rate. This is an immediate-mode UI: EVERY frame re-lays-out + redraws every chat
+         // message's markdown, so holding 60fps while the user is just READING pins a CPU core. Stay at 60 only
+         // when something is actually changing — mouse activity, a keystroke, or a live token stream — and idle
+@@ -818,7 +823,12 @@
+             // focused-idle redraw was the last steady CPU line item after the poller/log churn fixes.
+             const fps: i32 = if (ui.tot_frames > 0) (if (focused) 60 else 30) else if (focused) 30 else 6;
+             if (ui.tot_frames > 0) ui.tot_frames -= 1;
+-            rl.setTargetFPS(fps);
++            // Raylib's limiter sleeps before polling. Keep the same background
++            // budget, but let a focus event interrupt that sleep immediately.
++            if (!focused and desktop_theme.path != null) {
++                background_deadline = rl.getTime() + 1.0 / @as(f64, @floatFromInt(fps));
++                rl.setTargetFPS(0);
++            } else rl.setTargetFPS(fps);
+         }
+         // KEYBOARD NAVIGATION (accessibility): Tab / Shift+Tab walk a high-contrast focus ring across
+         // every button/tab/checkbox in draw order; Enter or Space activates — but ONLY while no text
+@@ -840,7 +850,12 @@
          // Cheap per-frame apply: pick up a theme the async loadSettings landed after boot, or a titlebar
          // cycle. No JSON re-read here (the workspace was merged once at boot in syncThemeFromStore); this is
          // just an id match against the already-loaded registry.
@@ -49,7 +71,44 @@
          if (!auto_selected) auto_selected = autoSelect(&store);
          sim_ticks += 1;
          // Command-approval controls must work WHILE the chat is busy (a parked shell command holds the turn),
-@@ -1293,7 +1302,7 @@
+@@ -1083,6 +1098,13 @@
+             watchdog.mark(.gl_swap);
+             rl.endDrawing();
+             watchdog.frameDone();
++            // Raylib has already pumped the current frame. Deliver the next
++            // focus or button event to its callbacks without another swap.
++            while (background_deadline > 0 and !rl.isWindowFocused() and !rl.isWindowMinimized()) {
++                const left = background_deadline - rl.getTime();
++                if (left <= 0) break;
++                glfwWaitEventsTimeout(left);
++            }
+         }
+         rl.clearBackground(t.bg);
+
+@@ -1252,7 +1274,7 @@
+             const d = rl.getMouseDelta();
+             const nw = @max(760, rl.getScreenWidth() + @as(i32, @intFromFloat(d.x)));
+             const nh = @max(520, rl.getScreenHeight() + @as(i32, @intFromFloat(d.y)));
+-            rl.setWindowSize(nw, nh);
++            if (nw != rl.getScreenWidth() or nh != rl.getScreenHeight()) rl.setWindowSize(nw, nh);
+             ui.win_max = false; // a manual resize means we're no longer "fullscreen"
+         } else ui.resizing = false;
+     }
+@@ -1273,9 +1295,11 @@
+             // Absolute tracking: keep the grabbed point under the cursor. getMouseDelta() is window-relative,
+             // and moving the window shifts the mouse's window coords, corrupting the delta into a jitter loop.
+             // screen_mouse = windowPos + mousePos; new = screen_mouse - grab.
+-            const p = rl.getWindowPosition();
+             const m = rl.getMousePosition();
+-            rl.setWindowPosition(@intFromFloat(p.x + m.x - ui.drag_grab_x), @intFromFloat(p.y + m.y - ui.drag_grab_y));
++            if (m.x != ui.drag_grab_x or m.y != ui.drag_grab_y) {
++                const p = rl.getWindowPosition();
++                rl.setWindowPosition(@intFromFloat(p.x + m.x - ui.drag_grab_x), @intFromFloat(p.y + m.y - ui.drag_grab_y));
++            }
+         } else ui.dragging = false;
+     }
+ }
+@@ -1293,7 +1317,7 @@
          const mon = rl.getCurrentMonitor();
          const mp = rl.getMonitorPosition(mon);
          rl.setWindowPosition(@intFromFloat(mp.x), @intFromFloat(mp.y));
@@ -58,11 +117,13 @@
          ui.win_max = true;
      } else {
          rl.setWindowPosition(ui.saved_x, ui.saved_y);
-@@ -1324,11 +1333,18 @@
+@@ -1324,11 +1348,20 @@
      return .{ .rect = r, .max = ui.win_max };
  }
 
++extern fn glfwWaitEventsTimeout(timeout: f64) void;
 +var panel_height: i32 = 0;
++var next_place_check: f64 = 0;
 +
 +fn workHeight(monitor: i32) i32 {
 +    const height = rl.getMonitorHeight(monitor);
@@ -78,7 +139,19 @@
      }
      return buf[0..n];
  }
-@@ -1366,11 +1382,13 @@
+@@ -1337,6 +1370,11 @@
+ /// away or minimized it has no place of its own: Windows parks it far off the desktop, so the last one seen stands.
+ fn keepPlace(io: std.Io, data_dir: []const u8, place: *winplace.Keeper, now: bool) void {
+     if (!ui.hidden and !rl.isWindowMinimized() and !ui.dragging and !ui.resizing) {
++        // X11 window position is a synchronous round trip. Sample settled
++        // placement four times per second and always once more on exit.
++        const stamp = rl.getTime();
++        if (!now and stamp < next_place_check) return;
++        next_place_check = stamp + 0.25;
+         const p = rl.getWindowPosition();
+         const at: winplace.Place = .{ .max = ui.win_max, .rect = if (ui.win_max)
+             .{ .x = ui.saved_x, .y = ui.saved_y, .w = ui.saved_w, .h = ui.saved_h }
+@@ -1366,11 +1404,13 @@
      // the user authored in <data>/themes/*.lua, merged from the server's themes.json cache). The label shows
      // the active theme's name; the chosen id is persisted so it survives a restart.
      const tr = tbThemeRect();
@@ -94,7 +167,7 @@
          // The site's button: an icon and the mode it switches to.
          drawModeIcon(tr.x + 9, @round(tr.y + (tr.height - 19) / 2), theme_color);
          t.dataLabel(if (mode == .dark) "Dark" else "Light", @intFromFloat(tr.x + 35), theme_y, 12, theme_color);
-@@ -1666,7 +1684,22 @@
+@@ -1666,7 +1706,22 @@
      log.info("chat variant fonts (dyslexia={} bold={}): strong={} em={}", .{ dyslexia, bold, strong != null, em != null });
  }
 
@@ -213,3 +286,67 @@
      const v: u8 = if (activeDark()) 255 else 0;
      return .{ .r = v, .g = v, .b = v, .a = 255 };
  }
+--- a/desk/src/storm.zig
++++ b/desk/src/storm.zig
+@@ -30,6 +30,8 @@
+ const BOLT_POINTS = 25;
+
+ var streams: [STREAMS]Stream = undefined;
++const Glyph = struct { lead: f32, alpha: f32, rate: f32 };
++var glyphs: [STREAMS][SEGMENTS]Glyph = undefined;
+ var drops: [DROPS]Drop = undefined;
+ var seeded = false;
+ var atlas: ?rl.Texture2D = null;
+@@ -50,9 +52,21 @@
+
+ /// x is stored in units of the view's half width at that depth, so a resized window stays evenly covered.
+ fn seed() void {
+-    for (&streams) |*s| {
++    for (&streams, &glyphs) |*s, *row| {
+         s.* = .{ .x = range(-1.15, 1.15), .z = range(-36, 14), .speed = range(2.4, 6.5), .phase = range(0, 42), .size = range(0.28, 0.52), .len = range(12, SEGMENTS), .seeds = undefined };
+         for (&s.seeds) |*v| v.* = range(0, 999);
++        // Depth, tail and glyph clock rates are constant for each stream.
++        const fade = std.math.clamp(1 - (6 - s.z) / 85, 0.16, 1);
++        for (s.seeds, row, 0..) |sd, *g, j| {
++            const tail = @as(f32, @floatFromInt(j)) / s.len;
++            const q = std.math.clamp(tail / 0.12, 0, 1);
++            const lead = 1 - q * q * (3 - 2 * q);
++            g.* = .{
++                .lead = lead,
++                .alpha = if (tail > 1) 0 else std.math.pow(f32, 1 - tail, 1.45) * fade * (0.68 + lead * 0.32),
++                .rate = 2 + hash(sd) * 5,
++            };
++        }
+     }
+     for (&drops) |*d| d.* = .{ .x = range(-1.2, 1.2), .z = range(-42, 15), .speed = range(9, 17), .phase = range(0, 40), .len = range(0.13, 0.65), .alpha = range(0.1, 0.6) };
+     seeded = true;
+@@ -153,24 +167,18 @@
+     const body = if (dark) t.blue else rl.Color.black;
+     const head_color = if (dark) t.heading() else rl.Color.black;
+     if (dark) rl.beginBlendMode(.additive);
+-    for (&streams) |*s| {
++    for (&streams, &glyphs) |*s, *row| {
+         const head = 24 - @mod(time * s.speed + s.phase, 42);
+         const base_x = s.x * halfWidth(s.z, r) + (head - 15) * (0.035 + wind * 0.025) + @sin(time * 0.22 + s.phase) * 0.25;
+-        const fade = std.math.clamp(1 - (6 - s.z) / 85, 0.16, 1);
+-        for (s.seeds, 0..) |sd, j| {
++        for (s.seeds, row, 0..) |sd, g, j| {
++            if (g.alpha < 0.012) break;
+             const jf: f32 = @floatFromInt(j);
+-            const tail = jf / s.len;
+-            if (tail > 1) break;
+             const p = project(.{ .x = base_x, .y = head + jf * s.size * 1.23, .z = s.z }, r) orelse continue;
+             const px = s.size * p.k;
+             if (p.y < r.y - px or p.y > r.y + r.height + px or p.x < r.x - px or p.x > r.x + r.width + px) continue;
+-            const q = std.math.clamp(tail / 0.12, 0, 1);
+-            const lead = 1 - q * q * (3 - 2 * q);
+-            const a = std.math.pow(f32, 1 - tail, 1.45) * fade * (0.68 + lead * 0.32);
+-            if (a < 0.012) continue;
+-            const cell: u32 = @min(63, @as(u32, @intFromFloat(hash(sd + @floor(time * (2 + hash(sd) * 5))) * 64)));
++            const cell: u32 = @min(63, @as(u32, @intFromFloat(hash(sd + @floor(time * g.rate)) * 64)));
+             const src = t.Rect{ .x = @floatFromInt(cell % 16 * CELL), .y = @floatFromInt(cell / 16 * CELL), .width = CELL, .height = CELL };
+-            rl.drawTexturePro(tex, src, .{ .x = p.x - px / 2, .y = p.y - px / 2, .width = px, .height = px }, .{ .x = 0, .y = 0 }, 0, tint(mix(body, head_color, lead), a));
++            rl.drawTexturePro(tex, src, .{ .x = p.x - px / 2, .y = p.y - px / 2, .width = px, .height = px }, .{ .x = 0, .y = 0 }, 0, tint(mix(body, head_color, g.lead), g.alpha));
+         }
+     }
+     if (dark) {
