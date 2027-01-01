@@ -15,6 +15,7 @@ import tempfile
 import time
 
 DEFAULT_MEMORY_MIB = 2048
+GAME_MEMORY_MIB = 4096
 
 
 def renderer(env):
@@ -89,7 +90,7 @@ def bridge_environment(env, probe):
         return env
     if result.returncode or result.stdout.strip().lower() != name:
         return env
-    print("Host EGL draw and swap verified on", result.stdout.strip().decode("ascii"), flush=True)
+    print("Host EGL draw and swap verified", flush=True)
     return candidate
 
 
@@ -100,6 +101,46 @@ def display_backend(virgl, auto):
     if auto:
         virgl = accelerated(renderer(env) if probe is None else probe)
     return (bridge_environment(env, probe) if virgl else env), virgl
+
+
+def gaming_backend():
+    """Require real host acceleration for the optional game profile."""
+    env, virgl = display_backend(False, True)
+    if not virgl:
+        raise RuntimeError("Gaming needs verified hardware OpenGL. Check glxinfo -B "
+                           "and the host graphics driver, or launch without --gaming.")
+    return env
+
+
+def supports_early_fences(env):
+    """Only patched builds advertise this optional virtio-vga-gl property."""
+    try:
+        probe = subprocess.run(["qemu-system-x86_64", "-device", "virtio-vga-gl,help"],
+                               capture_output=True, env=env, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return (not probe.returncode and
+            bool(re.search(rb"(?m)^\s*early-fences=<bool>", probe.stdout + probe.stderr)))
+
+
+def qemu_pages(argv, base_pages):
+    """Restrict page size only in the new QEMU process, including preallocation.
+
+    Use exec so that GTK, the launcher and vCPU placement see the same PID.
+    No host sysctl, reservation, root access or change to guest page policy.
+    """
+    if not base_pages:
+        return argv
+    # Linux PR_SET_THP_DISABLE and PR_GET_THP_DISABLE survive exec. Keep the
+    # executable and all arguments out of the Python code, including ISO paths.
+    return [sys.executable, "-IB", "-c", """
+import ctypes, os, sys
+prctl = ctypes.CDLL(None, use_errno=True).prctl
+prctl.argtypes = [ctypes.c_int] + [ctypes.c_ulong] * 4
+if prctl(41, 1, 0, 0, 0) or prctl(42, 0, 0, 0, 0) != 1:
+    sys.exit('Cannot set base pages for QEMU. Retry without --base-pages.')
+os.execvp(sys.argv[1], sys.argv[1:])
+""", *argv]
 
 
 def stage_media(iso, copy, *, expected=None):
@@ -368,9 +409,13 @@ def main():
     parser.add_argument("--single", action="store_true", help="Open one desktop at its native size")
     parser.add_argument("--spread-vcpus", action="store_true",
                         help="Experimentally place each KVM worker on a separate core with --single")
-    parser.add_argument("--memory-mib", type=int, default=DEFAULT_MEMORY_MIB,
-                        help="RAM per VM in MiB (default %(default)s). Use 1024 for the 1 GiB test.")
+    parser.add_argument("--base-pages", action="store_true",
+                        help="Try regular Linux pages in one new QEMU process for nested KVM")
+    parser.add_argument("--memory-mib", type=int,
+                        help="RAM per VM in MiB (2048 normally, 4096 for gaming). Use 1024 for the 1 GiB test.")
     backend = parser.add_mutually_exclusive_group()
+    backend.add_argument("--gaming", action="store_true",
+                         help="Start one accelerated desktop, checking GPU support and spreading KVM workers")
     backend.add_argument("--virgl", action="store_true",
                          help="Use guest VirGL and GTK GL on hosts with working 3D acceleration")
     backend.add_argument("--auto-graphics", action="store_true",
@@ -384,6 +429,10 @@ def main():
     parser.add_argument("--arrange", nargs=2, type=int, metavar=("PID1", "PID2"),
                         help="Position an existing pair using its Linux QEMU process IDs")
     args = parser.parse_args()
+    if args.gaming:
+        args.single = args.spread_vcpus = True
+    if args.memory_mib is None:
+        args.memory_mib = GAME_MEMORY_MIB if args.gaming else DEFAULT_MEMORY_MIB
     if args.memory_mib <= 0:
         parser.error("RAM per VM must be positive")
     for tool in ("xwininfo", "xprop", "xrandr"):
@@ -395,6 +444,8 @@ def main():
         parser.error("Use --single to share text with one VM only")
     if args.spread_vcpus and not args.single:
         parser.error("--spread-vcpus requires --single")
+    if args.base_pages and not args.single:
+        parser.error("--base-pages requires --single or --gaming")
     if args.clipboard:
         try:
             import tkinter
@@ -404,7 +455,16 @@ def main():
         parser.error("Supply an ISO path from an X11 desktop")
     if os.geteuid() == 0 or not os.access("/dev/kvm", os.R_OK | os.W_OK):
         parser.error("Run as a normal user with KVM access")
-    env, virgl = display_backend(args.virgl, args.auto_graphics)
+    if args.gaming:
+        try:
+            env, virgl = gaming_backend(), True
+        except RuntimeError as exc:
+            parser.error(str(exc))
+        args.early_fences = supports_early_fences(env)
+        if args.early_fences:
+            env.setdefault("MESHTOR_SCANOUT_HZ", "120")
+    else:
+        env, virgl = display_backend(args.virgl, args.auto_graphics)
     audio = None if args.no_audio else audio_backend(env)
     print("Sound", "playback only" if audio else "no virtual sound card", flush=True)
     print("Display", "VirGL" if virgl else "VirtIO 2D", flush=True)
@@ -413,12 +473,12 @@ def main():
         guest_env, fit = fit_display(env, ui) if args.single and virgl else (env, False)
         # The media and socket paths are absolute. Keep QEMU's working
         # directory off the Windows file bridge along with the staged ISO.
-        guests = [subprocess.Popen(command(media, i, args.single, virgl=virgl, audio=audio,
-                                           early_fences=args.early_fences, fit=fit,
-                                           spread=args.spread_vcpus,
-                                           clipboard=port, offline=args.offline, memory_mib=args.memory_mib),
-                                    cwd=ui, env=guest_env)
-                  for i in ((1,) if args.single else (1, 2))]
+        guests = []
+        for i in ((1,) if args.single else (1, 2)):
+            argv = command(media, i, args.single, virgl=virgl, audio=audio,
+                           early_fences=args.early_fences, fit=fit, spread=args.spread_vcpus,
+                           clipboard=port, offline=args.offline, memory_mib=args.memory_mib)
+            guests.append(subprocess.Popen(qemu_pages(argv, args.base_pages), cwd=ui, env=guest_env))
         print("Linux QEMU PIDs", *(p.pid for p in guests), flush=True)
         if port:
             tool = Path(__file__).resolve().parents[1] / "rootfs/usr/local/lib/meshtor/vm_clipboard.py"

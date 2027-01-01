@@ -16,6 +16,72 @@ import vm_clipboard
 
 
 class Rendering(unittest.TestCase):
+    def test_gaming_rejects_unconfirmed_host_graphics(self):
+        with patch("live_pair.display_backend", return_value=({}, False)) as backend:
+            with self.assertRaisesRegex(RuntimeError, "hardware OpenGL"):
+                live_pair.gaming_backend()
+            backend.assert_called_once_with(False, True)
+        with patch("live_pair.display_backend", return_value=({"DISPLAY": ":99"}, True)):
+            self.assertEqual(live_pair.gaming_backend(), {"DISPLAY": ":99"})
+
+    @patch("live_pair.subprocess.run")
+    def test_probe_requires_advertised_fence_support(self, run):
+        for status, output, expected in (
+                (0, b"  early-fences=<bool> - on/off", True),
+                (0, b"  other-early-fences=<bool>", False),
+                (0, b"  edid=<bool>", False),
+                (1, b"  early-fences=<bool>", False)):
+            run.return_value = subprocess.CompletedProcess([], status, stdout=output, stderr=b"")
+            self.assertEqual(live_pair.supports_early_fences({}), expected)
+        run.side_effect = subprocess.TimeoutExpired("qemu", 3)
+        self.assertFalse(live_pair.supports_early_fences({}))
+
+    def test_base_page_command_never_interprets_media_path(self):
+        unusual = "/tmp/audio 1,a 'quoted' sample.iso"
+        cmd = live_pair.command(unusual, 1, single=True)
+        self.assertIs(live_pair.qemu_pages(cmd, False), cmd)
+        wrapped = live_pair.qemu_pages(cmd, True)
+        self.assertEqual(wrapped[-len(cmd):], cmd)
+        self.assertNotIn("quoted", wrapped[3])
+        self.assertEqual(wrapped[0], sys.executable)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux process page settings")
+    def test_base_pages_are_child_only_and_survive_exec(self):
+        query = "from ctypes import CDLL; print(CDLL(None).prctl(42,0,0,0,0))"
+        cmd = [sys.executable, "-IB", "-c", query]
+        before = subprocess.check_output(cmd)
+        self.assertEqual(subprocess.check_output(live_pair.qemu_pages(cmd, True)).strip(), b"1")
+        self.assertEqual(subprocess.check_output(cmd), before)
+
+    def test_gaming_starts_one_guest_and_preserves_explicit_memory(self):
+        with tempfile.TemporaryDirectory() as work:
+            iso = Path(work, "sample.iso")
+            iso.write_bytes(b"launcher fixture")
+            for memory, expected, fences in (([], "4096", True), (["--memory-mib", "1024"], "1024", False)):
+                with (patch.object(sys, "argv", ["live_pair", str(iso), "--gaming", "--no-audio", *memory]),
+                      patch.dict(os.environ, {"DISPLAY": ":77"}),
+                      patch("live_pair.os.geteuid", return_value=1000, create=True),
+                      patch("live_pair.os.access", return_value=True),
+                      patch("live_pair.os.cpu_count", return_value=12),
+                      patch("live_pair.shutil.which", return_value="/bin/program"),
+                      patch("live_pair.gaming_backend", return_value={"DISPLAY": ":77"}),
+                      patch("live_pair.supports_early_fences", return_value=fences),
+                      patch("live_pair.fit_display", side_effect=lambda env, path: (env, True)),
+                      patch("live_pair.subprocess.Popen") as launch,
+                      patch("live_pair.arrange"),
+                      patch("live_pair.spread_workers") as spread,
+                      patch("live_pair.sys.stdout")):
+                    launch.return_value.args = ["-smp", "4"]
+                    live_pair.main()
+                    launch.assert_called_once()
+                    argv = launch.call_args.args[0]
+                    self.assertEqual(argv[argv.index("-m")+1], expected)
+                    self.assertEqual("virtio-vga-gl,early-fences=on" in argv, fences)
+                    self.assertEqual(launch.call_args.kwargs["env"].get("MESHTOR_SCANOUT_HZ"),
+                                     "120" if fences else None)
+                    spread.assert_called_once_with(launch.return_value, 4)
+                    launch.return_value.wait.assert_called_once()
+
     @patch("live_pair.subprocess.run")
     def test_wsl_egl_requires_exact_hardware_match(self, run):
         env = {"GALLIUM_DRIVER": "d3d12", "DISPLAY": ":0"}
