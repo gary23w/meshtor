@@ -139,6 +139,7 @@ class Flythrough:
     """Render the same geometry at each resolution. Never adapt the test mid-run."""
     prepared = None
     trace = False
+    screen_timer = None
     flat_normals = False
     stream_wait = False
 
@@ -268,7 +269,10 @@ class Flythrough:
         g.glBindTexture(g.GL_TEXTURE_2D, self.texture)
         if self.trace:
             drawable = perf_counter_ns()
-        g.glDrawArrays(g.GL_TRIANGLES, 0, 3)
+        if self.screen_timer is None:
+            g.glDrawArrays(g.GL_TRIANGLES, 0, 3)
+        else:
+            self.screen_timer.draw()
         if self.trace:
             self.present_marks = rebound, drawable, perf_counter_ns()
         if self.fence is not None:

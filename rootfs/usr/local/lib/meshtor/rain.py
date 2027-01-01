@@ -314,7 +314,8 @@ def storm_pass(data, target):
     return data["passed"] and data["rolling_min"] >= target-1 and data["late"] == 0
 
 
-def run(once, seconds=SECONDS, target=TARGET, timings=False, *, meridian=False, storm=False, scale=100):
+def run(once, seconds=SECONDS, target=TARGET, timings=False, *, meridian=False, storm=False,
+        scale=100, gpu_time=False):
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
@@ -550,6 +551,9 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False, *, meridian=False, 
                     from storm_scene import Storm
                     scene = Storm(GL, scale)
                     scene.trace = timings
+                    if gpu_time:
+                        from storm_scene import ScreenTimer
+                        scene.screen_timer = ScreenTimer(GL)
                 elif meridian:
                     from meridian import Flythrough
                     scene = Flythrough(GL, scale)
@@ -609,7 +613,12 @@ def run(once, seconds=SECONDS, target=TARGET, timings=False, *, meridian=False, 
             if profile:
                 print(phase_report(samples, phases), flush=True)
             if storm:
-                scene.report_weather(samples)
+                try:
+                    scene.report_weather(samples)
+                except Exception as error:
+                    print("Storm reporting failed", type(error).__name__, flush=True)
+                    finish(2, "Test interrupted", "Could not collect Storm timing results.")
+                    return
                 if timings:
                     print("Storm first measured swap monotonic µs", round(first*1e6), flush=True)
             data = score(samples, run_seconds, target)
@@ -671,12 +680,16 @@ if __name__ == "__main__":
     parser.add_argument("--once", action="store_true", help="Print the result and close automatically")
     parser.add_argument("--minute", action="store_true", help="Measure a full minute under load")
     parser.add_argument("--timings", action="store_true", help="Print each measured frame interval in microseconds")
+    parser.add_argument("--gpu-time", action="store_true",
+                        help="Measure Storm's final pass with GPU queries in a separate diagnostic run")
     scenes = parser.add_mutually_exclusive_group()
     scenes.add_argument("--meridian", action="store_true", help="Run the Meridian 3D chase")
     scenes.add_argument("--storm", action="store_true", help="Run Meridian Storm with city reflections and CPU weather")
     parser.add_argument("--scale", type=int, choices=SCALES, default=100, help="Meridian render scale")
     parser.add_argument("--target", type=int, choices=RATES, default=TARGET, help="Requested FPS for this run")
     args = parser.parse_args()
+    if args.gpu_time and not (args.storm and args.once and args.timings):
+        parser.error("--gpu-time requires --storm --once --timings")
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import rendering
@@ -692,4 +705,4 @@ if __name__ == "__main__":
         parser.error("--scale requires --meridian or --storm")
     duration = 60 if args.minute else (30 if args.meridian or args.storm else SECONDS)
     raise SystemExit(run(args.once, duration, args.target, args.timings,
-                         meridian=args.meridian, storm=args.storm, scale=args.scale))
+                         meridian=args.meridian, storm=args.storm, scale=args.scale, gpu_time=args.gpu_time))

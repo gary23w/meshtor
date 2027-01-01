@@ -68,9 +68,10 @@ int storm_sample(const uint32_t *wind, unsigned cells, float *out, unsigned coun
             down[speed][v] = (struct Axis){y, ((unsigned)((y+24.f)*5.3f) & 255u) << 8};
         }
     }
-    /* Prefetch scattered field samples in small groups before blending.
-     * The field, reads and output order stay identical. */
-    enum { BATCH = 16 };
+    /* Give both scattered loads time to arrive before blending. A batch
+     * holds 3 KiB of records on 64-bit targets. Keep the field, samples
+     * and output order identical, including the last drop. */
+    enum { BATCH = 96 };
     _Static_assert(DROPS % BATCH == 0, "whole weather batches required");
     struct Weather {
         float x, y, z, f;

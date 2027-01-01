@@ -117,6 +117,7 @@ def main():
     parser.add_argument("--mixed", action="store_true",
                         help="switch from Terminal to Home after 37 seconds for the mixed host probe")
     parser.add_argument("--timings", action="store_true", help="include all Rain frame times")
+    parser.add_argument("--gpu-time", action="store_true", help="include diagnostic Storm screen GPU times")
     parser.add_argument("--split-cores", action="store_true",
                         help="keep Garrett and the scene on distinct guest CPUs, other apps on the first two")
     parser.add_argument("--cpu-reference", action="store_true",
@@ -128,6 +129,8 @@ def main():
     scenes.add_argument("--storm", action="store_true", help="run Meridian Storm, including CPU weather")
     parser.add_argument("--scale", type=int, choices=(50, 75, 100, 150, 200), default=100)
     args = parser.parse_args()
+    if args.gpu_time and not (args.storm and args.timings):
+        parser.error("--gpu-time requires --storm --timings")
     if args.settings and args.mixed:
         parser.error("Choose either --settings or --mixed")
     if args.cpu_hz != 2 and not args.cpu_reference:
@@ -174,7 +177,8 @@ def main():
         scene = "--storm" if args.storm else "--meridian" if args.meridian else None
         rain = app("rain", "--minute", "--once", "--target", str(args.target),
                    *([scene, "--scale", str(args.scale)] if scene else []),
-                   *(["--timings"] if args.timings else []))
+                   *(["--timings"] if args.timings else []),
+                   *(["--gpu-time"] if args.gpu_time else []))
         find_window("Meridian" if scene else "Rain", rain.pid)
         wm("-ia", desk)
         wm("-ia", term)

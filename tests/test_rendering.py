@@ -16,6 +16,137 @@ import vm_clipboard
 
 
 class Rendering(unittest.TestCase):
+    def test_gaming_rejects_unconfirmed_host_graphics(self):
+        with patch("live_pair.display_backend", return_value=({}, False)) as backend:
+            with self.assertRaisesRegex(RuntimeError, "hardware OpenGL"):
+                live_pair.gaming_backend()
+            backend.assert_called_once_with(False, True)
+        with patch("live_pair.display_backend", return_value=({"DISPLAY": ":99"}, True)):
+            self.assertEqual(live_pair.gaming_backend(), {"DISPLAY": ":99"})
+
+    @patch.dict(os.environ, {"DISPLAY": ":99", "MESHTOR_HOST_DISPLAY": "host"}, clear=True)
+    @patch("live_pair.os.access", return_value=True)
+    @patch("live_pair.renderer")
+    @patch("live_pair.subprocess.run")
+    def test_gaming_wsl_requires_requested_vendor_and_verified_output(self, run, renderer, access):
+        prefix = b"direct rendering: Yes\nAccelerated: yes\nOpenGL renderer string: "
+        name = b"D3D12 (Intel Graphics)"
+        renderer.return_value = prefix + name
+        run.return_value = subprocess.CompletedProcess([], 0, stdout=name, stderr=b"")
+        result = live_pair.gaming_backend("intel")
+        self.assertEqual(result["MESA_D3D12_DEFAULT_ADAPTER_NAME"], "intel")
+        self.assertNotIn("MESHTOR_HOST_DISPLAY", result)
+        self.assertNotIn("MESA_D3D12_DEFAULT_ADAPTER_NAME", os.environ)
+        self.assertEqual(os.environ["MESHTOR_HOST_DISPLAY"], "host")
+        self.assertEqual(result["GALLIUM_DRIVER"], "d3d12")
+        with self.assertRaisesRegex(RuntimeError, "could not be verified"):
+            live_pair.gaming_backend("amd")
+        run.return_value.stdout = b"D3D12 (Different adapter)"
+        with self.assertRaisesRegex(RuntimeError, "EGL"):
+            live_pair.gaming_backend("intel")
+        for invalid in (b"llvmpipe (Intel)", b"notintel", b""):
+            renderer.return_value = prefix + invalid + b"\nother: Intel"
+            with self.assertRaisesRegex(RuntimeError, "could not be verified"):
+                live_pair.gaming_backend("intel")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux render node paths")
+    def test_prime_selection_uses_actual_render_node(self):
+        with tempfile.TemporaryDirectory() as temp:
+            drm = Path(temp)
+            for n, address, vendor in ((128, "0000:01:00.0", "0x1002"),
+                                       (129, "0001:0a:00.1", "0x10de"),
+                                       (130, "bad", "0x8086")):
+                device = drm / address
+                device.mkdir()
+                (device / "vendor").write_text(vendor+"\n")
+                node = drm / ("renderD"+str(n))
+                node.mkdir()
+                (node / "device").symlink_to(device)
+            self.assertEqual(live_pair.prime_device("nvidia", drm), "pci-0001_0a_00_1")
+            self.assertEqual(live_pair.prime_device("amd", drm), "pci-0000_01_00_0")
+            self.assertIsNone(live_pair.prime_device("intel", drm))
+
+    @patch.dict(os.environ, {"DISPLAY": ":99"}, clear=True)
+    @patch("live_pair.os.access", return_value=False)
+    @patch("live_pair.prime_device", return_value="pci-0001_0a_00_1")
+    @patch("live_pair.renderer", return_value=b"direct rendering: Yes\nAccelerated: yes\n"
+                                             b"OpenGL renderer string: AMD Graphics")
+    def test_gaming_native_prime_is_child_only_and_respects_override(self, renderer, device, access):
+        self.assertEqual(live_pair.gaming_backend("amd")["DRI_PRIME"], "pci-0001_0a_00_1")
+        self.assertNotIn("DRI_PRIME", os.environ)
+        os.environ["DRI_PRIME"] = "1"
+        self.assertEqual(live_pair.gaming_backend("amd")["DRI_PRIME"], "1")
+        device.assert_called_once_with("amd")
+
+    @patch("live_pair.subprocess.run")
+    def test_probe_requires_advertised_fence_support(self, run):
+        for status, output, expected in (
+                (0, b"  early-fences=<bool> - on/off", True),
+                (0, b"  other-early-fences=<bool>", False),
+                (0, b"  edid=<bool>", False),
+                (1, b"  early-fences=<bool>", False)):
+            run.return_value = subprocess.CompletedProcess([], status, stdout=output, stderr=b"")
+            self.assertEqual(live_pair.supports_early_fences({}), expected)
+        run.side_effect = subprocess.TimeoutExpired("qemu", 3)
+        self.assertFalse(live_pair.supports_early_fences({}))
+
+    def test_base_page_command_never_interprets_media_path(self):
+        unusual = "/tmp/audio 1,a 'quoted' sample.iso"
+        cmd = live_pair.command(unusual, 1, single=True)
+        self.assertIs(live_pair.qemu_pages(cmd, False), cmd)
+        wrapped = live_pair.qemu_pages(cmd, True)
+        self.assertEqual(wrapped[-len(cmd):], cmd)
+        self.assertNotIn("quoted", wrapped[3])
+        self.assertEqual(wrapped[0], sys.executable)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux process page settings")
+    def test_base_pages_are_child_only_and_survive_exec(self):
+        query = "from ctypes import CDLL; print(CDLL(None).prctl(42,0,0,0,0))"
+        cmd = [sys.executable, "-IB", "-c", query]
+        before = subprocess.check_output(cmd)
+        self.assertEqual(subprocess.check_output(live_pair.qemu_pages(cmd, True)).strip(), b"1")
+        self.assertEqual(subprocess.check_output(cmd), before)
+
+    def test_gaming_starts_one_guest_and_preserves_explicit_memory(self):
+        with tempfile.TemporaryDirectory() as work:
+            iso = Path(work, "sample.iso")
+            iso.write_bytes(b"launcher fixture")
+            for options, expected, fences, vendor in (
+                    ([], "4096", True, None),
+                    (["--memory-mib", "1024", "--gpu-vendor", "AMD"], "1024", False, "amd")):
+                with (patch.object(sys, "argv", ["live_pair", str(iso), "--gaming", "--no-audio", *options]),
+                      patch.dict(os.environ, {"DISPLAY": ":77"}),
+                      patch("live_pair.os.geteuid", return_value=1000, create=True),
+                      patch("live_pair.os.access", return_value=True),
+                      patch("live_pair.os.cpu_count", return_value=12),
+                      patch("live_pair.shutil.which", return_value="/bin/program"),
+                      patch("live_pair.gaming_backend", return_value={"DISPLAY": ":77"}) as backend,
+                      patch("live_pair.supports_early_fences", return_value=fences),
+                      patch("live_pair.fit_display", side_effect=lambda env, path: (env, True)),
+                      patch("live_pair.subprocess.Popen") as launch,
+                      patch("live_pair.arrange"),
+                      patch("live_pair.spread_workers") as spread,
+                      patch("live_pair.sys.stdout")):
+                    launch.return_value.args = ["-smp", "4"]
+                    live_pair.main()
+                    backend.assert_called_once_with(vendor)
+                    launch.assert_called_once()
+                    argv = launch.call_args.args[0]
+                    self.assertEqual(argv[argv.index("-m")+1], expected)
+                    self.assertEqual("virtio-vga-gl,early-fences=on" in argv, fences)
+                    self.assertEqual(launch.call_args.kwargs["env"].get("MESHTOR_SCANOUT_HZ"),
+                                     "120" if fences else None)
+                    spread.assert_called_once_with(launch.return_value, 4)
+                    launch.return_value.wait.assert_called_once()
+
+    def test_gaming_vendor_never_silently_ignored(self):
+        with (patch.object(sys, "argv", ["live_pair", "image.iso", "--gpu-vendor", "AMD"]),
+              patch("live_pair.subprocess.Popen") as launch, patch("live_pair.sys.stderr")):
+            with self.assertRaises(SystemExit) as stop:
+                live_pair.main()
+            self.assertEqual(stop.exception.code, 2)
+            launch.assert_not_called()
+
     @patch("live_pair.subprocess.run")
     def test_wsl_egl_requires_exact_hardware_match(self, run):
         env = {"GALLIUM_DRIVER": "d3d12", "DISPLAY": ":0"}
