@@ -19,6 +19,10 @@ SPAN = WINDOW * CHUNK
 # Leave space for text, acknowledgements and heartbeats in the 24-entry
 # writer queue and the room's 128-frame / 5 s receive allowance.
 INTERVAL = .22
+# Negotiated readers can replenish a four-window pipeline only as data
+# arrives. Never use transfer progress to change the underlying link mode.
+FLOW_INTERVAL = .060
+MAX_AHEAD = 4
 RETRY = 15
 ALL = "*"
 
@@ -80,6 +84,7 @@ class Shelf:
         self.offers = {}
         self.pending = None
         self.rate = {}
+        self.streams = {}
 
     def publish(self, path, audience):
         steps = self.publish_steps(path, audience)
@@ -127,6 +132,8 @@ class Shelf:
                 raise ValueError("Unshare a file first. The maximum is 12.")
             fid = secrets.token_hex(12)
             offer = dict(t="offer", id=fid, name=path.name, size=size, sha=digest.hexdigest())
+            if self.schedule:
+                offer["flow"] = 1
             self.local[fid] = (audience, data, offer)
             if isinstance(data, FileSource):
                 f = None  # The offer now owns the descriptor.
@@ -140,6 +147,9 @@ class Shelf:
         audience, data, _ = self.local.pop(fid)
         if isinstance(data, FileSource):
             data.file.close()
+        for peer, stream in list(self.streams.items()):
+            if stream["id"] == fid:
+                del self.streams[peer]
         self.send(audience, dict(t="remove", id=fid))
 
     def sync(self, new, online):
@@ -153,6 +163,7 @@ class Shelf:
         for peer in list(self.rate):
             if peer not in online:
                 self.rate.pop(peer)
+                self.streams.pop(peer, None)
         p = self.pending
         if p and not p["paused"] and p["key"] not in self.offers:
             p["paused"] = True
@@ -175,7 +186,8 @@ class Shelf:
         now = time.monotonic()
         self.pending = dict(key=key, path=Path(destination), buf=bytearray(), output=output,
                             meta=meta, updated=now, started=now, digest=hashlib.sha256(),
-                            received=0, asked=0, paused=False, epoch=0, waiting=False, ahead=1)
+                            received=0, asked=0, paused=False, epoch=0, waiting=False, ahead=1,
+                            proof="", last_get=None)
         self._more()
 
     def _more(self):
@@ -184,7 +196,9 @@ class Shelf:
                 or p["asked"] - p["received"] > (p["ahead"] - 1) * SPAN):
             return
         now = time.monotonic()
-        wait = p.get("next_get", 0) - now
+        flow = self.schedule and p["meta"]["flow"]
+        interval = FLOW_INTERVAL if flow and p["proof"] else INTERVAL
+        wait = p["last_get"] + interval - now if p["last_get"] is not None else 0
         if self.schedule and wait > 0:
             epoch = p["epoch"]
             p["waiting"] = True
@@ -195,18 +209,25 @@ class Shelf:
             self.schedule(int(wait * 1000) + 1, resume)
             return
         peer, fid = p["key"]
-        p["next_get"] = now + INTERVAL
+        p["last_get"] = now
         p["retried"] = now
         offset = p["asked"]
         p["asked"] += SPAN
-        if self.send(peer, dict(t="get", id=fid, offset=offset)) is False:
+        request = dict(t="get", id=fid, offset=offset)
+        if flow:
+            request["flow"] = p["proof"]
+        if self.send(peer, request) is False:
             p["asked"] = offset
+        elif flow and p["ahead"] > 1:
+            # Fill available slots even if the next block takes a full RTT.
+            self._more()
 
     def _resume(self, p):
         p["epoch"] += 1
         p["waiting"] = p["paused"] = False
         p["asked"] = p["received"] // SPAN * SPAN
         p["ahead"] = 1
+        p["proof"] = ""
         self._more()
 
     def cancel(self, reason):
@@ -228,6 +249,34 @@ class Shelf:
         elif not p["paused"] and now - max(p["updated"], p["retried"]) > RETRY:
             self._resume(p)
 
+    def _admit(self, peer, fid, start, proof, now):
+        # Ordinary and repeated requests keep the original token bucket.
+        # A fresh receipt from this peer's own earlier window only authorizes
+        # consecutive offsets of that offer. Retain at most four receipts.
+        flow = self.schedule and isinstance(proof, str) and (not proof or valid_id(proof))
+        stream = self.streams.get(peer)
+        continuing = (flow and proof and stream and stream["id"] == fid
+                      and stream["next"] == start and proof in stream["receipts"]
+                      and now < stream["expires"])
+        if continuing:
+            due = max(now - (MAX_AHEAD - 1) * FLOW_INTERVAL, stream["due"])
+            if due > now:
+                return False
+            stream["due"] = due + FLOW_INTERVAL * .9
+        else:
+            due = max(now - 2 * INTERVAL, self.rate.get(peer, now - 2 * INTERVAL))
+            if due > now:
+                return False
+            self.rate[peer] = due + INTERVAL
+            if not flow:
+                return None
+            stream = self.streams[peer] = dict(id=fid, receipts=[], due=now - (MAX_AHEAD - 1) * FLOW_INTERVAL)
+        ticket = secrets.token_hex(12)
+        stream["receipts"] = stream["receipts"][-(MAX_AHEAD - 1):] + [ticket]
+        stream["next"] = start + SPAN
+        stream["expires"] = now + 45
+        return ticket
+
     def receive(self, peer, event):
         kind, fid = event.get("t"), event.get("id")
         if not valid_id(fid):
@@ -239,10 +288,12 @@ class Shelf:
                     or not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest)):
                 return
             if key not in self.offers and sum(k[0] == peer for k in self.offers) < 12:
-                self.offers[key] = dict(name=name, size=size, sha=digest)
+                self.offers[key] = dict(name=name, size=size, sha=digest,
+                                        flow=type(event.get("flow")) is int and event["flow"] == 1)
                 p = self.pending
                 if p and p["paused"] and p["key"] == key:
-                    if self.offers[key] == p["meta"]:
+                    if all(self.offers[key][k] == p["meta"][k] for k in ("name", "size", "sha")):
+                        p["meta"]["flow"] = self.offers[key]["flow"]
                         self._resume(p)
                         self.notify("File available again. Resuming download.")
                     else:
@@ -260,11 +311,9 @@ class Shelf:
                     or not 0 <= start < offer["size"] or start % SPAN):
                 return
             # Bound work even if another member requests the same bytes repeatedly.
-            now = time.monotonic()
-            due = max(now - 2 * INTERVAL, self.rate.get(peer, now - 2 * INTERVAL))
-            if due > now:
+            ticket = self._admit(peer, fid, start, event.get("flow"), time.monotonic())
+            if ticket is False:
                 return
-            self.rate[peer] = due + INTERVAL
             try:
                 block = data.window(start) if isinstance(data, FileSource) else data[start:start + SPAN]
             except (OSError, ValueError):
@@ -272,15 +321,29 @@ class Shelf:
                 self.notify("Sharing stopped. The selected file changed or is unavailable.")
                 return
             for i in range(0, len(block), CHUNK):
-                if self.send(peer, dict(t="data", id=fid, offset=start + i,
-                             body=encode_block(block[i:i + CHUNK]))) is False:
+                reply = dict(t="data", id=fid, offset=start + i)
+                if not i and ticket:
+                    reply["ticket"] = ticket
+                reply["body"] = encode_block(block[i:i + CHUNK])
+                if self.send(peer, reply) is False:
                     break
         elif kind == "data" and self.pending and key == self.pending["key"]:
             p = self.pending
             offset, body = event.get("offset"), event.get("body")
-            if (p["paused"] or type(offset) is not int or offset != p["received"]
-                    or offset >= p["asked"] or not isinstance(body, str)
-                    or len(body) > CHUNK * 4 // 3):
+            if (p["paused"] or type(offset) is not int or offset < p["received"]
+                    or offset >= min(p["asked"], p["meta"]["size"]) or offset % CHUNK
+                    or not isinstance(body, str) or len(body) > CHUNK * 4 // 3):
+                return
+            if offset != p["received"]:
+                # This is one ordered link. A later requested block proves a gap.
+                # Restart the affected window once; never accept out-of-order data
+                # or let duplicates keep the stall timer alive.
+                now = time.monotonic()
+                if (p["proof"] and p.get("gap") != p["received"]
+                        and now >= p.get("gap_after", 0)):
+                    p["gap"] = p["received"]
+                    p["gap_after"] = now + 2
+                    self._resume(p)
                 return
             try:
                 block = decode_block(body, min(CHUNK, p["meta"]["size"] - offset))
@@ -290,7 +353,15 @@ class Shelf:
             # Prefetch only when blocks are arriving quickly. Slow links keep
             # a single window. This changes file requests, never link timing.
             if self.schedule:
-                p["ahead"] = 3 if now - p["updated"] < 1.5 else 1
+                if offset % SPAN == 0 and p["meta"]["flow"] and valid_id(event.get("ticket")):
+                    p["proof"] = event["ticket"]
+                # Resuming mid-window skips its duplicate first block and
+                # therefore its ticket. Wait for the next valid receipt before
+                # pipelining, or competing restart requests replace each other.
+                depth = 3
+                if p["meta"]["flow"]:
+                    depth = MAX_AHEAD if p["proof"] else 1
+                p["ahead"] = depth if now - p["updated"] < 1.5 else 1
             p["updated"] = now
             p["received"] += len(block)
             p["digest"].update(block)

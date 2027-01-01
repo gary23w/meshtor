@@ -6,6 +6,14 @@ See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer test
 
 ## What we tested
 
+### Peer speed checks for the next build
+
+Use a Linux build with the matching desktop files. These opt-in tests create fresh temporary profiles. The live tests use Tor and a random test label or private invitation. They do not join the official Global discovery group.
+
+- `python3 tests/global_join.py --live-tor out/bin/live` starts three clients in sequence. It waits 15 seconds after the first client is ready, matching the original three-peer exercise. Compare the first usable neighbor, the final client’s first neighbor and the time from the last Tor startup until all clients have two relay connections. The wall clock also includes three Tor startups.
+- `python3 tests/peer_modes.py --live-tor out/bin/live --compare` sends the same random 1 MiB file four times on one private connection. The order is earlier schedule, new schedule, new schedule, earlier schedule. The earlier schedule omits the optional offer field. Both paths keep link v6. A separate random 4 MiB file exercises the receive limit. Timings start at the request and end after a verified save. Use `--offline` instead of `--live-tor` for a loopback check.
+- `python3 tests/tfc_pair.py out/bin/live out/bin/meshtor` observes encrypted record counts on loopback, including Standard idle, one-sided and two-sided cover, and mutual consent for faster cover. Tor maintenance and operating system traffic are outside that measurement.
+
 ### Release 0.7.2 checks
 
 We used the verified 0.7.1 Debian base, kernel, installer and boot loaders. We updated the GRUB menu, rebuilt the three Rust programs and Storm, installed the signed Agent Garrett 1.1.80 package and regenerated all three desktop profiles. The ISO is unsigned. [Verify the download](installation.md#verify-the-download).

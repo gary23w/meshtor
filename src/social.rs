@@ -16,6 +16,68 @@ pub(super) const RELAY_BURST: usize = 64;
 pub(super) const RELAY_PREFIX: &[u8] = b"[\"global1\",\"mesh2\",";
 const CHAT_RESERVE: usize = 8;
 
+// Private Shelf requests have a canonical, compact JSON header. Track only
+// successfully queued, direct requests from this desktop. A peer cannot grant
+// itself credit by sending offers, downloads, or requests in the other direction.
+const SHELF_BLOCK: usize = 24 * 1024;
+const SHELF_WINDOW: usize = 4;
+const IN_FLIGHT: usize = 4 * SHELF_WINDOW;
+pub(super) const REQUESTED_BURST: usize = 96 * SHELF_WINDOW; // per five seconds
+
+#[derive(Default)]
+pub(super) struct RequestedBlocks(std::collections::VecDeque<(String, std::time::Instant)>);
+
+impl RequestedBlocks {
+    fn grant(&mut self, line: &str, now: std::time::Instant) {
+        let Some((id, tail)) = line.strip_prefix(r#"{"t":"get","id":""#)
+            .and_then(|s| s.split_once(r#"","offset":"#)) else { return };
+        let Some((start, proof)) = tail.split_once(r#","flow":""#) else { return };
+        let Some(proof) = proof.strip_suffix(r#""}"#) else { return };
+        let hex = |s: &str| s.len() == 24 && s.bytes().all(|b| b.is_ascii_hexdigit());
+        let Ok(start) = start.parse::<usize>() else { return };
+        if !hex(id) || (!proof.is_empty() && !hex(proof))
+            || start >= 1024 * 1024 * 1024 || start % (SHELF_BLOCK * SHELF_WINDOW) != 0 {
+            return;
+        }
+        for i in 0..SHELF_WINDOW {
+            let offset = start + i * SHELF_BLOCK;
+            let prefix = format!(r#"{{"t":"data","id":"{id}","offset":{offset},""#);
+            self.0.retain(|(key, _)| *key != prefix);
+            if self.0.len() == IN_FLIGHT {
+                self.0.pop_front();
+            }
+            self.0.push_back((prefix, now));
+        }
+    }
+
+    pub(super) fn consume(&mut self, packed: &[u8], now: std::time::Instant) -> bool {
+        if packed.len() > SHELF_BLOCK + 259 {
+            return false;
+        }
+        self.0.retain(|(_, sent)| now.duration_since(*sent) < Duration::from_secs(45));
+        let Some(i) = self.0.iter().position(|(key, _)| packed.starts_with(key.as_bytes()))
+            else { return false };
+        let rest = &packed[self.0[i].0.len()..];
+        let Some(end) = rest.iter().position(|b| *b == 0) else { return false };
+        if !(1..=SHELF_BLOCK).contains(&(rest.len() - end - 1)) {
+            return false;
+        }
+        let mut field = &rest[..end];
+        if let Some(ticket) = field.strip_prefix(b"ticket\":\"") {
+            if ticket.len() < 24 || !ticket[..24].iter().all(u8::is_ascii_hexdigit) {
+                return false;
+            }
+            let Some(next) = ticket[24..].strip_prefix(b"\",\"") else { return false };
+            field = next;
+        }
+        if field != b"body\":\"" && field != b"body\":\"~" {
+            return false;
+        }
+        self.0.remove(i);
+        true
+    }
+}
+
 pub(super) fn bulletin_line(line: &str) -> bool {
     line.len() <= BULK_LINE
         && (!line.as_bytes().starts_with(RELAY_PREFIX) || line.len() <= 2048)
@@ -243,7 +305,8 @@ pub(super) fn deliver(n: &Network, to: &str, body: &str, ads: bool) -> (usize, u
             continue;
         }
         eligible += 1;
-        if bulletin && p.tx.capacity() <= CHAT_RESERVE {
+        let file = n.private && body.starts_with(r#"{"t":"data","#);
+        if (bulletin || file) && p.tx.capacity() <= CHAT_RESERVE {
             continue; // Leave room for chat, directory traffic and control messages.
         }
         if p.tx
@@ -259,6 +322,9 @@ pub(super) fn deliver(n: &Network, to: &str, body: &str, ads: bool) -> (usize, u
             ))
             .is_ok()
         {
+            if n.private && !ads && to != "*" && body.starts_with(r#"{"t":"get","#) {
+                p.requested.lock().unwrap().grant(body, std::time::Instant::now());
+            }
             sent += 1;
         }
     }
@@ -328,6 +394,8 @@ pub(super) async fn desktop(
         n.inbox.subscribe()
     };
     let mut tick = tokio::time::interval(Duration::from_millis(900));
+    let mut membership = n.changes.subscribe();
+    let mut capabilities = n.capabilities.subscribe();
     let mut last = None;
     let mut line = Vec::new();
     let mut chunk = [0; 8192];
@@ -338,7 +406,15 @@ pub(super) async fn desktop(
     .await??;
     loop {
         let response = tokio::select! {
-            _=tick.tick()=>{
+            _=async {
+                // Wake only the local desktop for a new link or a capability
+                // change. Keep the slower periodic refresh for quality/cost.
+                tokio::select! {
+                    _ = tick.tick() => (),
+                    _ = membership.changed() => (),
+                    _ = capabilities.changed() => (),
+                }
+            }=>{
                 let out=peer_line(&n,ads);
                 if last.as_ref()==Some(&out){continue}
                 last=Some(out.clone());
@@ -475,6 +551,7 @@ pub(super) async fn room(c: Client, mut sock: UnixStream) -> Result<()> {
         onion,
         peers: Mutex::new(HashMap::new()),
         changes: tokio::sync::watch::channel(0).0,
+        capabilities: tokio::sync::watch::channel(()).0,
         directory: broadcast::channel(1).0,
         inbox: broadcast::channel(64).0,
         private: true,
@@ -510,6 +587,102 @@ pub(super) async fn room(c: Client, mut sock: UnixStream) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn download_credit_is_local_bounded_and_one_use() {
+        let mut node = local::network(Identity::generate());
+        let n = Arc::get_mut(&mut node).unwrap();
+        n.private = true;
+        let a = [1; 16];
+        let b = [2; 16];
+        let (tx, mut rx) = mpsc::channel(1);
+        let (tx_b, _rx_b) = mpsc::channel(1);
+        n.peers.lock().unwrap().insert(a, Peer::new(String::new(), tx, true));
+        n.peers.lock().unwrap().insert(b, Peer::new(String::new(), tx_b, true));
+        let get = r#"{"t":"get","id":"ab1234567890ab1234567890","offset":0,"flow":""}"#;
+        let data = |i| {
+            let payload = data_encoding::BASE64.encode(&vec![17; SHELF_BLOCK]);
+            let line = format!(r#"{{"t":"data","id":"ab1234567890ab1234567890","offset":{i},"body":"{payload}"}}"#);
+            pack_private(&line).unwrap()
+        };
+        assert_eq!(deliver(n, &addr(&a), get, false), (1, 1));
+        assert_eq!(deliver(n, &addr(&a), &get.replace(":0,", ":98304,"), false), (0, 1));
+        assert_eq!(rx.try_recv().unwrap(), (true, get.to_owned()));
+        let peers = n.peers.lock().unwrap();
+        let now = std::time::Instant::now();
+        let mut credits = peers[&a].requested.lock().unwrap();
+        assert_eq!(credits.0.len(), SHELF_WINDOW);
+        assert!(peers[&b].requested.lock().unwrap().0.is_empty());
+        assert!(!credits.consume(&data(98304)[2..], now));
+        let mut wrong = data(0);
+        wrong[25] = b'z';
+        assert!(!credits.consume(&wrong[2..], now));
+        assert!(!credits.consume(&data(1)[2..], now));
+        assert!(credits.consume(&data(0)[2..], now));
+        assert!(!credits.consume(&data(0)[2..], now));
+        let with_ticket = |suffix: &str| {
+            let header = format!(r#"{{"t":"data","id":"ab1234567890ab1234567890","offset":24576,"ticket":"ab1234567890ab1234567890",{suffix}"body":"~"#);
+            let mut body = header.into_bytes();
+            body.extend_from_slice(&[0, 91]);
+            body
+        };
+        assert!(!credits.consume(&with_ticket(r#""t":"text","#), now));
+        assert!(credits.consume(&with_ticket(""), now));
+        let later = now + Duration::from_secs(45);
+        assert!(!credits.consume(&data(2 * SHELF_BLOCK)[2..], later));
+        assert!(credits.0.is_empty());
+        for invalid in [
+            get.replace(":0,", ":1,"),
+            get.replace("get", "data"),
+            get.replace("ab12", "xx12"),
+            get.replace("flow", "other"),
+            get.replace(":0,", ":18446744073709551615,"),
+        ] {
+            credits.grant(&invalid, later);
+        }
+        assert!(credits.0.is_empty());
+        for k in 0..128 {
+            let offset = k * SHELF_WINDOW * SHELF_BLOCK;
+            let line = get.replace(":0,", &format!(":{offset},"));
+            credits.grant(&line, later);
+            credits.grant(&line, later);
+            assert!(credits.0.len() <= IN_FLIGHT);
+        }
+        assert_eq!(credits.0.len(), IN_FLIGHT);
+        assert!(!credits.consume(&data(0)[2..], later));
+    }
+
+    #[tokio::test]
+    async fn local_desktop_sees_readiness_without_waiting_for_a_poll() {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let mut node = local::network(Identity::generate());
+        Arc::get_mut(&mut node).unwrap().private = false;
+        let (client, service) = UnixStream::pair().unwrap();
+        let job = tokio::spawn(desktop(node.clone(), service, "", true));
+        let mut lines = BufReader::new(client).lines();
+        async fn next(lines: &mut tokio::io::Lines<BufReader<UnixStream>>) -> String {
+            timeout(Duration::from_millis(500), lines.next_line()).await.unwrap().unwrap().unwrap()
+        }
+        assert!(next(&mut lines).await.starts_with("READY"));
+        assert_eq!(next(&mut lines).await, "PEERS\t");
+        let id = [3; 16];
+        let (tx, _rx) = mpsc::channel(24);
+        node.peers.lock().unwrap().insert(id, Peer::new(String::new(), tx, true));
+        node.changes.send_replace(1);
+        let row = next(&mut lines).await;
+        assert!(row.starts_with(&format!("PEERS\t{}:0", addr(&id))));
+        {
+            let mut peers = node.peers.lock().unwrap();
+            let peer = peers.get_mut(&id).unwrap();
+            peer.relay = true;
+            peer.bulletins = true;
+        }
+        node.capabilities.send_replace(());
+        let row = next(&mut lines).await;
+        assert!(row.starts_with(&format!("PEERS\t{}:2", addr(&id))));
+        drop(lines);
+        job.await.unwrap().unwrap();
+    }
+
     #[test]
     fn host_retry_respects_cooldown_and_backs_off() {
         for jitter in [0, 1, u32::MAX] {
