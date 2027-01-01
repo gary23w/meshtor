@@ -139,6 +139,10 @@ class Hub:
     def web(self):
         return not self.tfc and not self.offline and self.record.get("web", self.active == "global")
 
+    def public_pages(self):
+        # Global board data uses paced peers, never the external browser gateway.
+        return self.active == self.mode == "global" and (self.tfc or self.web())
+
     def routes(self):
         doc = self.effective_doc()
         mode = "global" if self.mode == self.active == "global" else "web"
@@ -223,7 +227,7 @@ class Hub:
             self.public = Stream(self.control, "FIND")
         old = self.public.peers
         previous = self.public.relays
-        enabled = self.active == "global" and self.web()
+        enabled = self.public_pages()
         for peer, direct, payload in self.public.lines():
             if direct == "2":
                 with suppress(*BAD_DATA):
@@ -454,7 +458,7 @@ class Hub:
                         peers=len(self.room.peers) if self.room else 0,
                         globalPeers=len(self.public.peers) if self.public else 0,
                         records=directory["records"], directory=directory["directory"], edition=self.edition.status(),
-                        board=self.board.status() if self.active == self.mode == "global" and self.web() else None,
+                        board=self.board.status() if self.public_pages() else None,
                         collection=self.collection.status())
 
     def persist(self, key, record):
@@ -497,8 +501,8 @@ class Hub:
                 self.next_share = now + 75
                 return {}
             if isinstance(action, str) and action.startswith("global-"):
-                require(key == self.mode == "global" and self.web() and self.public and self.public.ready,
-                        "Wait for Global or enable web access.")
+                require(self.public_pages() and self.public and self.public.ready,
+                        "Wait for TFC Global." if self.tfc else "Wait for Global or enable web access.")
                 result = self.board.change_public(data)
                 if action not in ("global-read", "global-image", "global-images", "global-saved"):
                     self.wake.set()

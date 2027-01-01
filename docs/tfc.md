@@ -56,7 +56,7 @@ The destination checks the entire packet before writing plaintext. Nothing opens
 
 ### Carry a packet by email
 
-Use **ordinary** Mail on a networked computer with web access. **Compose → Packet** inserts a single 64 KiB packet in an empty draft. The largest plaintext that fits is 65,484 bytes. Choose a neutral subject, check the recipient and press **Send**. In the receiving mailbox choose **Save packet** and transfer the file to the destination. **Save packet** checks the outer format only. Mail never asks for the offline key. Providers can see addresses, subject, timing and the encoded packet. A provider may change or truncate the body. Verification then fails on the destination.
+Use **ordinary** Mail on a networked computer with web access. **Compose → Packet** inserts a single 64 KiB packet in an empty draft. The composer shows a summary. Choose **Remove packet** to return to editing text. The largest plaintext that fits is 65,484 bytes. Choose a neutral subject, check the recipient and press **Send**. In the receiving mailbox choose **Save packet** and transfer the file to the destination. **Save packet** checks the outer format only. Mail never asks for the offline key. Providers can see addresses, subject, timing and the encoded packet. A provider may change or truncate the body. Verification then fails on the destination.
 
 ### Storage and trust limits
 
@@ -69,3 +69,5 @@ Offline boot disables NetworkManager and MeshTor network services, and drops non
 ## Local verification
 
 Run `python3 -m unittest tests.test_tfc tests.test_mail tests.test_internets`. After building, run `python3 tests/tfc_pair.py out/bin/live out/bin/meshtor`. Supply `--legacy /path/to/previous/live` to check ordinary interoperability in both host roles. The pair test uses isolated loopback services and synthetic data. It does not contact Tor or send mail.
+
+Run `python3 tests/live_internets.py --tfc-offline out/bin/live` for a two-peer check of private pages and local DNS. The `--tfc-tor` variant uses Tor, temporary identities and a separate discovery label to test both Global and private traffic. It can take several minutes. Neither test joins the production Global pool.

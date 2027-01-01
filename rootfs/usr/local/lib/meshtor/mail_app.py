@@ -517,8 +517,19 @@ class Mail:
         account = self.active
         self.run("Opening message…", lambda: account.read(message), show)
 
+    packet_note = ("MeshTor packet  ·  64 KiB\n\n"
+                   "Mail will send the sealed file as encoded text. Verify it on the offline destination.\n\n"
+                   "Your provider can read the addresses and subject. Use a neutral subject line.")
+
     def packet_file(self, packet=None):
         saving = packet is not None
+        if not saving and self.packet_draft is not None:
+            self.packet_draft = None
+            self.body.get_buffer().set_text("")
+            self.body.set_editable(True)
+            self.packet_button.set_label("Packet…")
+            self.tell("Packet removed. The file is unchanged.")
+            return
         if not saving and self.body.get_buffer().get_char_count():
             self.tell("Use an empty draft for a sealed packet. Your text was kept.", True)
             return
@@ -539,7 +550,9 @@ class Mail:
                 self.tell("Saved without opening. Verify on the offline destination.")
             else:
                 self.packet_draft = sealed_mail.load(path)
-                self.body.get_buffer().set_text(self.packet_draft)
+                self.body.get_buffer().set_text(self.packet_note)
+                self.body.set_editable(False)
+                self.packet_button.set_label("Remove packet")
                 self.tell("Packet inserted. The provider can see addresses, subject and timing.")
         except ValueError as error:
             self.tell(str(error), True)
@@ -557,7 +570,7 @@ class Mail:
         self.reset("compose")
         self.packet_draft = None
         add(self.bar, label("New message" if not message else "Reply"), True)
-        add(self.bar, button("Packet…", self.packet_file))
+        self.packet_button = add(self.bar, button("Packet…", self.packet_file))
         add(self.bar, button("Discard", lambda: self.inbox(self.sent)))
         add(self.bar, button("Send", self.send, "primary", "mail-send-symbolic"))
         editor = add(self.area, box(margin=18), True)
@@ -582,6 +595,9 @@ class Mail:
                 self.tell("Stationery is local. Insert code adds only the print code to the message.")
 
             def include():
+                if self.packet_draft is not None:
+                    self.tell("Remove the packet before adding stationery.", True)
+                    return
                 if self.paper:
                     self.body.get_buffer().insert_at_cursor(self.paper)
                     self.body.grab_focus()
@@ -608,9 +624,11 @@ class Mail:
     def send(self):
         contents = self.body.get_buffer()
         body = contents.get_text(*contents.get_bounds(), False)
-        if self.packet_draft is not None and body != self.packet_draft:
-            self.tell("The packet was edited. Insert it again in an empty draft.", True)
-            return
+        if self.packet_draft is not None:
+            if body != self.packet_note:
+                self.tell("The packet draft was edited. Remove the packet and insert it again.", True)
+                return
+            body = self.packet_draft
         values = self.to.get_text(), self.subject.get_text(), body
         account = self.active
         try:

@@ -26,7 +26,7 @@ def dns(port, name):
         return r[3] & 15, r[7]
 
 
-def trial(exe, offline, work, resources):
+def trial(exe, offline, work, resources, *, tfc=False):
     lab = secrets.token_hex(16)
     port = 30000 + secrets.randbelow(10000)
     hubs = []
@@ -40,6 +40,8 @@ def trial(exe, offline, work, resources):
                    MT_LAN_PORT=str(port + 20))
         if offline:
             env["MT_OFFLINE"] = "1"
+        if tfc:
+            env["MT_TFC"] = "1"
         p = subprocess.Popen([exe], env=env, cwd=home, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         @resources.callback
@@ -55,11 +57,17 @@ def trial(exe, offline, work, resources):
         path = home / "control"
         wait_for(lambda: path.is_socket() or p.poll() is not None, 195, "transport timeout")
         assert p.poll() is None
-        hub = Hub("offline" if offline else "global", path)
+        hub = Hub("offline" if offline else "global", path, tfc=tfc)
         hubs.append(hub)
         resources.callback(hub.close)
         hub.tick()
         assert hub.state()["connected"]
+        if tfc:
+            assert hub.state()["tfc"] and not hub.browser_gate()["web"]
+            for local_port in (base + 1, base + 2):
+                with socket.socket() as sock:
+                    assert sock.connect_ex(("127.0.0.1", local_port)) != 0
+            assert dns(base, "example.com") == (5, 0)
         report(name + " ready")
         return hub
 
@@ -103,14 +111,14 @@ def trial(exe, offline, work, resources):
         raise AssertionError("accepted a wrong password")
     except Problem:
         assert b.active == "global"
-    if not offline:
+    if not offline and not tfc:
         # Hold an accepted SOCKS handshake open through the switch. The
         # previously allowed stream must not finish on the private Internet.
         proxy = resources.enter_context(socket.create_connection(("127.0.0.1", port+5), 3))
         proxy.sendall(b"\x05\x01\x00")
         assert proxy.recv(2, socket.MSG_WAITALL) == b"\x05\x00"
     change(b, "join", password=password, **args)
-    if not offline:
+    if not offline and not tfc:
         assert proxy.recv(1) == b""
         report("The switch closed the previous web session")
     assert dns(port+4, "example.com") == (5, 0)
@@ -118,7 +126,11 @@ def trial(exe, offline, work, resources):
     assert b.view["pages"]["pump.mesh"]["body"] == "idle"
     assert dns(port+4, "pump.mesh") == (0, 1)
     report("Password gate, signed owner page and private DNS passed")
-    change(b, "preferences", start="pump.mesh", alias="My lab", web=False)
+    change(b, "preferences", start="pump.mesh", alias="My lab", web=tfc)
+    if tfc:
+        assert not b.browser_gate()["web"]
+        assert dns(port + 4, "example.com") == (5, 0)
+        report("TFC kept public DNS and web closed through preferences and switching")
     change(a, "put", name="pump.mesh", label="Pump", body="running")
     until(lambda: b.view and b.view["pages"]["pump.mesh"]["body"] == "running", 45)
     assert b.state()["start"] == "pump.mesh"
@@ -130,6 +142,19 @@ def trial(exe, offline, work, resources):
     assert dns(port, "pump.mesh") == (3, 0)
     report("Updates, custom landing, departure and name removal passed")
     assert dns(port, "home.mesh") == (0, 1)
+    if tfc and not offline:
+        # Both peers are back on Global. The public board needs only FIND.
+        until(lambda: all(h.public and h.public.ready and h.public.capable for h in hubs), 120)
+        body = "Lab page over TFC peers"
+        change(a, "global-publish", title="Field notes", body=body, public=True)
+        key = a.state()["board"]["current"]["id"]
+        until(lambda: any(item["id"] == key for item in b.state()["board"]["items"]), 90)
+        change(b, "global-fetch", id=key)
+        until(lambda: b.state()["board"]["current"]["complete"], 60)
+        assert change(b, "global-read", id=key, offset=0)["text"] == body
+        assert not any(h.browser_gate()["web"] for h in hubs)
+        assert dns(port + 4, "example.com") == (5, 0)
+        report("Global page crossed the protected link with both web gateways closed")
     a.close()
     wait_for(lambda: dns(port, "home.mesh") == (3, 0), 5, "stale zone after portal disconnect")
     assert dns(port, "example.com") == (5, 0)
@@ -137,7 +162,9 @@ def trial(exe, offline, work, resources):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in ("--offline", "--live-tor") or not __debug__:
-        raise SystemExit("Use --offline or --live-tor followed by the path to live")
+    modes = ("--offline", "--live-tor", "--tfc-offline", "--tfc-tor")
+    if len(sys.argv) != 3 or sys.argv[1] not in modes or not __debug__:
+        raise SystemExit("Choose " + ", ".join(modes) + " followed by the path to live")
     with tempfile.TemporaryDirectory(dir="/dev/shm") as directory, contextlib.ExitStack() as stack:
-        trial(Path(sys.argv[2]).resolve(), sys.argv[1] == "--offline", Path(directory), stack)
+        trial(Path(sys.argv[2]).resolve(), sys.argv[1].endswith("offline"), Path(directory), stack,
+              tfc=sys.argv[1].startswith("--tfc-"))
