@@ -15,6 +15,10 @@ from durable import flush_file, sync_folder
 # Only the fixed package names below can enter a bundle transaction. APT still
 # authenticates the index and resolves dependencies on the user's machine.
 PACKS = {
+    "steam": ("Steam for Linux", "Debian installer and Mesa Vulkan. Account sign-in and online games may be blocked.",
+              ("steam-installer", "libglx-mesa0:i386", "libgl1-mesa-dri:i386",
+               "mesa-vulkan-drivers", "mesa-vulkan-drivers:i386",
+               "libproxychains4", "libproxychains4:i386")),
     "office": ("Documents", "LibreOffice Writer and Calc", ("libreoffice-writer", "libreoffice-calc")),
     "art": ("Art studio", "Draw vectors and edit images", ("inkscape", "gimp")),
     "player": ("Media player", "Play local music and video with Parole", ("parole",)),
@@ -178,9 +182,14 @@ class Indicator:
 def installed_packs():
     packages = sorted({pkg for _, _, group in PACKS.values() for pkg in group})
     try:
-        result = subprocess.run(["/usr/bin/dpkg-query", "-W", "-f=" + r"${Package} ${db:Status-Status}\n",
+        result = subprocess.run(["/usr/bin/dpkg-query", "-W", "-f=" + r"${Package} ${Architecture} ${db:Status-Status}\n",
                                  *packages], capture_output=True, text=True, timeout=4)
-        installed = {line.split()[0] for line in result.stdout.splitlines() if line.endswith(" installed")}
+        installed = set()
+        for line in result.stdout.splitlines():
+            fields = line.split()
+            if len(fields) == 3 and fields[2] == "installed":
+                name, arch, _ = fields
+                installed.add(name if arch in ("all", "amd64") else name + ":" + arch)
         return {key for key, (_, _, group) in PACKS.items() if installed.issuperset(group)}
     except (OSError, subprocess.SubprocessError):
         return set()

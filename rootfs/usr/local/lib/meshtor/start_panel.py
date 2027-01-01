@@ -4,6 +4,7 @@ from pathlib import Path
 import socket
 
 from layout import PANEL_HEIGHT
+from appearance import SCALES
 
 
 def endpoint():
@@ -45,12 +46,31 @@ def listen(glib, switch, logout=None):
     return server
 
 
-def geometry(width, height, *, top=False):
-    # Leave a gap above tint2's 38 pixel bar, even before it reserves space.
+def scale_for(width, height, choice=0):
+    # Use logical desktop space. A tall screen needs room for a narrow rail.
+    if choice:
+        # A large setting saved on another monitor must still leave
+        # enough room to reach Settings and undo it.
+        limit = min(choice, width * 100 // 540, height * 100 // 400)
+        return max((s for s in SCALES[1:] if s <= limit), default=100)
+    short = min(width, height)
+    for minimum, factor in ((3000, 300), (2000, 200), (1450, 150), (1250, 125)):
+        if short >= minimum:
+            return factor
+    return 100
+
+
+def bar_height(scale):
+    return round(PANEL_HEIGHT * scale / 100)
+
+
+def geometry(width, height, *, top=False, scale=None, compact=False, panel=None):
+    percent = scale or scale_for(width, height)
     gap = 8
-    w = min(836, max(1, width - gap * 2))
-    h = min(574, max(1, height - PANEL_HEIGHT - gap * 2))
-    return gap, PANEL_HEIGHT + gap if top else max(0, height - PANEL_HEIGHT - gap - h), w, h
+    bar = panel if panel is not None else bar_height(percent)
+    w = min(round((824 if compact else 1016) * percent / 100), max(1, width - gap * 2))
+    h = min(round((568 if compact else 738) * percent / 100), max(1, height - bar - gap * 2))
+    return gap, bar + gap if top else max(0, height - bar - gap - h), w, h
 
 
 class DoubleTap:

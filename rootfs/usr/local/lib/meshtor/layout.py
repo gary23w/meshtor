@@ -69,11 +69,11 @@ def panel(config, theme):
         "taskbar_mode": "single_desktop", "taskbar_name": "0", "taskbar_name_padding": "7 3", "taskbar_padding": "2 2 3",
         "taskbar_name_active_background_id": "3", "taskbar_name_active_font_color": theme.accent + " 100",
         "taskbar_name_font_color": theme.muted + " 100",
-        "taskbar_name_font": "DejaVu Sans Bold 9", "task_font": "DejaVu Sans 9",
+        "taskbar_name_font": "DejaVu Sans Bold 9", "task_font": theme.face + " 10",
         "task_centered": "0", "task_padding": "8 3 6", "task_thumbnail": "0", "clock_padding": "9 0",
         "task_font_color": theme.muted + " 100", "task_active_font_color": theme.text + " 100",
         "clock_font_color": theme.text + " 100", "tooltip_font_color": theme.text + " 100",
-        "time1_font": "DejaVu Sans Mono Bold 10", "time2_font": "DejaVu Sans 8",
+        "time1_font": "DejaVu Sans Mono Bold 10", "time2_font": theme.face + " 8",
         "time2_format": "%a %d %b", "clock_rclick_command": "/usr/local/bin/mesh-home --toggle",
     }
     if theme.variant == "garrett":

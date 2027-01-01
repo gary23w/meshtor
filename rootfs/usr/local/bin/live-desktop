@@ -36,7 +36,7 @@ backing = backing_display = None
 subprocess.run(["xset", "-dpms"])
 if Path("/etc/meshtor-installed").exists():
     subprocess.run(["xset", "s", "600"])
-    subprocess.Popen(["xss-lock", "--", "i3lock", "-n", "-c", appearance.THEMES[appearance.read()].bg[1:]])
+    subprocess.Popen(["xss-lock", "--", "i3lock", "-n", "-c", appearance.resolve(appearance.read()).bg[1:]])
 else:
     subprocess.run(["xset", "s", "off"])
 
@@ -48,10 +48,16 @@ if Path("/dev/virtio-ports/meshtor.clipboard").exists():
     subprocess.Popen(["/usr/bin/python3", "-I", "/usr/local/lib/meshtor/vm_clipboard.py"])
 
 
-def replace_file(target, source):
-    temporary = target.with_suffix(".next")
-    temporary.write_bytes(source.read_bytes())
-    temporary.replace(target)
+def monitor_scale():
+    # Home updates this on monitor changes, including a live display trial.
+    try:
+        with (runtime / "meshtor-scale").open("rb") as f:
+            value = int(f.read(4))
+        if value in appearance.SCALES[1:]:
+            return value
+    except (OSError, ValueError):
+        pass
+    return 100
 
 
 # Supervise the session independently of the launcher. Neither a theme switch
@@ -67,28 +73,32 @@ while True:
         backing = requested
     theme = appearance.read()
     custom = desktop_print.active()
-    changed = (theme, custom) != applied
+    settings = appearance.personal()
+    scale = monitor_scale()
+    shield = appearance.shield()
+    requested_style = theme, custom, settings, scale, shield
+    changed = requested_style != applied
     if changed:
-        palette = desktop_print.palette(theme, custom)
+        palette = desktop_print.palette(theme, custom, settings)
         profiles = None
-        if custom:
+        if custom or scale != 100 or palette != appearance.THEMES[theme]:
             try:
-                profiles = desktop_print.files(Path("/"), Path.home(), theme, custom, offline=offline)
+                profiles = desktop_print.files(Path("/"), Path.home(), theme, custom, offline=offline,
+                                               settings=settings, scale=scale)
             except (OSError, ValueError):
                 palette = appearance.THEMES[theme]
         appearance.publish_desk(runtime, palette)
         os.environ["GTK_THEME"] = (desktop_print.THEME if profiles else palette.system_name) + ":dark"
-        if profiles:
-            for target, raw in zip((config, panel_config), profiles):
-                temporary = target.with_suffix(".next")
-                temporary.write_bytes(raw)
-                temporary.replace(target)
-        else:
-            rc, bar = layout.profile(Path("/"), palette)
-            replace_file(config, rc)
-            replace_file(panel_config, bar)
-        wallpaper.apply(palette)
-        applied = theme, custom
+        if not profiles:
+            profiles = tuple(file.read_bytes() for file in layout.profile(Path("/"), palette))
+        profiles = desktop_print.fit_profiles(profiles, palette, scale, shield)
+        for target, raw in zip((config, panel_config), profiles):
+            temporary = target.with_suffix(".next")
+            temporary.write_bytes(raw)
+            temporary.replace(target)
+        if not applied or requested_style[:3] != applied[:3]:
+            wallpaper.apply(palette)
+        applied = requested_style
     if wm is None or wm.poll() is not None:
         wm = subprocess.Popen(["openbox", "--config-file", config])
     elif changed:

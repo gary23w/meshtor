@@ -131,7 +131,7 @@ class Look:
         import stacks
         selected = stacks.selection() if code is None else None
         data = read(selected) if selected else empty()
-        self.palette = appearance.THEMES[base or appearance.read()]
+        self.palette = appearance.resolve(base or appearance.read())
         self.face = FACES[1]
         self.spacing = self.size = 1
         self.scene = self.pin = ""

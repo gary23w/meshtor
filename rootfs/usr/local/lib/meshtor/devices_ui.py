@@ -314,6 +314,8 @@ class DevicePanel:
         actions.get_child_at(1, 0).set_sensitive(bool(modes.saved()))
         if active and not safe and modes.virtual_only(screens):
             pack(self.body, button("Custom VM resolution…", self.custom, "list-add-symbolic"))
+        from loom_ui import display_scale
+        display_scale(self)
         self.body.show_all()
 
     def custom(self):

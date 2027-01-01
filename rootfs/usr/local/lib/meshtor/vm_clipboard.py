@@ -33,7 +33,19 @@ def put(root, text):
     root.clipboard_append(text, type="UTF8_STRING")
 
 
+def exchange(root, request, blocked):
+    """Check before reading a selection or decoding any incoming text."""
+    if blocked:
+        return b"EMPTY\n"
+    if request == b"GET\n":
+        return encode(root.clipboard_get(type="UTF8_STRING"))
+    put(root, decode(request))
+    return b"OK\n"
+
+
 def guest():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import appearance
     import tkinter as tk
     root = tk.Tk()
     root.withdraw()
@@ -51,11 +63,7 @@ def guest():
             if b"\n" not in pending:
                 return
             try:
-                if pending == b"GET\n":
-                    reply = encode(root.clipboard_get(type="UTF8_STRING"))
-                else:
-                    put(root, decode(bytes(pending)))
-                    reply = b"OK\n"
+                reply = exchange(root, bytes(pending), appearance.shield())
             except (tk.TclError, ValueError):
                 reply = b"EMPTY\n"
             pending.clear()

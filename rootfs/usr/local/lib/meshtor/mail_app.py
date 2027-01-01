@@ -84,7 +84,7 @@ def text_area(editable=False):
 
 def css(p):
     return appearance.gtk_css(p) + f"""
-        * {{font: 14px 'DejaVu Sans';}}
+        * {{font: {p.pixels}px '{p.face}';}}
         #bar, #status {{background:{p.panel};padding:12px 18px;}}
         #bar {{border-bottom:1px solid {p.edge};}}
         #status {{border-top:1px solid {p.edge};}}

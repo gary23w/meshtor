@@ -57,26 +57,30 @@ def active():
     return value if value and not appearance.access()[1] else None
 
 
-def palette(name, value):
-    return studio.Look("desktop", code=value["code"], base=name).palette if value else appearance.THEMES[name]
+def palette(name, value, settings=None):
+    return studio.Look("desktop", code=value["code"], base=name).palette if value else appearance.resolve(name, settings)
 
 
 def illustration(value, width):
     return studio.Look("desktop", code=value["code"]).picture(width)
 
 
-def files(root, home, name, value, *, offline=False):
+def files(root, home, name, value, *, offline=False, settings=None, scale=100):
     """Do not read commands, icon paths or XML from a print, a peer or a user entry."""
-    if not valid(value):
+    if value is not None and not valid(value):
         raise ValueError("Invalid desktop choices")
-    p = palette(name, value)
+    p = palette(name, value, settings)
+    if scale != 100:
+        p = p._replace(pixels=round(p.pixels * scale / 100))
     theme = home / ".themes" / THEME
-    layout.install_frame(root, p, folder=theme, justify=value["title"])
+    layout.install_frame(root, p, folder=theme, justify=value["title"] if value else "left")
     source, panel = layout.profile(root, appearance.THEMES[name])
     config = source.read_text().replace(f"<name>{p.system_name}</name>", f"<name>{THEME}</name>")
     config = re.sub(r'(<font place="(?:Active|Inactive)Window">\s*<name>)[^<]+',
                     lambda m: m[1] + p.heading, config)
     bar = layout.panel(panel.read_text(), p)
+    if value is None:
+        return config.encode(), bar.encode()
     shortcuts = {}
     for key in ("chat", "games", "tools"):
         file = theme / (key + ".desktop")
@@ -124,3 +128,25 @@ def paint(value, width, height):
     with tempfile.NamedTemporaryFile(suffix=".png") as png:
         canvas.savev(png.name, "png", ["compression"], ["1"])
         return backgrounds.paint(Path(png.name), "stretch")
+
+
+def fit_profiles(profiles, p, scale, shield):
+    """Adapt only the installed frame and panel fields. Never load commands from settings."""
+    import start_panel
+    config, bar = (raw.decode() for raw in profiles)
+    config = re.sub(r'(<font place="(?:Active|Inactive)Window">\s*<name>[^<]+</name>\s*<size>)\d+',
+                    lambda m: m[1] + str(round(13 * scale / 100)), config)
+    values = {"panel_size": f"100% {start_panel.bar_height(scale)}",
+              "launcher_icon_size": str(round(24 * scale / 100)),
+              "task_font": f"{p.face} {round(p.pixels * .64 * scale / 100)}",
+              "time1_font": f"DejaVu Sans Mono Bold {round(10 * scale / 100)}",
+              "time2_font": f"{p.face} {round(8 * scale / 100)}",
+              "button_font": f"DejaVu Sans Bold {round(16 * scale / 100)}"}
+    if shield:
+        values.update(task_text="0", task_tooltip="0", task_thumbnail="0", task_icon="1")
+    lines = []
+    for line in bar.splitlines():
+        key = line.partition("=")[0].strip()
+        lines.append(key + " = " + values.pop(key) if key in values else line)
+    lines.extend(k + " = " + v for k, v in values.items())
+    return config.encode(), ("\n".join(lines) + "\n").encode()

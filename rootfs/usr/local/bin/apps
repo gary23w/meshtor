@@ -25,6 +25,13 @@ fi
 if [[ $# == 2 && $1 == --install ]]; then
     selected=$(/usr/bin/python3 -I -B /usr/local/lib/meshtor/workbench.py "$2") || exit 2
     mapfile -t packages <<< "$selected"
+    if [[ $2 == steam ]]; then
+        printf '%s\n' 'Steam is proprietary. Signing in links this session to your Valve account.' \
+            'This enables i386 and the signed Debian contrib catalog, even if you stop after review.' \
+            'Keep several GB free, plus space for games. A live session loses everything at shutdown.' \
+            'MeshTor keeps direct connections and internet UDP blocked. Steam may not connect.' \
+            'Use Games → Steam after installation. Prepare compatible games for Offline Mode.'
+    fi
     printf 'Selected Debian packages\n'
     printf '  %s\n' "${packages[@]}"
     printf '\nPackages and their dependencies can change this system. Review the list before agreeing.\n'

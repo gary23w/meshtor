@@ -18,6 +18,7 @@ import desktop_print
 import feedback
 import rendering
 import start_panel
+from durable import save_preference
 import wallpaper
 from layout import DESKS
 from window_roles import APPLICATIONS, terminal
@@ -35,7 +36,7 @@ NAV = (("Home", "loom-home-symbolic"), ("Applications", "loom-apps-symbolic"),
        ("Studio", "loom-studio-symbolic"), ("Software", "loom-software-symbolic"),
        ("Privacy", "loom-privacy-symbolic"), ("Shortcuts", "loom-keys-symbolic"),
        ("Settings", "loom-settings-symbolic"))
-DEVICES = (("Display", "video-display-symbolic", "resolution screen refresh rate monitor"),
+DEVICES = (("Display", "video-display-symbolic", "resolution screen refresh rate monitor scale sizing"),
            ("Graphics", "applications-graphics-symbolic", "gpu acceleration rendering buffering"),
            ("Sound", "audio-volume-high-symbolic", "volume mute audio speakers microphone"))
 
@@ -161,44 +162,6 @@ class AppResults:
         self.count = i + 1
 
 
-def weave(area, cr, palette):
-    """Two bundles of cut threads. Cache the small drawing between exposes."""
-    import cairo
-    w, h = area.get_allocated_width(), area.get_allocated_height()
-    if min(w, h) < 2:
-        return
-    key = w, h, palette
-    if getattr(area, "_weave_key", None) != key:
-        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
-        pen = cairo.Context(surface)
-        pen.scale(w / 336, h / 118)
-        pen.set_line_cap(cairo.LINE_CAP_ROUND)
-
-        def ink(hex_color):
-            color = Gdk.RGBA()
-            color.parse(hex_color)
-            pen.set_source_rgb(color.red, color.green, color.blue)
-
-        # Parallel strands separate at each bend as each cable passes over the other.
-        for dye, x in ((palette.secondary, 124), (palette.accent, 12)):
-            for i in range(8):
-                step = i * 4
-                pen.move_to(x + i * 3, 70 + step)
-                pen.line_to(x + 24 + i * 2, 70 + step)
-                pen.curve_to(x + 58 + i * 2, 70 + step, x + 64 + i * 2, 18 + step, x + 98 + i * 2, 18 + step)
-                pen.curve_to(x + 132 + i * 2, 18 + step, x + 128 + i * 2, 70 + step, x + 160 + i * 2, 70 + step)
-                pen.line_to(x + 180 + i * 3, 70 + step)
-                ink(palette.bg)
-                pen.set_line_width(4.5)
-                pen.stroke_preserve()
-                ink(dye)
-                pen.set_line_width(1.7)
-                pen.stroke()
-        area._weave_pixels, area._weave_key = surface, key
-    cr.set_source_surface(area._weave_pixels, 0, 0)
-    cr.paint()
-
-
 class Desktop:
     def __init__(self, session_renderer=None):
         self.window = Gtk.Window(title="Home")
@@ -211,8 +174,10 @@ class Desktop:
         self.window.set_keep_above(True)
         screen = self.window.get_screen()
         self.custom = desktop_print.active()
+        self.personal = appearance.personal()
+        self.shield = appearance.shield()
+        self.prefs = appearance.access()
         x, y, self.width, self.height = self.panel_geometry(screen)
-        self.compact = self.width < 900 or self.height < 600
         self.window.set_default_size(self.width, self.height)
         self.window.move(x, y)
         self.window.connect("delete-event", self.minimize)
@@ -229,22 +194,26 @@ class Desktop:
         self.indicator_pending = False
         self.theme = None
         self.page = ""
-        self.prefs = appearance.access()
         self.css = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_screen(screen, self.css, 700)
         self.apply(appearance.read())
         frame = style(row(0), "shell")
         self.window.add(frame)
-        self.rail = rail = pack(frame, style(column(3), "rail"))
-        rail.set_size_request(149 if self.compact else 182, -1)
+        # Make the system actions reachable even on a short display with large text.
+        self.side = pack(frame, Gtk.ScrolledWindow())
+        self.side.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.rail = rail = style(column(3), "rail")
+        self.side.add(rail)
         brand = pack(rail, style(row(8), "brand"))
         self.logo = pack(brand, Gtk.Image())
         self.icon()
-        pack(brand, label("MeshTor", "brandname"), True)
+        self.wordmark = pack(brand, label("MeshTor", "brandname"), True)
         self.nav = {}
         for name, icon in NAV:
             self.nav[name] = pack(rail, button(name, lambda n=name: self.go(n), icon, "nav"))
         pack(rail, column(), True)
+        pack(rail, button("Customize", lambda: self.go("Settings", device="Loom"),
+                          "preferences-color-symbolic", "nav"))
         pack(rail, button("Wi-Fi", lambda: self.term("wifi"), "loom-wifi-symbolic", "nav"))
         if INSTALLED:
             pack(rail, button("Lock", lambda: self.run("xset", "s", "activate"), "system-lock-screen-symbolic", "nav"))
@@ -252,9 +221,9 @@ class Desktop:
         main = pack(frame, column(0), True)
         bar = pack(main, style(row(12), "top"))
         self.location = pack(bar, label("Home", "heading"))
-        self.location.set_size_request(102 if self.compact else 150, -1)
+        self.location.set_size_request(-1, -1)
         self.search = pack(bar, Gtk.SearchEntry(), True)
-        self.search.set_width_chars(13)
+        self.search.set_width_chars(6)
         self.search.set_placeholder_text("Search apps    Ctrl+K")
         self.search.get_accessible().set_name("Search applications")
         self.search.connect("changed", self.filter)
@@ -277,8 +246,8 @@ class Desktop:
         self.content = None
         self.scroll.get_child().set_focus_vadjustment(self.scroll.get_vadjustment())
         self.status = pack(main, style(row(10), "footer"))
-        pack(self.status, label("Encrypted disk · Unlocked" if INSTALLED else
-                                "Live session · Owner" if OWNER else "Live session", "key"), True)
+        self.session = pack(self.status, label("Encrypted disk · Unlocked" if INSTALLED else
+                                               "Live session · Owner" if OWNER else "Live session", "session"), True)
         self.indicator = pack(self.status, label("Starting", "fine"))
         self.indicator.set_no_show_all(True)
         self.apps = None
@@ -287,23 +256,68 @@ class Desktop:
         self.index_apps()
         self.go("Home")
         screen.connect("size-changed", self.resolution)
+        screen.connect("monitors-changed", self.resolution)
         frame.show_all()
+        self.fit()
         GLib.timeout_add(1100, self.poll)
 
     def panel_geometry(self, screen):
-        return start_panel.geometry(screen.get_width(), screen.get_height(),
-                                    top=bool(self.custom and self.custom["edge"] == "top"))
+        # Work in one monitor's bounds, not the union of side-by-side outputs.
+        display = self.window.get_display()
+        primary = display.get_primary_monitor() or display.get_monitor(0)
+        monitor = primary
+        if display.get_n_monitors() > 1:
+            pointer = display.get_default_seat().get_pointer()
+            if pointer:
+                _, px, py = pointer.get_position()
+                monitor = display.get_monitor_at_point(px, py) or primary
+        rect = monitor.get_geometry()
+        main = primary.get_geometry()
+        auto = start_panel.scale_for(main.width, main.height, self.personal.scale)
+        if getattr(self, "reported_scale", None) != auto:
+            try:
+                runtime = Path(start_panel.endpoint()).parent
+                save_preference(runtime / "meshtor-scale", str(auto).encode())
+                self.reported_scale = auto
+            except OSError:
+                pass
+        self.scale = start_panel.scale_for(rect.width, rect.height, self.personal.scale)
+        bar = start_panel.bar_height(auto)
+        x, y, w, h = start_panel.geometry(rect.width, rect.height, scale=self.scale, panel=bar,
+                                         top=bool(self.custom and self.custom["edge"] == "top"),
+                                         compact=self.personal.compact)
+        self.compact = w * 100 < 895 * self.scale or h * 100 < 640 * self.scale
+        self.slim = w * 100 < 775 * self.scale
+        self.tiny = w * 100 < 535 * self.scale
+        return rect.x + x, rect.y + y, w, h
 
-    def resolution(self, screen):
-        # Keep in-progress forms, verification jobs and selections intact.
-        self.pool.submit(wallpaper.apply, self.palette,
-                         (screen.get_width(), screen.get_height()))
+    def unit(self, n):
+        return round(n * self.scale / 100)
+
+    def fit(self):
+        wide = self.prefs[0] or self.palette.pixels > 16 or self.palette.face in ("Cousine", "DejaVu Serif")
+        self.wordmark.set_visible(not self.slim)
+        self.location.set_visible(not self.slim)
+        self.session.set_visible(not self.tiny or self.page == "Home")
+        self.location.set_size_request(self.unit(118 if self.compact else 155) if not self.slim else -1, -1)
+        self.search.set_placeholder_text("Search" if self.slim else "Search apps and settings    Ctrl+K")
+        width = 62 if self.slim else (202 if wide else 168) if self.compact else (220 if wide else 190)
+        self.rail.set_size_request(self.unit(width), -1)
+        for item in self.rail.get_children():
+            if isinstance(item, Gtk.Button):
+                item.glyph.set_pixel_size(self.unit(20))
+                item.get_child().get_children()[-1].set_visible(not self.slim)
+                item.get_child().set_halign(Gtk.Align.CENTER if self.slim else Gtk.Align.FILL)
+                item.set_tooltip_text(item.get_accessible().get_name() if self.slim else None)
+        margin = self.unit(10 if self.slim else 16 if self.compact else 25)
+        self.stack.set_margin_start(margin)
+        self.stack.set_margin_end(margin)
+
+    def resolution(self, screen, *, paint=True):
+        # Preserve in-progress forms, verification jobs and selections.
+        if paint:
+            self.pool.submit(wallpaper.apply, self.palette, (screen.get_width(), screen.get_height()))
         x, y, self.width, self.height = self.panel_geometry(screen)
-        self.compact = self.width < 900 or self.height < 600
-        self.rail.set_size_request(149 if self.compact else 182, -1)
-        self.location.set_size_request(102 if self.compact else 150, -1)
-        self.stack.set_margin_start(16 if self.compact else 24)
-        self.stack.set_margin_end(16 if self.compact else 24)
         self.apply(self.theme)
         if self.page in ("Home", "Shortcuts"):
             self.go(self.page)
@@ -321,8 +335,9 @@ class Desktop:
             self.cached.clear()
         large, contrast = self.prefs
         self.custom = desktop_print.active()
-        palette = desktop_print.palette(name, self.custom)
-        os.environ["GTK_THEME"] = (desktop_print.THEME if self.custom else palette.system_name) + ":dark"
+        palette = desktop_print.palette(name, self.custom, self.personal)
+        generated = self.custom or palette != appearance.THEMES[name] or self.scale != 100
+        os.environ["GTK_THEME"] = (desktop_print.THEME if generated else palette.system_name) + ":dark"
         if contrast:
             palette = palette._replace(bg="#000000", panel="#080808", raised="#151515", edge="#f6f6f6",
                                        accent="#ffe151", secondary="#ffffff", text="#ffffff", muted="#ffffff")
@@ -331,58 +346,58 @@ class Desktop:
             self.app_windows.theme(palette)
         bg, panel, raised, edge = palette.bg, palette.panel, palette.raised, palette.edge
         accent, fg, soft = palette.accent, palette.text, palette.muted
-        size = (15 if self.compact else 17) if large else (12 if self.compact else 14)
-        pad = 6 if self.compact else 10
+        size = max(12, palette.pixels - int(self.compact)) + (3 if large else 0)
+        pad = 5 if self.slim else 7 if self.compact else 10
         font = palette.heading
-        if hasattr(self, "rail"):
-            self.rail.set_size_request((170 if self.compact else 210) if large else
-                                       (149 if self.compact else 182), -1)
-        self.css.load_from_data((appearance.gtk_css(palette) + f"""
-        * {{font: {size}px 'DejaVu Sans'; text-shadow:none;}}
+        rules = appearance.gtk_css(palette) + f"""
+        * {{font: {size}px '{palette.face}'; text-shadow:none;}}
         .shell {{border:1px solid {edge};}}
-        .rail {{background:{panel}; padding:{pad}px; border-right:1px solid {edge};}}
-        .brand {{padding:7px 6px 16px;}}
-        .brandname {{font:bold {16 if self.compact else 19}px '{font}';color:{fg};}}
-        .top {{padding:{pad+4}px {pad*2}px;}}
-        entry {{min-height:30px;padding:3px 10px;}}
+        .rail {{background:{panel}; padding:{pad}px;}}
+        .brand {{padding:9px 5px 19px;}}
+        .brandname {{font:bold {19 if self.compact else 22}px '{font}';color:{fg};}}
+        .top {{padding:{pad+3}px {pad*2}px;}}
+        entry {{min-height:29px;padding:3px 10px;}}
         checkbutton {{color:{fg};}}
-        .footer {{padding:9px 22px;border-top:1px solid {edge};background:{panel};}}
+        .footer {{padding:8px {pad*2}px;border-top:1px solid {edge};}}
         button {{padding:{pad}px;}}
-        button.nav {{border:0;border-left:2px solid transparent;background:transparent;color:{soft};
-                     padding:{max(3,min(pad,(self.height-400)//24))}px {pad}px;}}
-        button.nav.active {{color:{accent};background:{raised};border-left-color:{accent};}}
+        button.nav {{border:0;background:transparent;color:{soft};border-radius:7px;
+                     padding:{5 if self.compact else 10}px {pad}px;}}
+        button.nav.active {{color:{accent};background:{raised};}}
         button.nav.active label {{font-weight:bold;}}
-        button.action image, button.desk image, .key {{color:{accent};}}
-        .brandname {{color:{palette.secondary if palette.variant == "standard" else fg};}}
-        .key, button.nav.active image {{color:{palette.secondary if palette.variant == "standard" else accent};}}
+        button.action image, button.desk image, .key, button.nav.active image {{color:{accent};}}
         .muted {{color:{soft};}}
         button.nav:hover, button.desk:hover, button.shortcut:hover {{background:{raised};color:{fg};}}
         button:active {{background:{raised};}}
-        .binding, .hero {{background:{panel};border-bottom:1px solid {edge};}}
-        .binding {{padding:6px 11px;}}
-        .keytag, .number {{font:{max(11,size-1)}px 'DejaVu Sans Mono';color:{palette.secondary};}}
-        .keytag {{background:{raised};border:1px solid {edge};padding:3px 7px;}}
-        .heading {{font:bold {size+5}px '{font}';color:{fg};}}
-        .title {{font:bold {size+(11 if self.compact else 17)}px '{font}';color:{fg};}}
+        .binding, .hero {{background:{panel};border-radius:7px;}}
+        .binding {{padding:7px 11px;}}
+        .keytag, .number {{font:{max(11,size-2)}px 'DejaVu Sans Mono';color:{soft};}}
+        .keytag {{border:1px solid {edge};border-radius:5px;padding:2px 6px;}}
+        .heading {{font:bold {size+6}px '{font}';color:{fg};}}
+        .title {{font:bold {size+(9 if self.compact else 16)}px '{font}';color:{fg};}}
+        .session {{color:{soft};font:{max(11,size-1)}px '{palette.face}';}}
+        .key {{font:bold {max(11,size-3)}px 'DejaVu Sans Mono';letter-spacing:1px;}}
         .waiting {{color:{palette.caution};}}
-        .key {{font:bold {max(11,size-2)}px 'DejaVu Sans Mono';letter-spacing:1px;}}
-        .block {{font:bold {size+1}px 'DejaVu Sans';color:{fg};}}
-        .fine {{font:{max(11,size-1)}px 'DejaVu Sans';color:{soft};}}
+        .block {{font:bold {size+1}px '{palette.face}';color:{fg};}}
+        .fine {{font:{max(11,size-1)}px '{palette.face}';color:{soft};}}
         button.primary {{background:{accent};border-color:{accent};color:{bg};}}
-        button.primary:focus {{outline-color:#101010;}}
-        button.primary:hover {{background:{soft if accent == fg else fg};}}
+        button.primary:focus {{outline-color:{bg};}}
+        button.primary:hover:not(:disabled) {{background:{fg};color:{bg};}}
         button.primary label {{font-weight:bold;}}
-        button.assistant {{background:{raised};border-left:3px solid {accent};padding:10px 14px;}}
+        button.assistant {{background:transparent;border:1px solid {edge};padding:8px 14px;}}
         button.assistant:hover {{border-color:{accent};}}
-        button.assistant .caption {{font:bold {size+5}px '{font}';color:{fg};}}
-        .network {{border-top:1px solid {edge};border-bottom:1px solid {edge};}}
-        button.shortcut, button.tile {{border:0;border-bottom:1px solid {edge};border-radius:0;
-                                      background:transparent;padding:{pad if self.compact else pad+4}px {pad}px;}}
+        button.assistant .caption {{font:bold {size+2}px '{font}';color:{fg};}}
+        button.network {{background:{panel};border:0;padding:0;border-radius:7px;}}
+        button.network:hover .title {{color:{accent};}}
+        button.shortcut, button.tile {{border:0;border-radius:6px;
+                                      background:transparent;padding:{6 if self.compact else 9}px {pad}px;}}
         button.shortcut image {{color:{palette.secondary if palette.variant == "standard" else accent};}}
         button.shortcut:focus, button.tile:hover {{background:{panel};}}
         button.shortcut:focus {{outline-width:1px;outline-offset:-1px;}}
         button.desk {{padding:6px {pad}px;}}
-        .devices .hero {{padding:{pad+4}px;}}
+        button.action {{border-color:{panel};}}
+        button.action:hover:not(:disabled) {{border-color:{accent};}}
+        button.swatch {{padding:7px;}}
+        .devices .hero, .route {{padding:{pad+4}px;}}
         .devices treeview.view {{background:{bg};color:{fg};}}
         .devices treeview.view:hover {{background:{raised};}}
         .devices treeview.view:selected {{background:{accent};color:{bg};}}
@@ -395,9 +410,13 @@ class Desktop:
         .devices scale trough {{background:{edge};}}
         .devices scale slider {{background:{fg};border:1px solid {bg};min-width:18px;min-height:18px;margin:-7px;}}
         .devices switch:focus, .devices scale:focus {{outline:2px solid {accent};}}
-        """).encode())
+        """
+        if self.scale != 100:
+            rules = re.sub(r"(?<![.\d])(\d+)px", lambda match: str(self.unit(int(match[1]))) + "px", rules)
+        self.css.load_from_data(rules.encode())
         if hasattr(self, "logo"):
             self.icon()
+            self.fit()
             self.window.queue_draw()
         if self.page == "Settings":
             self.mark_theme()
@@ -405,7 +424,7 @@ class Desktop:
     def icon(self):
         path = appearance.THEMES[self.theme].icon
         self.window.set_icon_from_file(path)
-        size = 26 if self.compact else 32
+        size = self.unit(26 if self.compact else 32)
         self.logo.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(path, size, size))
 
     def later(self, job, ready):
@@ -474,7 +493,21 @@ class Desktop:
             if widget.get_text() != value:
                 widget.set_text(value)
 
-        update_label(self.indicator, f"{peers} · {flag}")
+        screened = getattr(self, "shield", False) is True
+        if screened:
+            title, note = "Screen privacy", "Open Privacy to check your connection."
+        update_label(self.indicator, "Screen privacy on" if screened else f"{peers} · {flag}")
+        if self.page == "Privacy":
+            update_label(self.route_state, f"{flag}  ·  {peers}")
+            update_label(self.route_detail, (
+                "Local cable only. Nearby peers can see your LAN address." if OFFLINE else
+                "Waiting for a confirmed Tor route. Apps cannot fall back to direct internet." if not ready else
+                "This Internet allows peer traffic only. Public web access is off." if not web else
+                "Web and DNS use your Tor gateway. A login can still identify you."))
+            update_label(self.discovery, (
+                "Global discovery is off for this boot." if OFFLINE or PRIVATE else
+                "Global discovery is on. Private boot turns it off."))
+
         if self.page == "Home":
             update_label(self.network, title)
             update_label(self.detail, note)
@@ -483,7 +516,7 @@ class Desktop:
                 ctx.add_class("waiting")
             else:
                 ctx.remove_class("waiting")
-            update_label(self.flag, f"{flag} · {peers.upper()}")
+            update_label(self.flag, "DETAILS HIDDEN" if screened else f"{flag} · {peers.upper()}")
 
     def message(self, title, text, confirm=False):
         dialog = Gtk.MessageDialog(title=title.rstrip("?"), transient_for=self.window, modal=True,
@@ -527,9 +560,12 @@ class Desktop:
         name = appearance.read()
         if name != self.theme or desktop_print.active() != self.custom:
             self.apply(name)
-        self.go("Home")
         screen = self.window.get_screen()
-        x, y, _, _ = self.panel_geometry(screen)
+        old_scale = self.scale
+        x, y, width, height = self.panel_geometry(screen)
+        if (width, height, self.scale) != (self.width, self.height, old_scale):
+            self.resolution(screen, paint=False)
+        self.go("Home")
         self.window.move(x, y)
         # A toggle arrives over a socket, outside the GTK event stream.
         # An old event time leaves keyboard focus on the previous application.
@@ -618,6 +654,7 @@ class Desktop:
             self.page = page
             self.location.set_text(page)
             self.indicator.set_visible(page != "Home")
+            self.session.set_visible(not self.tiny or page == "Home")
             self.nav[page].get_style_context().add_class("active")
         if not searching:
             self.search.set_text("")
@@ -630,7 +667,7 @@ class Desktop:
         previous = self.content
         self.content = self.cached.get(page)
         if self.content is None:
-            self.content = column(8 if self.compact else 14)
+            self.content = column(self.unit(9 if self.compact else 13))
             self.stack.add(self.content)
             {"Home": self.home, "Applications": self.applications, "Studio": self.studio,
              "Shortcuts": self.keyboard, "Settings": lambda: self.settings(device),
@@ -649,7 +686,7 @@ class Desktop:
         tile = style(Gtk.Button(), "shortcut")
         line = row(10 if self.compact else 15)
         tile.add(line)
-        pack(line, glyph(icon, 21 if self.compact else 26))
+        pack(line, glyph(icon, self.unit(21 if self.compact else 26)))
         copy = pack(line, column(3), True)
         copy.set_valign(Gtk.Align.CENTER)
         pack(copy, label(name, "block"))
@@ -663,33 +700,43 @@ class Desktop:
         return tile
 
     def home(self):
+        link = pack(self.content, style(Gtk.Button(), "network"))
+        link.connect("clicked", lambda *_: self.go("Privacy"))
+        link.get_accessible().set_name("Connection details and screen privacy")
+        banner = row(0)
+        link.add(banner)
+        heading = pack(banner, column(self.unit(5)), True)
+        margin = self.unit(12 if self.compact else 19)
+        heading.set_margin_start(margin)
+        heading.set_margin_top(margin)
+        heading.set_margin_bottom(margin)
+        self.flag = pack(heading, label("", "key", True))
+        self.network = pack(heading, label("", "title", True))
+        self.detail = pack(heading, label("", "fine", True))
+        if self.custom and not self.slim and not self.prefs[1]:
+            plate = desktop_print.illustration(self.custom, self.unit(208 if self.compact else 280))
+            if plate:
+                pack(banner, Gtk.Image.new_from_pixbuf(plate))
+        elif not self.slim:
+            action = pack(banner, row(8))
+            action.set_margin_end(margin)
+            action.set_valign(Gtk.Align.CENTER)
+            pack(action, glyph("loom-privacy-symbolic", self.unit(22)))
+            pack(action, label("Privacy", "block"))
+            pack(action, label("F1", "keytag"))
+        self.connection()
         self.garrett = pack(self.content, button("", lambda: self.run("/usr/local/bin/agent-garrett"),
                                                  "agent-garrett", "assistant"))
+        size = self.unit(24 if self.compact else 31)
         self.garrett.glyph.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(
-            self.palette.app_icon("agent-garrett"), 30, 30))
-        heading = pack(self.garrett.get_child(), column(2), True)
-        pack(heading, label("Agent Garrett", "caption"))
-        pack(heading, label("Chat, tasks and desktop control", "fine"))
-        pack(self.garrett.get_child(), label("Super+G", "keytag"))
+            self.palette.app_icon("agent-garrett"), size, size))
+        line = self.garrett.get_child()
+        pack(line, label("Agent Garrett", "caption"), self.compact)
+        if not self.compact:
+            pack(line, label("Chat, tasks and desktop control", "fine"), True)
+        if not self.tiny:
+            pack(line, label("Super+G", "keytag"))
         self.garrett.get_accessible().set_name("Open Agent Garrett, Super+G")
-        banner = pack(self.content, style(row(0), "network"))
-        heading = pack(banner, column(5), True)
-        heading.set_margin_top(10 if self.compact else 16)
-        heading.set_margin_bottom(heading.get_margin_top())
-        self.flag = pack(heading, label("", "key"))
-        self.network = pack(heading, label("", "title"))
-        self.detail = pack(heading, label("", "fine", True))
-        if self.width >= 775 and not self.prefs[1]:
-            width = 204 if self.compact else 330
-            if self.custom:
-                plate = desktop_print.illustration(self.custom, width)
-                scene = Gtk.Image.new_from_pixbuf(plate) if plate else Gtk.Box()
-            else:
-                scene = Gtk.DrawingArea()
-                scene.set_size_request(width, 82 if self.compact else 118)
-                scene.connect("draw", lambda area, cr: weave(area, cr, self.palette))
-            pack(banner, scene)
-        self.connection()
         pack(self.content, label("QUICK LAUNCH", "key"))
         options = [
             ("Web", "Internets and onion sites", "loom-web-symbolic", lambda: self.run("web")),
@@ -704,10 +751,11 @@ class Desktop:
             by_name = dict(zip(desktop_print.HOME, options))
             options = [by_name[name] for name in self.custom["home"]]
         self.shortcuts = [self.shortcut(*item, index=i) for i, item in enumerate(options, 1)]
-        shortcuts = pack(self.content, Gtk.Grid(column_homogeneous=True, column_spacing=24))
+        shortcuts = pack(self.content, Gtk.Grid(column_homogeneous=True, column_spacing=self.unit(16)))
+        count = 1 if self.tiny else 2
         for i, item in enumerate(self.shortcuts):
-            shortcuts.attach(item, i % 2, i // 2, 1, 1)
-        grid(self.content, 4, [button("Mail", lambda: self.run("mail"), "loom-mail-symbolic"),
+            shortcuts.attach(item, i % count, i // count, 1, 1)
+        grid(self.content, 2 if self.slim or self.prefs[0] or self.palette.pixels > 16 else 4, [button("Mail", lambda: self.run("mail"), "loom-mail-symbolic"),
                                button("Terminal", self.term, "loom-terminal-symbolic"),
                                button("Editor", lambda: self.run("geany"), "loom-editor-symbolic"),
                                button("New project", lambda: self.go("Studio"), "list-add-symbolic")])
@@ -717,11 +765,11 @@ class Desktop:
         for idx, (name, icon) in enumerate(zip(DESKS, ("loom-web-symbolic", "loom-studio-symbolic",
                                                        "loom-games-symbolic"))):
             item = button(name, lambda i=idx: self.switch_desk(i), icon, "desk")
-            if not self.compact and not self.prefs[0]:
+            if not self.compact and not self.prefs[0] and self.palette.pixels <= 16:
                 pack(item.get_child(), label(f"Super+F{idx+1}", "number"))
             item.get_accessible().set_name(f"Switch to {name}")
             desks.append(item)
-        grid(self.content, 3, desks)
+        grid(self.content, 1 if self.tiny else 3, desks)
 
     def keyboard(self):
         pack(self.content, label("Super is the Windows or Command key. Use Tab to move between controls and Space to select.", "fine", True))
@@ -783,7 +831,7 @@ class Desktop:
                 ident = app.get_id() or ""
                 if not app.should_show() or ident in ("meshtor.desktop", "tint2.desktop", "openbox.desktop",
                                                        "meshtor-web.desktop", "xfce4-terminal.desktop",
-                                                       "pcmanfm.desktop"):
+                                                       "pcmanfm.desktop", "steam.desktop"):
                     continue
                 title = LAUNCHER_NAMES.get(ident, app.get_display_name())
                 index.append((title, app, ident.startswith("sgt-"),
@@ -846,6 +894,7 @@ class Desktop:
         for title, command, icon in [
             ("Web", ["web"], "loom-web-symbolic"),
             ("Terminal", terminal(palette=self.palette), "loom-terminal-symbolic"),
+            ("Steam", terminal("/usr/local/bin/mesh-steam", palette=self.palette), "loom-games-symbolic"),
             ("Games", ["games"], "loom-games-symbolic"),
             ("Meridian Rush", ["python3", "-I", "-B", "/usr/local/lib/meshtor/flight_game.py", "rush"], "loom-rush-symbolic"),
             ("Vesper Patrol", ["python3", "-I", "-B", "/usr/local/lib/meshtor/flight_game.py", "patrol"], "loom-patrol-symbolic"),
@@ -862,6 +911,8 @@ class Desktop:
                     or (title == "Files" and q in "pcmanfm file manager")):
                 items.append((title, lambda c=command: self.run(*c), icon))
         if q:
+            if q in "customize loom appearance typeface font text size colour color palette spacing theme scale":
+                items.append(("Customize Loom", lambda: self.go("Settings", device="Loom"), "preferences-color-symbolic"))
             for title, icon, keywords in DEVICES:
                 caption = title + " settings"
                 if q in f"{title.casefold()} {keywords}" or q == caption.casefold():
@@ -889,7 +940,7 @@ class Desktop:
 
     def applications(self):
         pack(self.content, label("Installed apps · Enter opens the first result", "fine", True))
-        self.results = AppResults(self.content, 2 if self.compact else 3)
+        self.results = AppResults(self.content, 1 if self.tiny else 2 if self.compact else 3)
         self.show_results(self.matches())
 
     def show_results(self, items):
@@ -998,7 +1049,8 @@ class Desktop:
                "Use the password you set at boot. Live apps are lost at shutdown." if OWNER else
                "Restart and set a private password to install software. Browse included apps in Applications.")
         pack(self.content, label(tip, wrap=True))
-        pack(self.content, label("Downloads use Debian’s signed catalog over Tor. Review dependencies and space before approving. External app connections can still be blocked.", "fine", True))
+        pack(self.content, label("Downloads use Debian’s signed catalog over Tor. Review space before approving. "
+                                 "For Steam, use an encrypted disk and prepare games for Offline Mode.", "fine", True))
         controls = pack(self.content, row())
         pack(controls, button("Shared apps", lambda: self.term("apps", "--shared"), "folder-download-symbolic"))
         pack(controls, button("Debian packages", lambda: self.term("apps"), "loom-software-symbolic"))
@@ -1016,20 +1068,53 @@ class Desktop:
                 b.add(box)
                 pack(box, label(title, "block"))
                 pack(box, label(note, "fine", True))
-                action = "Installed" if key in available else "Review install" if OWNER else "Details"
+                action = ("Open Steam" if key == "steam" and key in available else
+                          "Installed" if key in available else "Review install" if OWNER else "Details")
                 pack(box, label(action, "key"))
                 b.get_accessible().set_name(f"{title}. {note}. {action}")
-                if key in available or not OWNER:
+                if key == "steam" and key in available:
+                    b.connect("clicked", lambda _: self.term("/usr/local/bin/mesh-steam"))
+                elif key in available or not OWNER:
                     b.connect("clicked", lambda _, t=title, p=packages: self.message(t, "  ".join(p) + "\n\n" + tip))
                 else:
                     b.connect("clicked", lambda _, k=key: self.term("apps", "--install", k))
                 items.append(b)
-            grid(listing, 2, items)
+            grid(listing, 1 if self.tiny else 2, items)
             listing.show_all()
 
         self.later(installed_packs, loaded)
 
     def privacy(self):
+        route = pack(self.content, style(column(7), "hero"))
+        style(route, "route")
+        self.route_state = pack(route, label("", "block", True))
+        self.route_detail = pack(route, label("", "caption", True))
+        self.discovery = pack(route, label("", "fine", True))
+        self.connection()
+        toggle = pack(self.content, Gtk.CheckButton(label="Screen privacy"))
+        toggle.set_active(self.shield)
+        pack(self.content, label("Hide taskbar titles, tooltips and Home connection details. "
+                                 "Block the MeshTor VM clipboard in both directions. "
+                                 "Open windows, app icons and this page stay visible.", "fine", True))
+
+        def changed(item):
+            try:
+                appearance.save_shield(item.get_active())
+            except OSError:
+                with item.handler_block(handler):
+                    item.set_active(self.shield)
+                self.message("Screen privacy", "Could not save this setting.")
+                return
+            self.shield = item.get_active()
+            self.connection()
+        handler = toggle.connect("toggled", changed)
+
+        def clear():
+            for atom in (Gdk.SELECTION_CLIPBOARD, Gdk.SELECTION_PRIMARY):
+                Gtk.Clipboard.get(atom).set_text("", 0)
+            cleared.set_text("Replaced both selections. Other apps may keep copies.")
+        pack(self.content, button("Clear clipboard and selected text", clear, "edit-clear-symbolic"))
+        cleared = pack(self.content, label("Clears copied text and middle-click paste on this desktop.", "fine", True))
         pack(self.content, label("Verify a download", "heading"))
         pack(self.content, label("Compare with a trusted SHA-256 from the publisher. A match alone cannot establish who published it.", wrap=True))
         reference = pack(self.content, Gtk.Entry())
@@ -1120,6 +1205,11 @@ class Desktop:
                                          Gtk.IconSize.BUTTON)
 
     def settings(self, device=None):
+        if device == "Loom":
+            import loom_ui
+            self.content.themes = {}
+            loom_ui.editor(self)
+            return
         if device:
             from devices_ui import DevicePanel
             self.content.themes = {}
@@ -1163,9 +1253,11 @@ class Desktop:
             key: button(title, lambda n=key: theme(n), "preferences-color-symbolic")
             for key, title in appearance.CHOICES.items()}
         self.mark_theme()
-        grid(self.content, 3, self.content.themes.values())
-        pack(self.content, label("Web → Studio → Desktop for custom prints and pinned apps. "
-                                 "Choosing a theme here restores the standard desktop.", "muted", True))
+        grid(self.content, 1 if self.tiny else 3, self.content.themes.values())
+        pack(self.content, button("Customize Loom", lambda: self.go("Settings", device="Loom"),
+                                  "preferences-color-symbolic"))
+        pack(self.content, label("Adjust colors, type, size and spacing. Web → Studio has prints and pinned apps.",
+                                 "fine", True))
         pack(self.content, label("DEVICES", "key"))
         grid(self.content, 3, [button(title, lambda t=title: self.go("Settings", device=t), icon)
                                for title, icon, _ in DEVICES])
@@ -1179,7 +1271,7 @@ class Desktop:
                 button("Accounts", lambda: self.term("/usr/local/bin/accounts"), "loom-friends-symbolic"),
                 button("Sign out", self.logout, "system-log-out-symbolic")])
         pack(self.content, label("ACCESSIBILITY", "key"))
-        controls = pack(self.content, row())
+        controls = pack(self.content, column(3) if self.slim else row())
 
         def changed(widget, index):
             prefs = list(self.prefs)

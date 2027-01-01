@@ -94,14 +94,23 @@ class Workspace(unittest.TestCase):
                 digest(fifo, stop, lambda *_: None)
 
     def test_signed_packages(self):
-        for _, _, names in PACKS.values():
+        for key, (_, _, names) in PACKS.items():
             for name in names:
+                if key == "steam" and name in {"mesa-vulkan-drivers:i386", "libproxychains4:i386",
+                                               "libglx-mesa0:i386", "libgl1-mesa-dri:i386"}:
+                    continue
                 self.assertRegex(name, r"^[a-z0-9][a-z0-9.-]*[a-z0-9]$")
         with patch("workbench.subprocess.run") as command:
-            command.return_value.stdout = ("cargo installed\nrustc config-files\n"
-                                           "shellcheck installed\nluanti unpacked\n")
+            command.return_value.stdout = ("cargo amd64 installed\nrustc amd64 config-files\n"
+                                           "shellcheck amd64 installed\nluanti all unpacked\n")
             self.assertEqual(installed_packs(), {"lint"})
             self.assertNotIn("shell", command.call_args.kwargs)
+            command.return_value.stdout = "".join(
+                f"{pkg.split(':')[0]} amd64 installed\n" for pkg in PACKS["steam"][2])
+            self.assertNotIn("steam", installed_packs())
+            command.return_value.stdout += "".join(
+                f"{pkg.split(':')[0]} i386 installed\n" for pkg in PACKS["steam"][2] if ":" in pkg)
+            self.assertIn("steam", installed_packs())
         result = subprocess.run([sys.executable, "-I", "-B", LIB / "workbench.py", "--help"],
                                 capture_output=True)
         self.assertNotEqual(result.returncode, 0)

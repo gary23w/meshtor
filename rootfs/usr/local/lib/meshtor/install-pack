@@ -5,6 +5,13 @@ set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 selected=$(/usr/bin/python3 -I -B /usr/local/lib/meshtor/workbench.py "$1")
 mapfile -t packages <<< "$selected"
+if [[ $1 == steam ]]; then
+    # Enable only the signed Debian component needed by the bootstrapper.
+    # Keep the MeshTor SOCKS policy and the distribution's other sources.
+    /usr/bin/dpkg --add-architecture i386
+    printf '%s\n' 'deb https://deb.debian.org/debian trixie contrib' \
+        > /etc/apt/sources.list.d/meshtor-steam.list
+fi
 /usr/bin/apt-get update --error-on=any
 /usr/bin/apt-get --no-remove --simulate install -- "${packages[@]}"
 printf '\nReview the package changes above. Other applications can access your files.\n'

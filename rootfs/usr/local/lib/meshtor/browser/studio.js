@@ -87,11 +87,19 @@ const press = (() => {
     el("hostPrint").hidden = !host || device || s.owner;
     const code = s.access?.[1] ? "" : s.localLook || s.studio.looks.web;
     const mark = code ? pin(s) : "";
-    const key = [code,device,mark,s.access?.[0]].join("/");
+    const key = [code,device,mark,s.access?.[0],JSON.stringify(s.loom)].join("/");
     if (drawn !== key) {
       drawn = key;
       const look = decode(code);
       paint(document.body,look,s.access?.[0]);
+      const base = !look && s.loom;
+      document.body.style.fontFamily = base ? '"'+base.face+'",sans-serif' : "";
+      document.body.style.fontSize = base ? base.pixels+"px" : "";
+      if (base) {
+        variables.forEach((prop,i) => document.body.style.setProperty("--"+prop,base.colors[i]));
+        document.body.style.setProperty("--heading",'"'+base.face+'",sans-serif');
+        document.body.style.colorScheme = light(base.colors[0]) > .5 ? "light" : "dark";
+      } else document.body.style.colorScheme = "";
       art(el("frontPrint"),!device && look);
       el("openStudio").textContent = mark ? mark+"  Studio" : "Studio";
     }

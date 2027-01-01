@@ -9,6 +9,7 @@ CONSOLES = {
     "wifi": ("Wi-Fi", "wifi"),
     "accounts": ("Accounts", "friends"),
     "apps": ("Software", "software"),
+    "mesh-steam": ("Steam", "games"),
     "htop": ("System monitor", "load"),
     "mesh-graphics": ("Graphics report", "screen"),
     "nvim": ("Neovim", "code"),
@@ -50,7 +51,7 @@ APPLICATIONS = {
 
 def terminal(*cmd, palette=None, directory=None, managed=False):
     """Return an argument vector. Only the fixed tool name selects a window role."""
-    palette = palette or appearance.THEMES[appearance.read()]
+    palette = palette or appearance.resolve(appearance.read())
     program = Path(cmd[0]).name if cmd else ""
     title, glyph = CONSOLES.get(program, ("Terminal", "terminal"))
     if program == "apps" and len(cmd) > 1:

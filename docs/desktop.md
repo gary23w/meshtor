@@ -4,7 +4,7 @@
 
 ## Tour Loom
 
-Click the MeshTor hat at the far left of the taskbar or press **Super+Space**. Start opens above the button. The first action opens **Agent Garrett**. Press **Super+G** to go straight there from another app. Click the hat again, press **Esc**, click outside or launch an app to close Start.
+Click the MeshTor hat at the far left of the taskbar or press **Super+Space**. Start opens above the button. The connection summary opens Privacy. Agent Garrett has keyboard focus when Start opens. Press **Super+G** to go straight there from another app. Click the hat again, press **Esc**, click outside or launch an app to close Start.
 
 The **Log out** button beside the clock asks for confirmation. Hold **Super** and tap **F9** twice to end the desktop immediately. Save first. At the live console, sign back in as `user` with the temporary password you chose at startup.
 
@@ -72,6 +72,8 @@ Press **Super+G**, choose **Open Garrett**, then **Sign in with Agent Garrett**.
 [Getting started](installation.md#first-boot) · [Browser privacy](#privacy-in-web) · [Live tests](edge-preview.md) · [Build the ISO](build.md#build-the-iso)
 
 ### Choose an appearance
+
+Open **Start → Customize** for [Loom colors, fonts, spacing, display sizing and screen privacy](loom.md). The default desktop uses a solid background. **Settings → Desktop background** offers Agent Garrett’s Emerald and Eclipse images and your own local files.
 
 **Loom** is the default theme. Violet window frames and lavender icons pick up the colors of the MeshTor hat. Mint highlights the active task, current selection and primary actions. Look for the same colors in the terminal, Web and Mail.
 

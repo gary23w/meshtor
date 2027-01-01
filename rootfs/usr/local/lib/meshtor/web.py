@@ -160,7 +160,7 @@ def make_view(local, proxy_uri=None, scripts=False, reading=False, third_party=F
     if local:
         view = WK.WebView(web_context=context, settings=settings)
         color = Gdk.RGBA()
-        color.parse(appearance.THEMES[appearance.read()].bg)
+        color.parse(appearance.resolve(appearance.read()).bg)
         view.set_background_color(color)
     else:
         settings.set_enable_javascript(scripts)
@@ -294,7 +294,7 @@ class WindowGate:
     def snapshot(self, wait):
         # Preferences can reside on slow storage. Read them once per window
         # on the existing worker, with no GTK or WebKit objects on that thread.
-        return self.read(wait), appearance.read(), desktop_print.active()
+        return self.read(wait), appearance.read(), desktop_print.active(), appearance.personal()
 
     def refresh(self):
         self.timer = None
@@ -309,11 +309,10 @@ class WindowGate:
         self.pending = False
         if not self.pages:
             return False
-        data, theme, custom = ((None, None, None) if future.cancelled() or future.exception()
-                               else future.result())
+        snapshot = (None, None, None, None) if future.cancelled() or future.exception() else future.result()
         for page in batch:
             if page in self.pages:
-                page.gate_result(data, theme, custom)
+                page.gate_result(*snapshot)
         if self.pages.difference(batch):
             # Tabs opened during a probe need a fresh decision.
             self.refresh()
@@ -782,11 +781,11 @@ class Browser:
         self.started = GLib.get_monotonic_time()
         self.chrome.gate.attach(self)
 
-    def gate_result(self, data, theme, custom=None):
+    def gate_result(self, data, theme, custom=None, personal=None):
         if self.closed or (self.portal and not self.initial):
             return
         if theme is not None:
-            self.style(theme, custom)
+            self.style(theme, custom, personal)
         if data:
             self.network(data["generation"], data["web"], data["waiting"])
         elif self.generation:
@@ -838,27 +837,30 @@ class Browser:
         delta = max(0, when - self.clock_start)
         return f"{delta/1000:.0f} ms" if delta < 1_000_000 else f"{delta/1e6:.2f} s"
 
-    def style(self, theme, custom):
-        if self.chrome.palette == theme and getattr(self.chrome, "custom", None) == custom:
+    def style(self, theme, custom, personal=None):
+        personal = personal or appearance.personal()
+        if (self.chrome.palette == theme and getattr(self.chrome, "custom", None) == custom
+                and getattr(self.chrome, "personal", None) == personal):
             return
         self.chrome.palette = theme
         self.chrome.custom = custom
-        palette = desktop_print.palette(theme, custom)
+        self.chrome.personal = personal
+        palette = desktop_print.palette(theme, custom, personal)
         self.window.set_icon_from_file(palette.app_icon("web"))
         bg, fg, line, panel = palette.bg, palette.accent, palette.edge, palette.panel
         self.chrome.css.load_from_data((appearance.gtk_css(palette) + f"""
             #toolbar button, #toolbar entry, #pages tab {{ transition:none; }}
             #pages, #pages header, #pages tabs {{ background:{bg}; color:{palette.text}; border:0; }}
             #pages tab {{ background:{bg}; color:{palette.muted}; padding:3px 10px; border:0; box-shadow:none; }}
-            #pages tab:hover {{ background:{palette.raised if custom else line};color:{palette.text if custom else '#fff'}; }}
-            #pages tab:checked {{ background:{panel}; color:{palette.text if custom else '#fff'}; box-shadow: inset 0 2px {fg}; }}
+            #pages tab:hover {{ background:{palette.raised if custom else line};color:{palette.text}; }}
+            #pages tab:checked {{ background:{panel}; color:{palette.text}; box-shadow: inset 0 2px {fg}; }}
             #pages header > button {{ padding:4px 9px; }}
             #pages header button {{ padding:2px; min-width:20px; min-height:20px; background:transparent; border:0; box-shadow:none; color:{palette.text}; }}
             #pages header button:hover {{ background:{panel}; color:{fg}; }}
             #control {{ color:{fg};font:bold 12px 'DejaVu Sans'; }}
             #quick {{ background: {bg}; color: {palette.text}; }}
             #web-title {{ font: bold 36px '{palette.heading}'; }}
-            #web-tip {{ font: 15px 'DejaVu Sans';color:{palette.muted}; }}
+            #web-tip {{ font: {palette.pixels}px '{palette.face}';color:{palette.muted}; }}
             #connection {{ font: bold 12px 'DejaVu Sans Mono'; color:{fg};letter-spacing:1px; }}
             #open-internets {{ background:{panel};color:{fg};padding:10px 20px;border:1px solid {line}; }}
             #onion-link {{background:{panel};color:{palette.text};border:1px solid {line};padding:10px 11px;border-radius:2px;}}

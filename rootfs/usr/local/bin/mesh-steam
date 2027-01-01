@@ -1,0 +1,29 @@
+#!/bin/bash
+# Do not pass URIs, arguments or user-provided commands through this wrapper.
+set -eu
+[[ $EUID != 0 && $# == 0 ]] || exit 2
+available=$(/usr/bin/df --output=avail -k "$HOME" | /usr/bin/tail -1)
+if (( available < 4194304 )); then
+    printf '%s\n' 'Less than 4 GiB free in your home folder. Steam updates may run out of space.' \
+        'Use an encrypted installation with room for the client and your games.'
+fi
+if [[ ! -x /usr/games/steam || ! -r /usr/lib/i386-linux-gnu/libproxychains.so.4 ||
+      ! -r /usr/lib/x86_64-linux-gnu/libproxychains.so.4 ]]; then
+    exec /usr/local/bin/apps --install steam
+fi
+printf '%s\n' 'Steam can identify your account and hardware. Direct internet and UDP stay blocked.' \
+    'Updates and online play may fail. For prepared games, choose Offline Mode in Steam.'
+# Both ELF classes need the matching system library. Proxy only this process
+# tree. The OS firewall still controls traffic from binaries ignoring the proxy.
+export PROXYCHAINS_CONF_FILE=/usr/local/lib/meshtor/steam-proxy.conf
+export PROXYCHAINS_QUIET_MODE=1
+export LD_PRELOAD=libproxychains.so.4
+export PATH="/usr/local/lib/meshtor/steam-source:$PATH"
+if /usr/games/steam -tcp; then
+    exit 0
+else
+    result=$?
+    printf 'Steam stopped. Check storage, the archive and your Tor connection.\n'
+    if [[ -t 0 ]]; then read -r -p 'Press Enter to close. ' _ || :; fi
+    exit "$result"
+fi

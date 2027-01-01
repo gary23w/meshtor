@@ -699,7 +699,8 @@ async function pollStatus() {
     if (id !== serial || busy) return;
     if (document.hidden && gate.generation === state.generation &&
         gate.web === !!allowed() && gate.waiting === !!canWait() &&
-        gate.theme === state.theme && gate.revision === state.revision &&
+        gate.theme === state.theme && JSON.stringify(gate.loom) === JSON.stringify(state.loom) &&
+        gate.revision === state.revision &&
         gate.design === state.stacks?.active && gate.access?.every((v,i) => v === state.access[i])) return;
   }
   await refresh();

@@ -149,7 +149,8 @@ class Handler(BaseHTTPRequestHandler):
                 if data.get("appearance") is True:
                     # A hidden local page still needs to notice a change
                     # to the visible browser's theme. No directory data.
-                    status.update(theme=appearance.read(), access=appearance.access(),
+                    theme = appearance.read()
+                    status.update(theme=theme, loom=appearance.browser_look(theme), access=appearance.access(),
                                   revision=self.server.revision, design=stacks.selection()[0])
                 return self.json(status)
             if data["action"] == "indicator":
@@ -200,7 +201,8 @@ class Handler(BaseHTTPRequestHandler):
                                   localLook=hub.record.get("look", ""), localFront=front,
                                   clubPin=self.server.drawer["badges"].get(pin, ""),
                                   cards=cards, stacks=stacks.menu(), stamps=plugins.get("stamps"))
-                return self.json(dict(result, theme=appearance.read(), access=appearance.access(),
+                theme = appearance.read()
+                return self.json(dict(result, theme=theme, loom=appearance.browser_look(theme), access=appearance.access(),
                                       themes=list(appearance.CHOICES.items())))
             if data["action"] in ("open-drawer", "drawer", "desktop-print"):
                 hub = self.server.hub

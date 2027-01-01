@@ -71,7 +71,7 @@ chroot root apt-get -qy --no-install-recommends install \
     dbus-x11 kbd console-setup-linux polkitd rfkill \
     python3-gi gir1.2-gtk-3.0 gir1.2-wnck-3.0 gir1.2-webkit2-4.1 bubblewrap xdg-dbus-proxy curl zstd xserver-xorg-video-all xfonts-base \
     gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav \
-    fonts-noto-core librsvg2-bin sgt-puzzles luanti luanti-game-minetest pcmanfm mousepad \
+    fonts-noto-core fonts-croscore librsvg2-bin sgt-puzzles luanti luanti-game-minetest pcmanfm mousepad \
     python3-venv python3-pip nano unzip zip xz-utils git htop \
     man-db file jq wget openssl xdg-utils xclip bash-completion \
     cryptsetup-initramfs cryptsetup-bin systemd-cryptsetup grub2-common grub-pc-bin \

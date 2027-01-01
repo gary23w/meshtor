@@ -36,7 +36,7 @@ def current():
 
 
 def choices():
-    result = {"theme": "Theme default", **BUILTINS}
+    result = {"theme": "Solid theme color", **BUILTINS}
     photo = folder() / "backgrounds"
     if photo.is_dir():
         for entry in sorted(photo.glob("photo-*.png")):
@@ -171,7 +171,9 @@ def select(desk):
         remove.set_sensitive(bool(CUSTOM.fullmatch(key)) and key != current()[0])
         apply.set_sensitive(True)
         if key == "theme":
-            view.set_from_icon_name("preferences-desktop-wallpaper", Gtk.IconSize.DIALOG)
+            sample = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 320, 145)
+            sample.fill((int(desk.palette.bg[1:], 16) << 8) | 255)
+            view.set_from_pixbuf(sample)
             return
         def thumb():
             try:

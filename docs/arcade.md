@@ -4,6 +4,10 @@
 
 ![Games on the 0.7.0 live desktop](arcade.png)
 
+## Steam for Linux
+
+Open **Games → Steam** to review an optional Debian installation. [Read the storage, privacy and game compatibility notes](loom.md#steam-for-linux) first. Valve can associate activity with your account. MeshTor keeps direct internet traffic blocked.
+
 ## Luanti and Minetest Game
 
 [![The first walk through the forest in a new Highlands world](demos/highlands.png)](demos/highlands.png)

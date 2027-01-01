@@ -1,10 +1,9 @@
-"""One static X11 bitmap. Leave no process, animation or user data behind."""
+"""A solid X11 root or an explicitly selected background."""
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 
 def retain_windows(window=None):
@@ -49,37 +48,6 @@ def release_windows(display):
     close(display)
 
 
-def landscape(width, height):
-    """One-bit contour lines. Cairo A1 and XBM both use low bits first on x86."""
-    import cairo
-    image = cairo.ImageSurface(cairo.FORMAT_A1, width, height)
-    pen = cairo.Context(image)
-    pen.set_antialias(cairo.ANTIALIAS_NONE)
-    pen.set_line_width(1)
-    # Leave the centre quiet. Each corner is part of a larger sweep.
-    scale = max(4, min(11, height // 105))
-    for _ in range(2):
-        for i in range(22):
-            gap = (i - 10) * scale
-            pen.move_to(-2, height * .49 + gap)
-            pen.curve_to(width * .14, height * .48 + gap, width * .06 + gap, height * .17 + gap,
-                         width * .25, height * .16 + gap)
-            pen.curve_to(width * .43, height * .15 + gap, width * .40 + gap, height * .07,
-                         width * .51 + gap, -2)
-            pen.stroke()
-        pen.translate(width, height)
-        pen.scale(-1, -1)
-    image.flush()
-    stride = (width + 7) // 8
-    raw = image.get_data()
-    pitch = image.get_stride()
-    bits = b"".join(raw[y * pitch:y * pitch + stride] for y in range(height))
-    yield f"#define mesh_width {width}\n#define mesh_height {height}\nstatic unsigned char mesh_bits[] = {{\n"
-    for i in range(0, len(bits), 24):
-        yield "0x" + bits[i:i+24].hex(",", 1).replace(",", ",0x") + ",\n"
-    yield "};\n"
-
-
 def apply(palette, size=None):
     import backgrounds
     import desktop_print
@@ -104,25 +72,9 @@ def apply(palette, size=None):
 
 
 def default(palette, size=None):
-    runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    # A solid root scales without redrawing a bitmap on every display.
     try:
         subprocess.run(["xsetroot", "-solid", palette.bg], timeout=2)
-        if palette.variant == "garrett":
-            return
-        if size is None:
-            reply = subprocess.check_output(["xrandr", "--current"], text=True, timeout=2)
-            match = re.search(r"current (\d+) x (\d+)", reply)
-            if not match:
-                return
-            size = map(int, match.groups())
-        width, height = size
-        if not (480 <= width <= 4096 and 320 <= height <= 2400):
-            return
-        with NamedTemporaryFile(mode="w", dir=runtime) as bitmap:
-            bitmap.writelines(landscape(width, height))
-            bitmap.flush()
-            subprocess.run(["xsetroot", "-fg", palette.thread, "-bg", palette.bg,
-                            "-bitmap", bitmap.name], timeout=3)
     except (OSError, subprocess.SubprocessError):
         pass
 

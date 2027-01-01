@@ -7,9 +7,42 @@ from desk import *
 
 root = tk.Tk(className="MeshGames")
 init(root, "Games", 820, 604, "games")
-body = box(root, padx=20, pady=18)
-body.pack(fill="both", expand=True)
-heading(body, "Games", "Play offline or start a private game over Tor.")
+# Keep games and navigation reachable below the fold on small screens.
+view = tk.Canvas(root, bg=BG, bd=0, highlightthickness=0, yscrollincrement=14)
+bar = tk.Scrollbar(root, command=view.yview)
+bar.pack(side="right", fill="y")
+view.configure(yscrollcommand=bar.set)
+view.pack(fill="both", expand=True)
+body = box(view, padx=12, pady=12)
+content = view.create_window(0, 0, window=body, anchor="nw")
+
+
+def fit(event):
+    height = max(body.winfo_reqheight(), view.winfo_height())
+    view.itemconfigure(content, width=view.winfo_width(), height=height)
+    view.configure(scrollregion=(0, 0, view.winfo_width(), height))
+
+
+def reveal(event):
+    if isinstance(event.widget, (tk.Button, tk.Frame)) and event.widget is not body:
+        top = event.widget.winfo_rooty() - view.winfo_rooty()
+        bottom = top + event.widget.winfo_height()
+        if top < 0 or bottom > view.winfo_height():
+            delta = top if top < 0 else bottom - view.winfo_height()
+            view.yview_scroll((delta // 14) + int(delta > 0), "units")
+
+
+view.bind("<Configure>", fit)
+body.bind("<Configure>", fit)
+root.bind("<FocusIn>", reveal)
+for key, step in (("<Button-4>", -3), ("<Button-5>", 3), ("<Prior>", -12), ("<Next>", 12)):
+    root.bind(key, lambda _, n=step: view.yview_scroll(n, "units"))
+mast = box(body)
+mast.pack(fill="x")
+button(mast, "Steam", lambda: term("/usr/local/bin/mesh-steam")).pack(side="right")
+label(mast, "Games", TEXT, 19, True).pack(side="left")
+if root.winfo_screenwidth() >= 780:
+    label(mast, "Offline games and private worlds", DIM).pack(side="left", padx=14)
 flight = box(body)
 flight.pack(fill="x", pady=(10, 0))
 for i, (mode, title) in enumerate((("rush", "Meridian Rush"), ("patrol", "Vesper Patrol"))):
@@ -58,7 +91,7 @@ def show(number):
 
 
 count = label(nav, "", DIM)
-count.pack(side="left")
+count.pack(side="top" if root.winfo_screenwidth() < 820 or THEME.pixels > 16 else "left", anchor="w")
 button(nav, "Orbit catch", lambda: launch("python3", "-I", "/usr/local/lib/meshtor/orbit.py")).pack(side="left", padx=8)
 button(nav, "Next", lambda: show(page + 1), True).pack(side="right")
 button(nav, "Previous", lambda: show(page - 1)).pack(side="right", padx=8)

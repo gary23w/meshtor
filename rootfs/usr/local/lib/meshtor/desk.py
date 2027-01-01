@@ -5,9 +5,9 @@ import tkinter as tk
 import appearance
 from window_roles import terminal
 
-FONT = "DejaVu Sans"
 MONO = "DejaVu Sans Mono"
-THEME = appearance.THEMES[appearance.read()]
+THEME = appearance.resolve(appearance.read())
+FONT = THEME.face
 BG, PANEL, LINE, TILE = THEME.bg, THEME.panel, THEME.edge, THEME.raised
 MINT, TEXT, DIM, HEADING = THEME.accent, THEME.text, THEME.muted, THEME.heading
 GOLD, BLUE, WARN = THEME.caution, THEME.secondary, THEME.danger
@@ -16,10 +16,11 @@ LOOK = None
 
 def use_print(app):
     """Select this process's palette before the application imports the widgets."""
-    global LOOK, THEME, BG, PANEL, LINE, TILE, MINT, TEXT, DIM, HEADING, GOLD, BLUE, WARN
+    global LOOK, THEME, FONT, BG, PANEL, LINE, TILE, MINT, TEXT, DIM, HEADING, GOLD, BLUE, WARN
     from studio import Look
     LOOK = Look(app)
     THEME = LOOK.palette
+    FONT = LOOK.face if LOOK.code else THEME.face
     BG, PANEL, LINE, TILE = THEME.bg, THEME.panel, THEME.edge, THEME.raised
     MINT, TEXT, DIM, HEADING = THEME.accent, THEME.text, THEME.muted, THEME.heading
     GOLD, BLUE, WARN = THEME.caution, THEME.secondary, THEME.danger
@@ -37,8 +38,14 @@ def illustration(parent, width):
 def init(root, title, width, height, icon=None):
     root.title(title)
     root.configure(bg=BG)
-    width = min(width, root.winfo_screenwidth() - 32)
-    height = min(height, root.winfo_screenheight() - 78)
+    import start_panel
+    fit = start_panel.scale_for(root.winfo_screenwidth(), root.winfo_screenheight(),
+                                appearance.personal().scale)
+    fit = min(fit, max(100, min(root.winfo_screenwidth()*100//width, root.winfo_screenheight()*100//height)))
+    if isinstance(root, tk.Tk):
+        root.tk.call("tk", "scaling", (96 / 72) * fit / 100 * THEME.pixels / 15)
+    width = min(round(width*fit/100), root.winfo_screenwidth() - 32)
+    height = min(round(height*fit/100), root.winfo_screenheight() - round(78*fit/100))
     root.geometry(f"{width}x{height}+{max(0,(root.winfo_screenwidth()-width)//2)}"
                   f"+{max(0,(root.winfo_screenheight()-height)//2-20)}")
     if icon:
@@ -47,7 +54,7 @@ def init(root, title, width, height, icon=None):
         root._icon = getattr(root.master, "_icon", None) or tk.PhotoImage(master=root, file=THEME.icon)
     # A child window must never change the default icon of its siblings.
     root.iconphoto(isinstance(root, tk.Tk), root._icon)
-    root.option_add("*Font", "{DejaVu Sans} 10")
+    root.option_add("*Font", (FONT, 10))
     root.option_add("*selectBackground", LINE)
     root.option_add("*selectForeground", TEXT)
     root.option_add("*Scrollbar.background", TILE)
