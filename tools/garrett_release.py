@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 
@@ -32,12 +33,74 @@ def fetch(url, limit):
     ])
 
 
-def latest():
-    data = json.loads(fetch(f"https://api.github.com/repos/{REPO}/releases/latest", 2_000_000))
+def stable_release(ref):
+    data = json.loads(fetch(f"https://api.github.com/repos/{REPO}/releases/{ref}", 2_000_000))
     tag = data["tag_name"]
     if data["draft"] is not False or data["prerelease"] is not False or not re.fullmatch(TAG, tag):
         raise ValueError("GitHub did not identify a stable Garrett release")
-    return tag
+    names = {asset["name"] for asset in data["assets"]}
+    if not names or len(names) != len(data["assets"]) or any(a["state"] != "uploaded" for a in data["assets"]):
+        raise ValueError("Incomplete Garrett release assets")
+    manifest = f"SHA256SUMS-packages-{tag}.txt"
+    required = {manifest, manifest + ".asc", f"agent-garrett-{tag[1:]}-linux-x86_64.tar.gz"}
+    if required <= names:
+        return tag, True
+    # A portable release may precede the Linux packages. An incomplete
+    # package upload, including a missing signature, must still stop the build.
+    if (f"agent-garrett-{tag}-linux-x86_64.zip" not in names or
+            any(n.startswith("SHA256SUMS-packages-") or n.endswith((".deb", ".tar.gz")) for n in names)):
+        raise ValueError("Incomplete Garrett Linux package release")
+    return tag, False
+
+
+def linux_candidate(work):
+    """Read the signed stable amd64 channel using only MeshTor's embedded key."""
+    (work / "lists/partial").mkdir(parents=True)
+    empty = work / "empty"
+    empty.mkdir()
+    config = work / "apt.conf"
+    config.write_text(f'Dir::Etc::parts {json.dumps(str(empty))};\nDir::Etc::main "/dev/null";\n')
+    options = [
+        f"Dir::Etc::sourcelist={SOURCE}", f"Dir::Etc::sourceparts={empty}",
+        "Dir::Etc::trusted=-", f"Dir::Etc::trustedparts={empty}",
+        f"Dir::State={work}", "Dir::State::status=/dev/null",
+        f"Dir::Cache={work}", f"Dir::Log={work}", "APT::Architecture=amd64",
+        "Acquire::Languages=none", "Acquire::https::AllowRedirect=false",
+        "Acquire::AllowInsecureRepositories=false", "APT::Update::Error-Mode=any",
+    ]
+    flags = [item for option in options for item in ("-o", option)]
+    env = dict(PATH="/usr/bin:/bin", LC_ALL="C", APT_CONFIG=str(config))
+    subprocess.run(["/usr/bin/apt-get", *flags, "-qq", "update"], cwd=work, env=env, timeout=120, check=True)
+    entry = subprocess.check_output(["/usr/bin/apt-cache", *flags, "--no-all-versions", "show",
+                                     "agent-garrett:amd64"], cwd=work, env=env, timeout=30, text=True)
+    rows = [line.split(": ", 1) for line in entry.splitlines() if line and line[0] != " " and ": " in line]
+    fields = dict(rows)
+    tag = "v" + fields.get("Version", "")
+    if (len(rows) != len(fields) or fields.get("Package") != "agent-garrett" or fields.get("Architecture") != "amd64"
+            or not re.fullmatch(TAG, tag) or not re.fullmatch("[0-9a-f]{64}", fields.get("SHA256", ""))):
+        raise ValueError("Missing signed Garrett amd64 package")
+    return tag, fields["SHA256"]
+
+
+def latest():
+    def version(value):
+        return tuple(map(int, value[1:].split(".")))
+
+    tag, packaged = stable_release("latest")
+    if packaged:
+        return tag
+    with tempfile.TemporaryDirectory(prefix="garrett-stable-") as temp:
+        work = Path(temp)
+        linux, digest = linux_candidate(work)
+        if not version(DESK_TAG) <= version(linux) < version(tag):
+            raise ValueError("Unexpected Garrett stable Linux version")
+        if stable_release("tags/" + linux) != (linux, True):
+            raise ValueError("Missing matching stable Linux release")
+        url = f"https://github.com/{REPO}/releases/download/{linux}/"
+        if signed_checksum(work, url, linux, f"agent-garrett_{linux[1:]}_amd64.deb") != digest:
+            raise ValueError("Signed Linux index and package manifest disagree")
+        print(f"GitHub {tag} has no Linux packages. Verified stable amd64 release {linux}.", file=sys.stderr)
+        return linux
 
 
 def signed_checksum(work, url, tag, filename):

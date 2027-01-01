@@ -18,6 +18,11 @@ import garrett_release as release
 import publish_iso
 
 
+def github_release(tag, *names):
+    assets = [dict(name=name, state="uploaded") for name in names]
+    return json.dumps(dict(tag_name=tag, draft=False, prerelease=False, assets=assets))
+
+
 class GarrettBuild(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -38,6 +43,63 @@ class GarrettBuild(unittest.TestCase):
                 self.assertRaises(subprocess.CalledProcessError):
             release.prepare(self.work)
         self.assertFalse((self.work / "agent-garrett").exists())
+
+    def test_complete_latest_linux_package_takes_precedence(self):
+        data = github_release("v2.0.1", "agent-garrett-2.0.1-linux-x86_64.tar.gz",
+                              "SHA256SUMS-packages-v2.0.1.txt", "SHA256SUMS-packages-v2.0.1.txt.asc")
+        with patch.object(release, "fetch", return_value=data), patch.object(release, "linux_candidate") as apt:
+            self.assertEqual(release.latest(), "v2.0.1")
+            apt.assert_not_called()
+
+    def test_partial_upload_never_selects_an_older_package(self):
+        portable = "agent-garrett-v2.0.1-linux-x86_64.zip"
+        archive = "agent-garrett-2.0.1-linux-x86_64.tar.gz"
+        manifest = "SHA256SUMS-packages-v2.0.1.txt"
+        for names in [(), (portable, archive), (portable, archive, manifest),
+                      (portable, manifest + ".asc"), (portable, "agent-garrett_2.0.1_amd64.deb")]:
+            with self.subTest(names=names), patch.object(release, "fetch", return_value=github_release("v2.0.1", *names)), \
+                    patch.object(release, "linux_candidate") as apt:
+                with self.assertRaises(ValueError):
+                    release.latest()
+                apt.assert_not_called()
+
+    def test_portable_release_requires_matching_signed_linux_package(self):
+        portable = github_release("v2.0.1", "agent-garrett-v2.0.1-linux-x86_64.zip")
+        linux = github_release("v2.0.0", "agent-garrett-2.0.0-linux-x86_64.tar.gz",
+                               "SHA256SUMS-packages-v2.0.0.txt", "SHA256SUMS-packages-v2.0.0.txt.asc")
+        with patch.object(release, "fetch", side_effect=[portable, linux, portable, linux]) as fetch, \
+                patch.object(release, "linux_candidate", return_value=("v2.0.0", "a" * 64)), \
+                patch.object(release, "signed_checksum", side_effect=["a" * 64, "b" * 64]) as verify:
+            self.assertEqual(release.latest(), "v2.0.0")
+            self.assertTrue(fetch.call_args.args[0].endswith("/releases/tags/v2.0.0"))
+            self.assertEqual(verify.call_args.args[-1], "agent-garrett_2.0.0_amd64.deb")
+            with self.assertRaisesRegex(ValueError, "disagree"):
+                release.latest()
+
+    def test_portable_release_requires_successful_index_verification(self):
+        portable = github_release("v2.0.1", "agent-garrett-v2.0.1-linux-x86_64.zip")
+        with patch.object(release, "fetch", return_value=portable), \
+                patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(100, "apt-get")), \
+                patch.object(subprocess, "check_output") as cache, self.assertRaises(subprocess.CalledProcessError):
+            release.latest()
+        cache.assert_not_called()
+
+    def test_signed_index_must_identify_one_compatible_package(self):
+        row = "Package: agent-garrett\nArchitecture: amd64\nVersion: 2.0.0\nSHA256: " + "a" * 64 + "\n"
+        for invalid in (row + row, row.replace("amd64", "arm64"), row.replace("2.0.0", "../test"),
+                        row.replace("agent-garrett", "other"), row.replace("a" * 64, "invalid")):
+            with self.subTest(invalid=invalid), tempfile.TemporaryDirectory() as work, \
+                    patch.object(subprocess, "run"), patch.object(subprocess, "check_output", return_value=invalid), \
+                    self.assertRaises(ValueError):
+                release.linux_candidate(Path(work))
+
+    def test_portable_release_rejects_rollback_or_wrong_tag(self):
+        for candidate in ("v1.0.0", "v2.0.1", "v2.0.2", "v2.0.0"):
+            with self.subTest(candidate=candidate), \
+                    patch.object(release, "stable_release", side_effect=[("v2.0.1", False), ("v1.9.9", True)]), \
+                    patch.object(release, "linux_candidate", return_value=(candidate, "a" * 64)), \
+                    self.assertRaises(ValueError):
+                release.latest()
 
     def test_signature_failure_prevents_extraction(self):
         with patch.object(release, "latest", return_value="v2.1.0"), \
@@ -76,11 +138,12 @@ class GarrettBuild(unittest.TestCase):
                 entry.size = 3
                 package.addfile(entry, io.BytesIO(b"new"))
         digest = hashlib.sha256(archive.getvalue()).hexdigest()
-        metadata = b'{"tag_name":"v3.20.15","draft":false,"prerelease":false}'
+        name = "agent-garrett-3.20.15-linux-x86_64.tar.gz"
+        metadata = github_release("v3.20.15", name, "SHA256SUMS-packages-v3.20.15.txt",
+                                  "SHA256SUMS-packages-v3.20.15.txt.asc")
         with patch.object(release, "fetch", side_effect=[metadata, archive.getvalue()]) as fetch, \
                 patch.object(release, "signed_checksum", return_value=digest):
             tag, expected, files = release.prepare(self.work)
-        name = "agent-garrett-3.20.15-linux-x86_64.tar.gz"
         self.assertEqual(tag, "v3.20.15")
         self.assertTrue(fetch.call_args.args[0].endswith("/v3.20.15/" + name))
         self.assertEqual((expected / "release.sha256").read_text(), digest + "  " + name + "\n")
