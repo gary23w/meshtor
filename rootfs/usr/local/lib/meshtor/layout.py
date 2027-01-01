@@ -10,7 +10,10 @@ from window_roles import APPLICATIONS
 
 DESKS = ("Browse", "Build", "Play")
 PANEL_HEIGHT = 38
-PINS = ("meshtor-home", "agent-garrett", "meshtor-web", "meshtor-mail", "pcmanfm", "xfce4-terminal", "geany")
+# Keep Studio's saved shortcut names paired with their launchers when pins move.
+PINNED_APPS = {"web": "meshtor-web", "mail": "meshtor-mail", "garrett": "agent-garrett",
+               "files": "pcmanfm", "terminal": "xfce4-terminal", "editor": "geany"}
+PINS = ("meshtor-home", *PINNED_APPS.values())
 
 
 def windows(config):

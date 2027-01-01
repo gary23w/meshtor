@@ -10,7 +10,7 @@ import layout
 import studio
 
 THEME = "MeshTorPrint"
-SHORTCUTS = ("garrett", "web", "mail", "files", "terminal", "editor", "chat", "games", "tools")
+SHORTCUTS = (*layout.PINNED_APPS, "chat", "games", "tools")
 HOME = ("web", "chat", "games", "friends", "files", "tools")
 
 
@@ -90,7 +90,7 @@ def files(root, home, name, value, *, offline=False, settings=None, scale=100):
     pins = re.findall(r"^launcher_item_app = (.*)$", bar, flags=re.M)
     if len(pins) != len(layout.PINS):
         raise ValueError("Missing installed launchers")
-    shortcuts.update(zip(SHORTCUTS[:6], pins[1:]))
+    shortcuts.update(zip(layout.PINNED_APPS, pins[1:]))
     items = [pins[0]] + [shortcuts[key] for key in value["pins"] if not (offline and key == "chat")]
     lines = []
     values = {"panel_position": value["edge"] + " center horizontal",

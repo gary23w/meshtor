@@ -54,7 +54,7 @@ async function test() {
     await page.getByLabel("Move 2 Chat up").click();
     await click("applyDesk");
     await page.waitForSelector("#studio",{state:"hidden"});
-    assert.deepEqual(await page.evaluate(()=>desktop.pins.slice(-2)),["chat","editor"]);
+    assert.deepEqual(await page.evaluate(()=>desktop.pins),["web","mail","garrett","files","terminal","chat","editor"]);
     assert.equal(await page.evaluate(()=>desktop.home[0]),"chat");
     await select("switcher","local");
     await click("openStudio");

@@ -1,5 +1,6 @@
 """The native MeshTor mail window. No browser view, local database or account daemon."""
 from pathlib import Path
+import subprocess
 import sys
 from threading import Thread
 
@@ -16,6 +17,8 @@ import studio
 import sealed_mail
 from mail_client import Mailbox, MailError
 
+PROTON_MAIL = "https://protonmailrmez3lotccipshtkleegetolb73fuirgj7r4o4vfu7ozyd.onion/"
+
 # name, capability, explanation, key label, action, attribution/help
 PROVIDERS = (
     ("Guerrilla Mail", "Receive only", "Get an address for one hour without a key. Anyone who knows the inbox name "
@@ -29,6 +32,8 @@ PROVIDERS = (
     ("Gmail", "Send and receive", "Connect an existing account using a Google OAuth access token "
      "with Gmail read and send permissions. Never enter your Google password. Tokens expire.",
      "OAuth access token", "Open Gmail", "https://developers.google.com/workspace/gmail/api/quickstart/python"),
+    ("Proton Mail", "Webmail", "Sign in on Proton’s onion site to read and send mail in MeshTor Web.",
+     "", "Open Proton Mail", "https://proton.me/support/tor-setup"),
 )
 
 
@@ -340,17 +345,31 @@ class Mail:
                     account.close()
                     raise
             self.run("Connecting to " + name + "…", open_mailbox, self.connected)
-        go = add(self.fields, button(action, connect, "primary"))
+        webmail = name == "Proton Mail"
+        go = add(self.fields, button(action, self.open_proton if webmail else connect, "primary"))
         go.set_halign(Gtk.Align.START)
         if existing:
             existing.connect("changed", lambda entry: go.set_label("Open inbox" if entry.get_text().strip() else action))
         add(self.fields, Gtk.Separator(name="divider"))
-        add(self.fields, label("Mail keeps keys and messages in memory while open. Providers can see and retain "
-                              "your mail. Signing in can identify you.", wrap=True))
-        link = add(self.fields, Gtk.LinkButton.new_with_label(url, name + (" setup ↗" if secret else " ↗")))
+        if webmail:
+            notice = "Signing in can identify you. Closing Mail leaves your Proton session open in Web."
+            self.tell("Sign out in Web when you’re done.")
+        else:
+            notice = ("Mail keeps keys and messages in memory while open. Providers can see and retain "
+                      "your mail. Signing in can identify you.")
+            self.tell("Keys and messages stay in memory for this session.")
+        add(self.fields, label(notice, wrap=True))
+        link = add(self.fields, Gtk.LinkButton.new_with_label(url, name + (" setup" if secret or webmail else "")))
         link.set_halign(Gtk.Align.START)
-        self.tell("Keys and messages stay in memory for this session.")
         self.fields.show_all()
+
+    def open_proton(self):
+        try:
+            subprocess.Popen(["/usr/local/bin/web", PROTON_MAIL], start_new_session=True)
+        except OSError:
+            self.tell("Could not open MeshTor Web.", True)
+        else:
+            self.tell("Continue in MeshTor Web.")
 
     def connected(self, account):
         for i, other in enumerate(self.accounts):

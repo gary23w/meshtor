@@ -43,7 +43,9 @@ Both ends make outbound connections. This handles NAT traversal without a forwar
 
 ### Mail and identity
 
-[Mail](desktop.md#mail) uses a separate HTTPS route to each mailbox provider through the selected Internet’s Tor gateway. Requests stop when web access goes away. Reopen Mail after switching Internets. Tor protects the network path. Providers still receive your account details, addresses and message contents, and recipients can keep copies. Ordinary email has no automatic end-to-end encryption here. Signing in can connect separate sessions to the same person.
+The **Proton Mail** shortcut opens [Proton’s onion site](https://proton.me/tor) in MeshTor Web. The Mail app never handles your Proton credentials or messages. Sign out there when you finish. Closing Mail leaves the Web session open.
+
+For native inboxes, [Mail](desktop.md#mail) uses a separate HTTPS route to each mailbox provider through the selected Internet’s Tor gateway. Requests stop when web access goes away. Reopen Mail after switching Internets. Tor protects the network path. Providers still receive your account details, addresses and message contents, and recipients can keep copies. Ordinary email has no automatic end-to-end encryption here. Signing in can connect separate sessions to the same person.
 
 The app keeps messages and credentials in memory during use. Closing an inbox ends its local session. It does not cancel the account or erase mail held by the provider. Copies on the clipboard may remain accessible to other apps. Anyone who knows a Guerrilla Mail inbox name may be able to read its mail. Avoid temporary mail for private correspondence and account recovery.
 

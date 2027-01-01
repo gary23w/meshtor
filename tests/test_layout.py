@@ -72,7 +72,10 @@ class Layout(unittest.TestCase):
             self.assertIn("taskbar_name = 0", panel)
             self.assertIn("task_centered = 0", panel)
             self.assertNotIn("task_centered = 1", panel)
-            self.assertIn(f"launcher_item_app = /usr/local/share/meshtor/{theme.variant}-agent-garrett.desktop", panel)
+            pins = [Path(line.split(" = ")[1]).stem for line in panel.splitlines()
+                    if line.startswith("launcher_item_app = ")]
+            self.assertEqual(pins[:5], [f"{theme.variant}-{app}" for app in
+                                       ("home", "meshtor-web", "meshtor-mail", "agent-garrett", "pcmanfm")])
             self.assertNotIn("multi_desktop", panel)
             self.assertEqual(panel.count("launcher_item_app = "), len(layout.PINS))
             self.assertIn(f"launcher_item_app = /usr/local/share/meshtor/{theme.variant}-home.desktop", panel)

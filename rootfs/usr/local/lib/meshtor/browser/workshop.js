@@ -284,9 +284,9 @@ const workshop = (() => {
     stage("Desktop","Use this design on Start, Home, the taskbar, window frames, Web controls and Garrett. Individual app prints stay independent.");
     const saved=data.desktop;
     const choice=structuredClone(saved || {edge:"bottom",wall:"keep",title:"left",clock:"24",
-      pins:["garrett","web","mail","files","terminal","editor"],home:["web","chat","games","friends","files","tools"]});
+      pins:["web","mail","garrett","files","terminal","editor"],home:["web","chat","games","friends","files","tools"]});
     if (saved && !press.edited()) selected=saved.code;
-    const options={garrett:"Garrett",web:"Web",mail:"Mail",files:"Files",terminal:"Terminal",
+    const options={web:"Web",mail:"Mail",garrett:"Garrett",files:"Files",terminal:"Terminal",
       editor:"Editor",chat:"Chat",games:"Games",tools:"Tools"};
     const offline=state.mode==="offline";
     const homeNames={...options,friends:offline?"Network":"Friends",chat:offline?"Notes":"Chat"};

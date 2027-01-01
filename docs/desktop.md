@@ -50,7 +50,7 @@ Click a taskbar icon to launch an app. Each open window has a tab with its icon 
 
 Use **Tool selection** to choose permissions for the session, **Agent Garrett** to chat and **Web · Garrett** to sign in. The optional Cloudflare sign-in window is **Web · Cloudflare**.
 
-**Agent Garrett** can launch apps, arrange windows and work in its own Web tabs. Open it from Start or the second taskbar icon. Desktop control and access to dedicated browser tabs are off by default. Enable control only for sessions where you want Garrett to see and operate those tabs. Editing in Neovim requires a second choice. The app also has local tools with your Linux account’s permissions. Keep personal logins separate. Hosted chat sends prompts and tool results to Garrett and can use credits. Signing in identifies you to the service.
+**Agent Garrett** can launch apps, arrange windows and work in its own Web tabs. Open it from Start or click the silhouette just to the right of Mail on the default taskbar. Desktop control and access to dedicated browser tabs are off by default. Enable control only for sessions where you want Garrett to see and operate those tabs. Editing in Neovim requires a second choice. The app also has local tools with your Linux account’s permissions. Keep personal logins separate. Hosted chat sends prompts and tool results to Garrett and can use credits. Signing in identifies you to the service.
 
 Press **Super+G**, choose **Open Garrett**, then **Sign in with Agent Garrett**. The private window opens over MeshTor with page scripts off. Use its **Dark** or **Light** control to change the page theme. Keep the window open until the app connects.
 
@@ -109,7 +109,7 @@ On installed systems, confirmed display and graphics choices stay in your accoun
 
 ### Mail
 
-Open **Mail** from Home or the taskbar, press **Ctrl+M** in Home, or run `mail` in Terminal. Choose a provider to open an inbox directly in the app. Mail needs Tor web access on the selected Internet. You can open the setup window while Tor connects.
+Open **Mail** from Home or the taskbar, press **Ctrl+M** in Home, or run `mail` in Terminal. Choose a provider to open an inbox in Mail or use Proton Mail in MeshTor Web. Mail needs Tor web access on the selected Internet. You can open the setup window while Tor connects.
 
 ![Mail in Loom with Guerrilla Mail selected and the Create address button ready](loom-mail.png)
 
@@ -119,6 +119,7 @@ Open **Mail** from Home or the taskbar, press **Ctrl+M** in Home, or run `mail` 
 | [Temp-Mail.io](https://docs.temp-mail.io/docs/getting-started) | Receive mail until the temporary inbox expires. The provider sets the lifetime and request limits. | Enter your API key and choose **Create address**. |
 | [AgentMail](https://docs.agentmail.to/quickstart) | Create a two-way mailbox on the free plan or reopen one you own. New mailboxes occupy a slot on your account. | Enter your API key. Leave **Existing address** blank to create one, or enter an address and select **Open inbox**. |
 | [Gmail](https://developers.google.com/workspace/gmail/api/auth/scopes) | Use an existing Google mailbox to read and send email. | Choose **Open Gmail** after entering a Google OAuth access token with `gmail.readonly` and `gmail.send` permissions. Never enter your password. Renew expired tokens through Google. |
+| [Proton Mail](https://proton.me/support/tor-setup) | Read and send mail on Proton’s onion site. | Choose **Open Proton Mail** and sign in on Proton’s site in Web. Sign out there when you finish. |
 
 **Copy** puts the active address on the clipboard. Use **Add inbox** for another account and switch addresses from the drop-down. Select a message to read it as plain text. Press **F5** to refresh now. The active inbox checks for new mail every 90 seconds. AgentMail sorts the latest 50 messages between folders. Gmail shows up to 12 recent messages per folder.
 
@@ -130,7 +131,7 @@ Open **Mail** from Home or the taskbar, press **Ctrl+M** in Home, or run `mail` 
 
 For AgentMail or Gmail, choose **Compose** or **Reply**, check the recipient, enter a subject and choose **Send**. Mail accepts one recipient and up to 128 KiB of plain text. Check **Sent** before retrying an uncertain send. The reader skips remote images and attachments. Provider responses over 4 MiB cannot be displayed.
 
-Closing Mail discards the local session. Keep your address and credentials somewhere safe if you plan to reconnect. Mailbox providers can read and retain mail. Keep sensitive messages and account recovery out of temporary inboxes. [Mail and identity](privacy.md#mail-and-identity)
+Closing Mail ends its local inbox sessions. Proton Mail stays open in Web. Keep your address and credentials somewhere safe if you plan to reconnect. Mailbox providers can read and retain mail. Keep sensitive messages and account recovery out of temporary inboxes. [Mail and identity](privacy.md#mail-and-identity)
 
 ### Browse onion sites
 
