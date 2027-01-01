@@ -2,11 +2,11 @@
 
 **Standard is the default.** Start Global, join a private Internet or connect over LAN as usual. Every peer link uses encrypted, padded records with key updates. Standard sends when there is data, plus periodic heartbeats. Timing and volume can reveal activity. To add a fixed schedule and cover traffic, turn on **Settings → Config → TFC mode**, or search for **TFC**. The same switch appears in Privacy. Both settings use one Global discovery pool. A private invitation still grants access to its own group.
 
-The owner controls outgoing timing on this machine. Changing it affects existing desktop peer links and future connections, including after Internet recovery. It does not recall bytes already sent. The setting persists on an installed system. A new live boot starts in Standard. Run `meshtor config tfc` to check the setting, `meshtor config tfc on` to enable it and `meshtor config tfc off` to return to Standard. An independent terminal network command inherits the setting at launch. Restart that command to pick up a change. Use `meshtor tfc serve --password -` or `meshtor tfc connect - -` to request cover for that command explicitly.
+On a Tor boot, wait for **TOR READY** before changing the mode. Config shows **Peer settings unavailable** while the service connects. The owner controls outgoing timing on this machine. Changing it affects existing desktop peer links and future connections, including after Internet recovery. It does not recall bytes already sent. The setting persists on an installed system. A new live boot starts in Standard. Run `meshtor config tfc` to check the setting, `meshtor config tfc on` to enable it and `meshtor config tfc off` to return to Standard. An independent terminal network command inherits the setting at launch. Restart that command to pick up a change. Use `meshtor tfc serve --password -` or `meshtor tfc connect - -` to request cover for that command explicitly.
 
 **For cover in both directions, enable TFC on both machines.** One peer cannot enable cover or a faster rate on another machine. Config shows how many connected links report incoming cover. This is the peer's report, not independent verification of its timing. A change of mode is visible. Cover cannot prevent all traffic analysis or guarantee anonymity. Public posts remain public.
 
-The [0.7.1 image](https://github.com/gary23w/meshtor/releases/tag/v0.7.1) shipped an earlier opt-in design. Use the updated build at both ends and on relays. A link to an old build fails during authentication. There is no attempt to send traffic under the older format. MeshTor draws on [Tinfoil Chat](https://github.com/maqp/tfc) and has its own wire format. This integration has no independent security audit.
+The [0.7.1 image](https://github.com/gary23w/meshtor/releases/tag/v0.7.1) shipped an earlier opt-in design. Use 0.7.2 at both ends and on relays. A link to an old build fails during authentication. There is no attempt to send traffic under the older format. MeshTor draws on [Tinfoil Chat](https://github.com/maqp/tfc) and has its own wire format. This integration has no independent security audit.
 
 ## What uses the protected links
 
@@ -93,7 +93,7 @@ Offline boot disables NetworkManager and MeshTor network services, and drops non
 
 ## Local verification
 
-Run `python3 -m unittest tests.test_tfc tests.test_shelf tests.test_mail tests.test_internets`. After building, run `python3 tests/tfc_pair.py out/bin/live out/bin/meshtor`, `python3 tests/peer_modes.py --offline out/bin/live` and `python3 tests/live_internets.py --offline out/bin/live`. These checks use isolated loopback services and synthetic data.
+Run `python3 -m unittest tests.test_tfc tests.test_shelf tests.test_mail tests.test_internets`. On the Linux build host, run `python3 tests/tfc_pair.py out/bin/live out/bin/meshtor`, `python3 tests/peer_modes.py --offline out/bin/live` and `python3 tests/live_internets.py --offline out/bin/live`. These checks use isolated loopback services and synthetic data. The paired test combines multiple offline roles in a fixture. An ordinary MeshTor OS boot denies offline key operations.
 
 On Linux with user and network namespaces enabled, run `bash tests/tfc_isolation.sh` as a normal user. It loads the offline rules only inside a disposable network namespace and checks both IP families against a dummy interface and loopback.
 

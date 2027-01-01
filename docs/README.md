@@ -1,6 +1,6 @@
 # MeshTor OS guides
 
-[Download MeshTor OS](../README.md) · [Demos and designs](demos.md) · [Release notes for 0.7.1](release-0.7.1.md) · [Customize Loom](loom.md) · [Previous release](release-0.7.0.md)
+[Download MeshTor OS](../README.md) · [Demos and designs](demos.md) · [Release notes for 0.7.2](release-0.7.2.md) · [Customize Loom](loom.md) · [Previous release](release-0.7.1.md)
 
 [![Tour the violet and mint Loom desktop](loom-start.png)](desktop.md)
 
@@ -28,7 +28,7 @@
 - [Find people, follow threads and share Internets in Chat](networks.md#chat-and-private-networks)
 - [Share Global pages](global-pages.md) or [use assets from participating sites](site-images.md)
 - [Choose a network mode and see who can access your data](privacy.md)
-- [Understand peer protection and transfer files offline](tfc.md)
+- [Choose Standard or TFC and transfer files offline](tfc.md)
 - [Review browser permissions and privacy limits](desktop.md#privacy-in-web)
 
 ## Reference

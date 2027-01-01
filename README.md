@@ -10,7 +10,7 @@ MeshTor OS is brought to you by the [Fuck Data Brokers community](https://agent.
 
 Global finds peers automatically and [uses connection quality](docs/privacy.md#how-global-chooses-a-connection) to choose relays and page providers. You can browse as soon as **TOR READY** appears, even with zero peers. No MeshTor account, subscription or router setup required. [See the seven-client test on the public mesh](#live-test-on-the-public-mesh).
 
-**[Download MeshTor OS 0.7.1 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.7.1/meshtor-os-0.7.1-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.7.1) · [Demos and designs](docs/demos.md)
+**[Download MeshTor OS 0.7.2 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.7.2/meshtor-os-0.7.2-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.7.2) · [Demos and designs](docs/demos.md)
 
 **Your Linux desktop.** Press **Ctrl+L** in Web to enter an HTTPS address or a full onion address. You can [install Debian apps](docs/desktop.md#owner-access-and-apps), [start a private room](docs/networks.md#create-a-private-room-for-friends-or-family) or [publish a page](docs/global-pages.md) without renting a server.
 
@@ -18,11 +18,11 @@ Global finds peers automatically and [uses connection quality](docs/privacy.md#h
 
 [![Loom’s Start panel with Garrett, quick launch and network status in a live MeshTor OS VM](docs/loom-start.png)](docs/desktop.md)
 
-**New in 0.7.1** · [Customize Loom](docs/loom.md), hide task names when sharing your screen or review [optional Steam setup](docs/loom.md#steam-for-linux). Chat and public listings can recover after a link drops. Try [Meridian Storm](docs/graphics.md#meridian-storm) while typing in Agent Garrett. [See the test results](docs/testing.md).
+**New in 0.7.2** · [Web](docs/desktop.md#privacy-in-web) starts with scripts off and blocks website downloads. Use **F10** to review the current site. Private [file transfers](docs/tfc.md#transfer-a-file) can recover missing blocks. Mail links to Proton Mail’s onion site, and the [gaming launcher](docs/game-vm.md) can check your selected GPU.
 
-**Building from source** · Standard sends encrypted peer traffic on demand. Open **Settings → Config → TFC mode** to add [fixed outgoing cover](docs/tfc.md). Both modes share the mesh. Both peers need TFC for cover in both directions. A fresh live boot starts in Standard. Update all peers to link v6 together. The published 0.7.1 image still uses the earlier optional profiles.
+**Upgrade all peers and relays together.** This release uses link v6. On a fresh boot, **Standard** sends encrypted, padded peer traffic on demand. To add outgoing cover traffic, open **Settings → Config → TFC mode**. Enable it on both peers for cover in both directions. Both modes use the same mesh. [Check the bandwidth cost](docs/tfc.md#bandwidth-and-privacy).
 
-Press **Super+G** to connect Agent Garrett with a private key. The sign-in window works without page scripts. If Tor drops, hosted requests stay offline. [See the walkthrough](docs/desktop.md#open-agent-garrett) · [Release notes](docs/release-0.7.1.md)
+Press **Super+G** to connect Agent Garrett with a private key. The sign-in window works without page scripts. If Tor drops, hosted requests stay offline. [See the walkthrough](docs/desktop.md#open-agent-garrett) · [Release notes](docs/release-0.7.2.md)
 
 ## Try the demos
 

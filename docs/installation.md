@@ -4,25 +4,25 @@
 
 ## Verify the download
 
-Download the [0.7.1 ISO](https://github.com/gary23w/meshtor/releases/download/v0.7.1/meshtor-os-0.7.1-amd64.iso) and [SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.7.1/SHA256SUMS). Open a terminal in the download folder and run the command for your system.
+Download the [0.7.2 ISO](https://github.com/gary23w/meshtor/releases/download/v0.7.2/meshtor-os-0.7.2-amd64.iso) and [SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.7.2/SHA256SUMS). Open a terminal in the download folder and run the command for your system.
 
 | System | Command |
 | --- | --- |
-| Windows PowerShell | `Get-FileHash .\meshtor-os-0.7.1-amd64.iso -Algorithm SHA256` |
-| Linux | `sha256sum meshtor-os-0.7.1-amd64.iso` |
-| macOS | `shasum -a 256 meshtor-os-0.7.1-amd64.iso` |
+| Windows PowerShell | `Get-FileHash .\meshtor-os-0.7.2-amd64.iso -Algorithm SHA256` |
+| Linux | `sha256sum meshtor-os-0.7.2-amd64.iso` |
+| macOS | `shasum -a 256 meshtor-os-0.7.2-amd64.iso` |
 
 Compare all 64 characters with the ISO entry in SHA256SUMS. Uppercase and lowercase are equivalent. If they differ, discard the download.
 
 ```text
-012f46a3ecc99071f684d99a5c572bbc360f3007a44a3a10a49c33962b9bb17e  meshtor-os-0.7.1-amd64.iso
+917ee825208ecdb13e8202ed091f1aa00779641c76f97d1354de0e4fc3e6c6d2  meshtor-os-0.7.2-amd64.iso
 ```
 
 The ISO is unsigned. Matching hashes help detect corruption. For stronger assurance, check the value through an independent trusted source. Someone who replaces both the ISO and the checksum can make them match.
 
 ## Prepare a VM or USB drive
 
-On Windows with WSLg or Linux with KVM, the [optional QEMU launcher](https://github.com/gary23w/meshtor/releases/download/v0.7.1/meshtor-launcher-0.7.1.zip) keeps an accelerated desktop in proportion when you resize its window. Extract the ZIP, put the verified ISO beside its README and follow the [host setup instructions](build.md#trying-a-build). Check the ZIP against [SOURCE-SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.7.1/SOURCE-SHA256SUMS).
+On Windows with WSLg or Linux with KVM, the [optional QEMU launcher](https://github.com/gary23w/meshtor/releases/download/v0.7.2/meshtor-launcher-0.7.2.zip) keeps an accelerated desktop in proportion when you resize its window. Extract the ZIP, put the verified ISO beside its README and follow the [host setup instructions](build.md#trying-a-build). Check the ZIP against [SOURCE-SHA256SUMS](https://github.com/gary23w/meshtor/releases/download/v0.7.2/SOURCE-SHA256SUMS).
 
 - **Virtual machine** — Create a 64-bit Linux VM. Select the ISO as its virtual DVD and boot from it. You can skip the virtual hard disk for a live session. For an encrypted install, attach a new blank virtual disk. See the [QEMU examples](build.md#trying-a-build).
 - **USB drive** — Back up the USB drive first. Use a disk image writer, select the ISO as the source, check the target drive and write the image directly. **This erases the USB drive.** Copying the ISO as a file will not make a blank USB bootable. Restart the PC and select the USB drive from its boot menu.
@@ -31,7 +31,7 @@ On Windows with WSLg or Linux with KVM, the [optional QEMU launcher](https://git
 
 Boot from your USB drive or virtual DVD and choose **Start MeshTor OS live**. If the display stays blank, try **Safe graphics**. To keep files across boots, follow the [installation steps](#encrypted-installation).
 
-These steps describe the standard live desktop. Images built from this source protect all mesh connections automatically. [Check the bandwidth cost](tfc.md) before using a metered connection. Only the dedicated offline sender and receiver under **Offline file transfer** disable networking completely.
+A new live session starts in **Standard**. Each mesh link uses encrypted, padded records. For scheduled cover traffic, wait for **TOR READY** and turn on **Settings → Config → TFC mode**. [Check the bandwidth cost](tfc.md#bandwidth-and-privacy) before using it on a metered connection. The two roles under **Offline file transfer** disable networking completely.
 
 ![Live administrator prompt before entering a password in a live VM](live-password.png)
 
@@ -105,9 +105,9 @@ The [network list](../rootfs/usr/local/lib/meshtor/networks.py) saves up to 64 n
 
 ## Updating Agent Garrett
 
-The [0.7.1 release](release-0.7.1.md) includes the signed Agent Garrett 1.1.80 package and a separate [MeshTor build of the desk](build.md#checking-garrett-before-release). A newer user-installed Garrett takes precedence. A version without MeshTor theme support uses its own theme controls.
+The [0.7.2 release](release-0.7.2.md) includes the signed Agent Garrett 1.1.80 package and a separate [MeshTor build of the desk](build.md#checking-garrett-before-release). A newer user-installed Garrett takes precedence. A version without MeshTor theme support uses its own theme controls.
 
-In a regular **Web** tab, open [Agent Garrett downloads](https://gary23w.github.io/agent-garrett/) and click **Upgrade Garrett on MeshTor OS**. You can also use **Upgrade Agent Garrett** in the MeshTor OS section. In the hardened build, confirm with **Check and install** in the browser toolbar. Closing that notice cancels the request. Only the local updater chooses and verifies the package. Wait for **Done**. An open app can finish its work. The launcher uses the updated version the next time you open Garrett.
+In a regular **Web** tab, open [Agent Garrett downloads](https://gary23w.github.io/agent-garrett/) and click **Upgrade Garrett on MeshTor OS**. You can also use **Upgrade Agent Garrett** in the MeshTor OS section. Confirm with **Check and install** in the browser toolbar. Closing that notice cancels the request. Only the local updater chooses and verifies the package. Wait for **Done**. An open app can finish its work. The launcher uses the updated version the next time you open Garrett.
 
 The original 0.6.0 ISO predates the button. On an encrypted installation from that image, the owner can [enable upgrades once](https://gary23w.github.io/agent-garrett/meshtor.html#setup). The setup package checks for the original browser and launcher before adding support. Restart Web afterward. MeshTor OS 0.6.1 and later include the updater. Skip this setup on those versions.
 
@@ -117,8 +117,10 @@ Each upgrade uses the signed Agent Garrett APT repository through MeshTor and ch
 
 ## Updating a system
 
-**Moving to MeshTor OS 0.7.1** requires new boot media. Updating Agent Garrett alone leaves the operating system unchanged. Run `status --version` to check the booted version.
+**Moving to MeshTor OS 0.7.2** requires new boot media. Updating Agent Garrett alone leaves the operating system unchanged. Run `status --version` to check the booted version.
+
+**Upgrade peers and relays together.** MeshTor OS 0.7.2 changes the [peer link format](tfc.md). An older peer cannot join a 0.7.2 link. Global web access still works with zero peers when Tor is ready.
 
 **Live sessions** disappear at shutdown. Save anything you need to encrypted storage first. Download the ISO and SHA256SUMS from the same release. Verify the hash, write the ISO to fresh media and boot it. Keep the previous working image until you have tested the new one. You may need to enter Wi-Fi settings again. Booting the live OS does not change a standalone MeshTor installation.
 
-**Installed systems** can update Debian packages through MeshTor with `sudo apt update` and `sudo apt upgrade`. Reboot after kernel updates. MeshTor-specific programs and policy files come from the image and have no automatic update channel. Debian package updates alone will not upgrade an older installation to 0.7.1. Make a verified encrypted backup of your files, settings, saved network keys and invitations. Try 0.7.1 live before reinstalling. **Running the installer again erases the entire selected disk.**
+**Installed systems** can update Debian packages through MeshTor with `sudo apt update` and `sudo apt upgrade`. Reboot after kernel updates. MeshTor-specific programs and policy files come from the image and have no automatic update channel. Debian package updates alone will not upgrade an older installation to 0.7.2. Make a verified encrypted backup of your files, settings, saved network keys and invitations. Try 0.7.2 live before reinstalling. **Running the installer again erases the entire selected disk.**

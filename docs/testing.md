@@ -6,6 +6,21 @@ See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer test
 
 ## What we tested
 
+### Release 0.7.2 checks
+
+We used the verified 0.7.1 Debian base, kernel, installer and boot loaders. We updated the GRUB menu, rebuilt the three Rust programs and Storm, installed the signed Agent Garrett 1.1.80 package and regenerated all three desktop profiles. The ISO is unsigned. [Verify the download](installation.md#verify-the-download).
+
+- Diskless BIOS and UEFI guests showed `MeshTor OS 0.7.2` in Terminal. Both opened Web with scripts off and showed the download restriction under **F10**. With no network adapter, Config reported that peer settings were unavailable.
+- A separate Private boot reached the Tor Project check and Debian over HTTPS with scripts off. The Tor Project confirmed a Tor connection. Both the MeshTor and nftables services were active. With zero peers, `meshtor config tfc` reported Standard on first use. We enabled TFC and switched back in Terminal. Config then showed Standard.
+
+- The combined runtime passed 496 Python tests. All five offline browser suites passed. In an isolated WebKitGTK session the [file checks](../tests/web_files.py) blocked attachments, PDFs, script-created downloads and direct engine downloads. We also ran the account fixtures, media playback, page navigation, desktop design, private startup, Mail and Chat checks. The offline firewall test blocked IPv4 and IPv6 on a virtual interface while allowing loopback.
+- The release build passed 418 Rust tests with Tor support. The link tests share a process-wide limit of 16 connections. The build runs them in sequence so separate test networks cannot exhaust that limit. The relay test allows time for the sender to record a successful forward and checks that the count is exactly one. It also passed 20 consecutive standalone runs.
+- With two temporary clients on one host, [Global Web](../tests/live_global_web.py) passed two Tor Project HTTPS checks while transferring a signed 231,400-byte page. The page verified in full and revoking web access closed the lease. In the offline Internet test, the gateway refused external DNS queries when the page service stopped.
+- The [private room test](../tests/peer_modes.py) switched between Standard, one-sided TFC, two-sided TFC and Standard again over live Tor. Chat passed both ways. A 1 MiB transfer completed in 3.61 seconds in Standard. A second 1 MiB transfer with a deliberately missing block recovered and verified in 19.72 seconds. These are single runs on one host. The tests used synthetic data and temporary identities.
+- The [paired test](../tests/tfc_pair.py) ran on the build host in a loopback-only namespace. It checked idle record counts, fast mode consent, private Files and the offline handoff. The normal OS role refused offline key generation as intended.
+
+Both OpenGL probes compiled from the launcher archive. Steam routing tests used fixtures. This release check did not include a Steam login or gameplay, a physical hardware boot, an encrypted reinstall or a sustained frame-rate benchmark.
+
 ### Hardened Web build after 0.7.1
 
 The [browser test](../tests/web_files.py) runs the installed WebKitGTK browser on a disposable desktop with only loopback. Run `python3 -IB tests/web_files.py --disposable` as the desktop user with an empty Downloads folder. The local HTTP fixture answers every request itself. It checks that an inline page renders, HTML attachments, binary files and PDFs are blocked, and a direct WebKit download receives zero bytes and creates no file. It also checks script opt-in, script-created links, dialog suppression and permission resets on a new tab and a cross-host redirect.
@@ -14,7 +29,7 @@ The local image used the 0.7.1 runtime with four browser files replaced. BIOS an
 
 ### Standard and TFC on link v6
 
-The current source starts in Standard. Run `python3 tests/tfc_pair.py out/bin/live out/bin/meshtor` to check record counts on loopback, a mixed link, two-sided cover, mutually approved fast transfers and switching back without reconnecting. Run `python3 tests/peer_modes.py --live-tor out/bin/live` to repeat private chat and transfers over Tor. This second test discards a data block at the receiving application once and verifies the resulting file and subsequent chat.
+MeshTor OS 0.7.2 starts in Standard. Run `python3 tests/tfc_pair.py out/bin/live out/bin/meshtor` to check record counts on loopback, a mixed link, two-sided cover, mutually approved fast transfers and switching back without reconnecting. Run `python3 tests/peer_modes.py --live-tor out/bin/live` to repeat private chat and transfers over Tor. This second test discards a data block at the receiving application once and verifies the resulting file and subsequent chat.
 
 The file tests also exercise a returning peer, changed offers and source edits, storage beyond the old 16 MiB limit, cancellation, retries, destination races and malformed blocks. The [mode guide](tfc.md) explains the difference between fixed outgoing cover and a report of incoming cover.
 

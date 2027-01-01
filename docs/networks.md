@@ -126,7 +126,7 @@ For Chat, people on the same home Wi-Fi follow the same steps. Their connections
 
 In a private room select the audience first, then choose **Files → Host files**. Confirm the file selection and audience. A room-wide offer is also announced to later arrivals. Selecting a single member first restricts the offer and download to that peer's full session address.
 
-In the current source, offer up to 12 regular files of up to 1 GiB each. Small snapshots share a 16 MiB memory budget. The sender reads larger files through a read-only descriptor and checks each window against its original digest. Keep the source unchanged. There is no shared drive or remote path lookup.
+In 0.7.2, offer up to 12 regular files of up to 1 GiB each. Small snapshots share a 16 MiB memory budget. The sender reads larger files through a read-only descriptor and checks each window against its original digest. Keep the source unchanged. There is no shared drive or remote path lookup.
 
 The recipient picks an offer and chooses **Save copy**. Files above 16 MiB need temporary space beside the destination and a filesystem that supports hard links. Keep the room open for automatic retries. The same peer must offer the same file again within three minutes of the last progress. The receiver checks length and SHA-256 before publishing a new file and refuses to overwrite an existing one. The digest comes from the sender and cannot establish that a file is safe. See [peer timing and transfer limits](tfc.md).
 

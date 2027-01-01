@@ -12,7 +12,7 @@
 
 ## Peer connections
 
-All peer links in the current source use [encrypted fixed-size records and per-record key updates](tfc.md). Standard sends on demand and exposes activity timing. **Settings → Config → TFC mode** adds a fixed outgoing schedule, including cover while idle. Incoming timing depends on the sender. Web and public DNS still follow the active Internet's gateway settings. Only the offline file transfer roles handle handoff keys on MeshTor OS. A public audience can read a public post even when each connection is protected.
+All peer links in 0.7.2 use [encrypted fixed-size records and per-record key updates](tfc.md). Standard sends on demand and exposes activity timing. **Settings → Config → TFC mode** adds a fixed outgoing schedule, including cover while idle. Incoming timing depends on the sender. Web and public DNS still follow the active Internet's gateway settings. Only the offline file transfer roles handle handoff keys on MeshTor OS. A public audience can read a public post even when each connection is protected.
 
 ## Agent Garrett in MeshTor OS
 
@@ -78,7 +78,7 @@ Existing [Tor streams](https://spec.torproject.org/tor-spec/opening-streams.html
 
 In [MeshTor OS 0.7.0](web-surfing.md), if several HTTPS connections fail together during setup, up to six can use the same replacement group. Each connection can retry once before Web receives a socket. An explicit refusal still stops the attempt. A Global onion download can also signal local bandwidth demand after 64 KiB. It keeps its onion route. This signal does not change the dedicated account connection or any private Internet.
 
-The hardened build blocks file downloads in Web and keeps [script permissions](desktop.md#privacy-in-web) off by default. The browser still processes page content and allowed resources, including images. A malicious site could exploit an engine defect or trick someone into revealing sensitive information. Keep WebKitGTK and system libraries current. [Debian tracks WebKitGTK security updates](https://security-tracker.debian.org/tracker/source-package/webkit2gtk).
+MeshTor OS 0.7.2 blocks file downloads in Web and keeps [script permissions](desktop.md#privacy-in-web) off by default. The browser still processes page content and allowed resources, including images. A malicious site could exploit an engine defect or trick someone into revealing sensitive information. Keep WebKitGTK and system libraries current. [Debian tracks WebKitGTK security updates](https://security-tracker.debian.org/tracker/source-package/webkit2gtk).
 
 Web can keep a live page in memory for Back and Forward within an ordinary site session. It may contain unfinished text. The dedicated account window, Garrett and Cloudflare dashboard hosts, managed tabs, text mode, script-disabled views and public asset packs do not opt in. A non-GET response, a URL rejected by the tab history checks, a non-200 status, `no-store` or `no-cache` turns restoration off for the rest of that view. Closing the site releases the view. The separate address history can still hold eligible URLs as described in [Back, Forward and Home](desktop.md#back-forward-and-home).
 
