@@ -9,6 +9,8 @@ User=meshnet
 Group=meshdesk
 RuntimeDirectory=meshtor
 RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=restart
+Environment=MT_LIVE_SESSION=1
 Environment=HOME=/run/meshtor/private
 Environment=XDG_CACHE_HOME=/run/meshtor/private/cache
 Environment=XDG_DATA_HOME=/run/meshtor/private/data
@@ -16,7 +18,7 @@ Environment=XDG_STATE_HOME=/run/meshtor/private/state
 ExecStartPre=/usr/bin/install -m 0700 -d /run/meshtor/private
 ExecStart=/usr/local/lib/meshtor/live
 Restart=always
-RestartSec=7
+RestartSec=3
 UMask=0077
 StandardOutput=null
 StandardError=null

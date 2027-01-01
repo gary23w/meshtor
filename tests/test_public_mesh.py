@@ -10,8 +10,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rootfs/usr/local/lib/meshtor"))
 import pages
 from discussions import Discussions, line, post_id
-from hub import Stream
-from public_mesh import Relay, HOPS, MAX_PACKET, MAX_ROUTES, MAX_SEEN, LIMITS, branches
+from hub import Hub, Stream
+from public_mesh import Relay, HOPS, MAX_PACKET, MAX_RECENT, MAX_ROUTES, MAX_SEEN, LIMITS, branches
 
 
 class Wire:
@@ -60,7 +60,8 @@ class Mesh(unittest.TestCase):
 
         nodes["0"].publish(wires["0"], "0", self.question, 100, 1)
         deliver("0")
-        self.assertEqual(wires["1"].lines, [])  # Direct plaintext already delivered
+        # The direct broadcast might have been lost. Chat coalesces the two copies.
+        self.assertEqual(wires["1"].lines[0][1:], (post_id("0", self.question), self.question))
         author, tag, body = wires["12"].lines.pop()
         view = Discussions()
         post = view.receive(author, body, relay_id=tag)
@@ -112,7 +113,7 @@ class Mesh(unittest.TestCase):
         self.c.peers.add("a")
         Relay().receive(self.b, "a", self.packet, 100, 1)
         Relay().receive(self.c, "b", self.b.packets.pop()[1], 101, 2)
-        self.assertEqual(self.c.lines, [])
+        self.assertEqual(self.c.lines[0][1:], (post_id("a", self.question), self.question))
         self.b.capable.remove("c")
         Relay().receive(self.b, "a", self.packet, 100, 1)
         self.assertEqual(self.b.packets, [])
@@ -189,7 +190,10 @@ class Mesh(unittest.TestCase):
         wire.link_costs = {"fast": .13, "other": .49, "slow": .94, "stuck": float("inf")}
         self.origin.publish(wire, "owner", self.question, 100, 1)
         self.assertEqual([p for p, _ in wire.packets], ["fast", "other"])
-        self.assertEqual(sum(1 + json.loads(raw)[3] for _, raw in wire.packets), LIMITS["post"])
+        allocated = sum(1 + json.loads(raw)[3] for _, raw in wire.packets)
+        held = next(reversed(self.origin.recent.values())).spare
+        self.assertGreater(held, 0)
+        self.assertEqual(allocated + held, LIMITS["post"])
         wire.packets.clear()
         wire.link_costs.update(fast=float("inf"), slow=.16)
         self.origin.advertise(wire, self.site, 101, 2)
@@ -199,6 +203,100 @@ class Mesh(unittest.TestCase):
         self.assertEqual(branches(wire.peers, b"x", 1, ("fast",), wire.link_costs), [("slow", 0)])
         wire.link_costs["fast"] = .05
         self.assertEqual(branches(wire.peers, b"x", 1, costs=wire.link_costs), [("fast", 0)])
+
+    def test_replacement_bridge_gets_post_reply_and_listing_after_failure(self):
+        origin, bridge, end = Relay(), Relay(), Relay()
+        first = Wire("dead")
+        root = post_id("a", self.question)
+        answer = line("Still here", "GuestA", root)
+        for body in (self.question, answer):
+            origin.publish(first, "a", body, 100, 1)
+        origin.advertise(first, self.site, 100, 1)
+        self.assertEqual(len(first.packets), 3)
+        # Drop the entire first transmission. The sender never sees an ACK.
+        replacement, middle, last = Wire("b"), Wire("a", "c"), Wire("b")
+        origin.tick(replacement, 102, 3)
+        self.assertEqual(len(replacement.packets), 3)
+        for (_, lost), (_, resent) in zip(first.packets, replacement.packets):
+            self.assertEqual(json.loads(lost)[4], json.loads(resent)[4])
+            bridge.receive(middle, "a", resent, 103, 4)
+        self.assertEqual(len(middle.packets), 3)
+        ads = [end.receive(last, "b", raw, 104, 5) for _, raw in middle.packets]
+        self.assertEqual([row[2] for row in last.lines], [self.question, answer])
+        self.assertEqual(ads[-1][1]["token"], self.site["token"])
+        self.assertTrue(ads[-1][1]["via"])
+
+    def test_link_receipt_and_retry_limits(self):
+        self.a.packets.clear()
+        middle = Relay()
+        endpoint = Wire("a")
+        middle.receive(endpoint, "a", self.packet, 100, 1)
+        middle.tick(endpoint, 101, 2)
+        ack = endpoint.packets.pop()[1]
+        with self.assertRaises(ValueError):
+            self.origin.confirmed(self.a, "unknown", ack)
+        self.a.capable.add("other")
+        self.origin.confirmed(self.a, "other", ack)
+        self.assertFalse(next(iter(self.origin.recent.values())).known)
+        self.a.capable.remove("other")
+        self.origin.tick(self.a, 105, 6)
+        self.origin.tick(self.a, 110, 11)
+        self.assertEqual(len(self.a.packets), 1)
+        middle.receive(endpoint, "a", self.a.packets.pop()[1], 111, 12)
+        self.assertEqual(len(endpoint.lines), 1)
+        self.origin.confirmed(self.a, "b", ack)
+        self.origin.tick(Wire(), 112, 13)
+        self.origin.tick(self.a, 113, 14)
+        self.assertFalse(self.a.packets)
+        self.assertEqual(next(iter(self.origin.recent.values())).known, {"b"})
+
+    def test_repeated_churn_never_replenishes_credits_or_expiry(self):
+        origin = Relay()
+        wire = Wire("one", "two", "three")
+        origin.publish(wire, "a", self.question, 100, 1)
+        origin.advertise(wire, self.site, 100, 1)
+        for n in range(2, 45):
+            wire.relays = wire.capable = {f"new{n}", f"other{n}"}
+            origin.tick(wire, 100+n, n)
+        for kind, credits in LIMITS.items():
+            frames = [json.loads(raw) for _, raw in wire.packets if json.loads(raw)[4][0] == kind]
+            self.assertGreater(len(frames), 2)
+            self.assertEqual(sum(1 + f[3] for f in frames), credits)
+        self.assertFalse(origin.recent)
+        self.origin.tick(Wire("new"), 160, 3)
+        self.assertFalse(self.origin.recent)
+        self.origin.publish(Wire(), "a", self.question, 200, 10)
+        self.origin.tick(Wire("late"), 199, 70)
+        self.assertFalse(self.origin.recent)
+
+    def test_withdrawing_or_replacing_listing_cancels_repairs(self):
+        relay = Relay()
+        relay.advertise(self.a, self.site, 101, 2)
+        relay.expire_listing(self.site["token"], "Different title")
+        self.assertFalse(relay.recent)
+        relay.advertise(self.a, self.site, 103, 4)
+        relay.expire_listing()
+        self.assertFalse(relay.recent)
+
+    def test_listing_is_retried_after_local_rate_limit(self):
+        hub = Hub("global", control="/dev/null")
+        hub.records["test"] = self.site
+        hub.active = "test"
+        hub.room = hub.public = Wire("b")
+        hub.room.ready = True
+        hub.public.lines = lambda: ()
+        sent = []
+        hub.public.post = lambda target, raw: sent.append((target, raw))
+        with patch("hub.time.time", return_value=100):
+            for now in (100, 101, 102):
+                hub.last_ad = 0
+                hub.directory_tick(now)
+            self.assertTrue(hub.pending_ad)
+            sent.clear()
+            hub.directory_tick(111)
+            self.assertFalse(hub.pending_ad)
+            self.assertTrue(any(peer == "b" for peer, _ in sent))
+            self.assertFalse(any(peer == "*" for peer, _ in sent))
 
     def test_secondary_branch_spreads_work_without_losing_best_path(self):
         costs = {"primary": .1, "a": .3, "b": .34, "slow": .9}
@@ -218,6 +316,7 @@ class Mesh(unittest.TestCase):
             self.origin.publish(self.a, "a", str(i), 110+i, 10+i)
             self.a.packets.clear()
         self.assertEqual(len(self.origin.seen), MAX_SEEN)
+        self.assertLessEqual(len(self.origin.recent), MAX_RECENT)
         self.assertEqual(len(self.origin.routes), MAX_ROUTES)
         self.b.capable.add("d")
         middle = Relay()

@@ -18,7 +18,7 @@ if __name__ == "__main__":
     desk.use_print("chat")
 from desk import *
 from shelf import Shelf, ALL
-from discussions import CREDENTIAL, HANDLE, Discussions, Message, line
+from discussions import CREDENTIAL, HANDLE, Discussions, Message, line, post_id
 from chat_internets import Internets, invitation
 from chat_feed import Feed
 import chat_style
@@ -208,6 +208,11 @@ class Chat:
         self.logs = collections.OrderedDict()
         self.drafts = collections.OrderedDict()
         self.pending = {}
+        self.recent_public = collections.OrderedDict()
+        self.outbox = collections.deque()
+        self.flushing = False
+        self.queue_public = not self.private and not set(Path("/proc/cmdline").read_text().split()).intersection(
+            {"meshtor.offline", "meshtor.private"})
         self.seq = 0
         self.current, self.page, self.topic = ALL, "chat", ""
         self.previous_view = ("chat", "")
@@ -597,9 +602,10 @@ class Chat:
         self.title.configure(text=title)
         self.note.configure(text=note)
         ready = bool(total) if self.current == ALL else self.peers.get(self.current, False)
-        self.sendbtn.configure(state="normal" if ready else "disabled", bg=MINT if ready else PANEL, disabledforeground=DIM,
+        can_queue = self.queue_public and self.current == ALL and not ready
+        self.sendbtn.configure(state="normal" if ready or can_queue else "disabled", bg=MINT if ready else PANEL, disabledforeground=DIM,
                                highlightbackground=MINT if ready else LINE,
-                               text="Reply" if self.page == "thread" else "Send")
+                               text="Queue" if can_queue else "Reply" if self.page == "thread" else "Send")
         if self.page == "internets":
             return
         if self.ready != ready:
@@ -607,7 +613,8 @@ class Chat:
             if not ready and self.me:
                 msg = "This peer has left. Your draft stays in this conversation."
                 if self.current == ALL:
-                    msg = "Sending starts when someone connects."
+                    msg = ("Queued public messages send when a peer connects. Keep Chat open."
+                           if can_queue else "Sending starts when someone connects.")
                     if self.host:
                         msg = "Share your Network code privately to invite someone."
                 self.status(msg, GOLD)
@@ -735,6 +742,20 @@ class Chat:
             self.append(destination, "MeshTor", "A possible invitation or room code was hidden.")
             return
         if destination == ALL and not self.private:
+            # A signed repair and a direct line can cross in either order.
+            # A second intentional line on the same channel is still valid.
+            if not mine:
+                key = (relay_id or post_id(address, body), body)
+                now = time.monotonic()
+                prior = self.recent_public.get(key)
+                balance = prior[0] if prior and now - prior[1] < 75 else 0
+                delta = -1 if relay_id else 1
+                self.recent_public[key] = (balance + delta, now)
+                if balance * delta < 0:
+                    return
+                self.recent_public.move_to_end(key)
+                if len(self.recent_public) > 2048:
+                    self.recent_public.popitem(last=False)
             message = self.discussions.receive(address, body, mine, relay_id)
             if message.peer in self.discussions.names:
                 self.schedule_people()
@@ -862,7 +883,30 @@ class Chat:
         else:
             self.empty.place_forget()
 
-    def transmit(self, destination, payload, display=None):
+    def queue_line(self, payload, display, draft):
+        if (not self.queue_public or not isinstance(display, str) or not valid_text(payload)
+                or CREDENTIAL.search(payload) or len(self.outbox) >= 64):
+            return False
+        self.outbox.append((payload, display, draft))
+        self.status(f"{len(self.outbox)} queued in memory for Public chat. Keep Chat open.", GOLD)
+        self.schedule_flush()
+        return True
+
+    def schedule_flush(self):
+        if self.outbox and self.me and self.peers and not self.flushing:
+            self.flushing = True
+            self.root.after(650, self.flush_public)
+
+    def flush_public(self):
+        self.flushing = False
+        if not self.outbox or not self.me or not self.peers:
+            return
+        payload, display, draft = self.outbox[0]
+        if self.transmit(ALL, payload, display, draft=draft):
+            self.outbox.popleft()
+        self.schedule_flush()
+
+    def transmit(self, destination, payload, display=None, *, draft=None):
         if not self.peers or (destination != ALL and not self.peers.get(destination)):
             return False
         if display is not None and len(self.pending) >= 64:
@@ -877,7 +921,7 @@ class Chat:
             return False
         if display is not None:
             public = payload if destination == ALL and not self.private else None
-            self.pending[tag] = (destination, display, self.draft_key(), public)
+            self.pending[tag] = (destination, display, draft if draft is not None else self.draft_key(), public)
         return True
 
     def send_text(self):
@@ -909,7 +953,12 @@ class Chat:
         else:
             payload = value
         display = Message("You", "Direct invitation shared") if invitation(value) else value
-        if self.transmit(self.current, payload, display):
+        if self.current == ALL and self.queue_public and (not self.peers or self.outbox):
+            if self.queue_line(payload, display, self.draft_key()):
+                self.compose.delete(0, "end")
+            else:
+                self.status("The queue is full. Your text is still in the editor.", WARN)
+        elif self.transmit(self.current, payload, display):
             self.compose.delete(0, "end")
         else:
             self.status("Not sent. Wait for the intended recipient or try again.", WARN)
@@ -937,6 +986,8 @@ class Chat:
                 self.status(f"Queued for {count} of {eligible} direct peers. No read receipts.",
                             MINT if count == eligible else GOLD)
         else:
+            if dest == ALL and public and self.queue_line(public, text, draft):
+                return
             self.append(dest, "MeshTor", "Not sent. Peer unavailable or queue full.")
             self.restore_draft(text, draft)
             self.status("Not sent. Check the connection and try again.", WARN)
@@ -954,6 +1005,7 @@ class Chat:
         elif op == "PEERS":
             before = set(self.peers)
             self.peers = {s.split(":")[0]: s.endswith(":1") for s in fields[1].split()}
+            self.schedule_flush()
             if self.private:
                 self.shelf.sync(set(self.peers) - before, self.peers)
             self.draw()
@@ -986,8 +1038,9 @@ class Chat:
             self.status("Some messages were missed because the local queue filled.", GOLD)
         elif op == "END":
             self.me = self.invite = ""
-            for _, text, draft, _ in self.pending.values():
-                self.restore_draft(text, draft)
+            for dest, text, draft, public in self.pending.values():
+                if not (dest == ALL and public and self.queue_line(public, text, draft)):
+                    self.restore_draft(text, draft)
             self.pending.clear()
             self.peers.clear()
             self.draw()

@@ -1,5 +1,6 @@
 """Offline checks for Chat's public feed and opt-in Internet discovery."""
 import os
+from collections import OrderedDict, deque
 from pathlib import Path
 import queue
 import socket
@@ -15,9 +16,10 @@ LIB = Path(__file__).resolve().parents[1] / "rootfs/usr/local/lib/meshtor"
 sys.path.insert(0, str(LIB))
 import chat
 import chat_internets
-from discussions import CREDENTIAL, Discussions, line
+from discussions import CREDENTIAL, Discussions, line, post_id
 from hub import Hub
 import pages
+from public_mesh import PREFIX, RECEIPT
 from portal import LocalServer
 
 ME, ALICE, BOB = ("fd" + x * 30 for x in "012")
@@ -63,6 +65,59 @@ class Topics(unittest.TestCase):
         self.assertIsNone(chat_internets.invitation("mt1.t" + "="*64))
 
 
+class Recovery(unittest.TestCase):
+    def setUp(self):
+        c = self.chat = chat.Chat.__new__(chat.Chat)
+        c.me, c.private, c.queue_public = ME, False, True
+        c.current, c.page, c.topic = chat.ALL, "chat", ""
+        c.discussions = Discussions()
+        c.recent_public = OrderedDict()
+        c.outbox, c.pending, c.peers = deque(), {}, {}
+        c.flushing, c.seq = False, 0
+        c.link = SimpleNamespace(outgoing=queue.Queue())
+        c.draw = c.schedule_people = lambda: None
+        c.append = c.status = lambda *args: None
+        self.callbacks = []
+        c.root = SimpleNamespace(after=lambda ms, callback: self.callbacks.append(callback))
+
+    def test_coalesce_both_arrival_orders_and_deliver_distinct_repeats(self):
+        c = self.chat
+        body = line("Hello", "Alice")
+        key = post_id(ALICE, body)
+        for relay in ("", key, key, ""):
+            c.accept(chat.ALL, BOB if relay else ALICE, body, relay_id=relay)
+        self.assertEqual(c.discussions.serial, 2)
+        c.accept(chat.ALL, ALICE, body)
+        self.assertEqual(c.discussions.serial, 3)
+
+    def test_queued_reply_survives_failed_send_and_preserves_parent(self):
+        c = self.chat
+        parent = post_id(ALICE, "First")
+        reply = line("Back", "Gary", parent)
+        self.assertTrue(c.queue_line(reply, "Back", parent))
+        self.assertFalse(self.callbacks)
+        c.handle(("PEERS", ALICE + ":1"))
+        self.callbacks.pop()()
+        c.receipt("1", "0", "0")
+        self.assertEqual(len(c.outbox), 1)
+        self.callbacks.pop()()
+        self.assertEqual(c.pending["2"], (chat.ALL, "Back", parent, reply))
+        c.receipt("2", "1", "1")
+        self.assertFalse(c.outbox)
+        self.assertEqual(c.discussions.topics[parent].latest.body, "Back")
+
+    def test_no_private_codes_or_silent_queue_eviction(self):
+        c = self.chat
+        self.assertFalse(c.queue_line("z"*29, "code", ""))
+        c.queue_public = False
+        self.assertFalse(c.queue_line("private", "private", ""))
+        c.queue_public = True
+        for i in range(64):
+            self.assertTrue(c.queue_line(str(i), str(i), ""))
+        self.assertFalse(c.queue_line("overflow", "overflow", ""))
+        self.assertEqual(c.outbox[0][0], "0")
+
+
 class Discovery(unittest.TestCase):
     def node(self, mode="global"):
         h = Hub(mode, "/missing-chat-test-socket")
@@ -100,14 +155,17 @@ class Discovery(unittest.TestCase):
         self.assertEqual([who for who, _ in outbound], ["*", "one"])
         middle.public.lines = lambda: iter([("one", "1", outbound[-1][1])])
         middle.directory_tick(201)
-        self.assertEqual([who for who, _ in forwarded], ["two"])
-        last.public.lines = lambda: iter([("one", "1", forwarded[-1][1])])
+        self.assertEqual([who for who, raw in forwarded if raw.startswith(RECEIPT)], ["one"])
+        frames = [(who, raw) for who, raw in forwarded if raw.startswith(PREFIX)]
+        self.assertEqual([who for who, _ in frames], ["two"])
+        last.public.lines = lambda: iter([("one", "1", frames[0][1])])
         last.directory_tick(202)
         self.assertEqual(last.chat_directory()["directory"][0]["id"], owner.active)
         self.assertTrue(last.chat_directory()["directory"][0]["via"])
         self.assertNotIn("token", last.chat_directory()["directory"][0])
         last.directory_tick(203)
-        self.assertEqual(len(local), 1)
+        self.assertEqual([who for who, raw in local if raw.startswith(PREFIX)], ["two"])
+        self.assertTrue(all(raw.startswith((PREFIX, RECEIPT)) for _, raw in local))
         owner.record["listed"] = False
         owner.directory_tick(230)
         self.assertEqual(len(outbound), 2)

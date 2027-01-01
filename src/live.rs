@@ -1029,6 +1029,107 @@ async fn global_transport() -> Result<Client> {
     .await??)
 }
 
+// A fresh process drops Arti's stale circuits, gateway pools and onion
+// services together. Keep the public session identity only in systemd's
+// per-boot, service-private tmpfs so delayed posts keep their original IDs.
+fn session_identity(path: &std::path::Path) -> Result<Identity> {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut seed = zeroize::Zeroizing::new([0u8; 32]);
+    match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+    {
+        Ok(mut file) => {
+            ensure!(file.metadata()?.len() == 32);
+            file.read_exact(&mut *seed)?;
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            OsRng.fill_bytes(&mut *seed);
+            let tmp = path.with_extension("next");
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&tmp)?;
+            file.write_all(&*seed)?;
+            std::fs::rename(tmp, path)?;
+        }
+        Err(err) => return Err(err.into()),
+    }
+    Ok(Identity::from_seed(*seed))
+}
+
+fn default_route(table: &str) -> Option<String> {
+    table
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let interface = fields.next()?;
+            if interface == "lo" || fields.next()? != "00000000" {
+                return None;
+            }
+            let gateway = fields.next()?;
+            let flags = u32::from_str_radix(fields.next()?, 16).ok()?;
+            if flags & 1 == 0 {
+                return None;
+            }
+            let metric = fields.nth(2)?.parse::<u32>().ok()?;
+            Some((metric, format!("{interface}/{gateway}")))
+        })
+        .min()
+        .map(|(_, route)| route)
+}
+
+#[derive(Default)]
+struct Uplink {
+    previous: Option<String>,
+    down: bool,
+    candidate: Option<String>,
+}
+
+impl Uplink {
+    // Ignore initial DHCP, but rebuild after an interrupted connection
+    // even when the router gives us exactly the same address again.
+    fn restored(&mut self, route: Option<String>) -> bool {
+        let Some(current) = route else {
+            self.down = self.previous.is_some();
+            self.candidate = None;
+            return false;
+        };
+        let initial = self.previous.get_or_insert_with(|| current.clone());
+        if !self.down && *initial == current {
+            self.candidate = None;
+            return false;
+        }
+        if self.candidate.as_ref() == Some(&current) {
+            return true;
+        }
+        self.candidate = Some(current);
+        false
+    }
+}
+
+async fn uplink_returned() {
+    let mut uplink = Uplink::default();
+    loop {
+        if let Ok(table) = std::fs::read_to_string("/proc/net/route") {
+            let route = default_route(&table).filter(|route| {
+                let nic = route.split('/').next().unwrap_or_default();
+                std::fs::read_to_string(format!("/sys/class/net/{nic}/carrier"))
+                    .map_or(true, |s| s.trim() != "0")
+            });
+            if uplink.restored(route) {
+                return;
+            }
+        }
+        sleep(Duration::from_secs(1)).await;
+    }
+}
+
 async fn serve() -> Result<()> {
     let lab = std::env::var("MT_LAB").ok();
     let label = lab.as_deref().unwrap_or("official-v1");
@@ -1080,7 +1181,12 @@ async fn serve() -> Result<()> {
     let scope =
         *blake3::hash(format!("MeshTor Live public network v1 {label}").as_bytes()).as_bytes();
     let key = rotate::rotating_psk(&scope, "")?;
-    let id = Identity::generate().in_network(&key);
+    let id = if !private_only && lab.is_none() && std::env::var_os("MT_LIVE_SESSION").is_some() {
+        session_identity(std::path::Path::new("/run/meshtor/private/global-session"))?
+    } else {
+        Identity::generate()
+    }
+    .in_network(&key);
     let (tx, rx) = mpsc::channel(20);
     let n = Arc::new(Network {
         c: Some(c.clone()),
@@ -1108,6 +1214,23 @@ async fn serve() -> Result<()> {
 #[cfg(test)]
 mod discovery_tests {
     use super::*;
+
+    #[test]
+    fn restart_only_on_confirmed_link_recovery() {
+        let mut up = Uplink::default();
+        let link = || Some("eth0/gw".to_string());
+        for event in [None, None, link(), link(), None, link(), None, link()] {
+            assert!(!up.restored(event));
+        }
+        assert!(up.restored(link()));
+        let mut changed = Uplink::default();
+        assert!(!changed.restored(link()));
+        assert!(!changed.restored(Some("wifi/gw".into())));
+        assert!(changed.restored(Some("wifi/gw".into())));
+        let table = "eth1 00000000 A 0003 0 0 200\neth0 00000000 B 0003 0 0 20\n";
+        assert_eq!(default_route(table).as_deref(), Some("eth0/B"));
+        assert_eq!(default_route("eth0 00000000 A 0000 0 0 100"), None);
+    }
 
     #[test]
     fn late_joiner_grace_is_bounded() {
@@ -1370,7 +1493,19 @@ mod discovery_tests {
 }
 #[tokio::main(worker_threads = 3)]
 async fn main() -> Result<()> {
-    serve().await
+    if std::env::var_os("MT_LIVE_SESSION").is_none()
+        || std::env::var_os("MT_LAB").is_some()
+        || std::fs::read_to_string("/proc/cmdline")
+            .unwrap_or_default()
+            .split_ascii_whitespace()
+            .any(|flag| flag == "meshtor.offline")
+    {
+        return serve().await;
+    }
+    tokio::select! {
+        result = serve() => result,
+        _ = uplink_returned() => Ok(()), // Restart=always, no external probe.
+    }
 }
 #[cfg(test)]
 mod tests {

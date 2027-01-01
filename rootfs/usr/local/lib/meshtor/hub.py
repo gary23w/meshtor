@@ -107,6 +107,7 @@ class Hub:
         self.next_forward = self.next_share = 0
         self.zone = self.public = self.room = self.current_zone = self.view = None
         self.last_ad = self.last_ask = self.retry = self.received = 0
+        self.pending_ad = False
         self.generation = secrets.token_hex(12)
         self.challenges = {}
         self.requests = {}
@@ -227,6 +228,9 @@ class Hub:
                     result = self.relay.receive(self.public, peer, payload, wall, now)
                     if result:
                         self.remember_listing(*result)
+            elif direct == "1" and payload.startswith(public_mesh.RECEIPT):
+                with suppress(*BAD_DATA):
+                    self.relay.confirmed(self.public, peer, payload)
             elif direct == "1" and enabled:
                 with suppress(*BAD_DATA):
                     self.board.receive_public(self.public, peer, payload, now)
@@ -235,12 +239,20 @@ class Hub:
                     self.receive_listing(payload, wall, now)
         if enabled:
             self.board.tick(self.public, now)
-        if self.owner and self.record["listed"] and self.room and self.room.ready and self.public.peers:
-            if self.public.peers - old or now - self.last_ad >= 22:
+        hosting = self.owner and self.record["listed"] and self.room and self.room.ready
+        if hosting and self.record.get("mesh"):
+            self.relay.expire_listing(self.record["token"], self.record["doc"]["title"])
+        else:
+            self.pending_ad = False
+            self.relay.expire_listing()
+        self.relay.tick(self.public, wall, now)
+        if hosting and self.public.peers:
+            if self.public.peers != old or now - self.last_ad >= 22:
                 self.public.post("*", pages.listing(self.record, wall))
-                if self.record.get("mesh"):
-                    self.relay.advertise(self.public, self.record, wall, now)
+                self.pending_ad = bool(self.record.get("mesh"))
                 self.last_ad = now
+            if self.pending_ad:
+                self.pending_ad = not self.relay.advertise(self.public, self.record, wall, now)
 
     def connect(self):
         secret = self.record["secret"]
