@@ -124,6 +124,7 @@ class SteamLauncher(unittest.TestCase):
             "/usr/local/bin/mesh-steam", '"$HOME/mesh-steam"'))
         script = (entry / "mesh-steam").read_text()
         for path, fixture in (("/usr/games/steam", "client"),
+                              ("/usr/bin/systemctl", "service"),
                               ("/usr/local/bin/apps", "install"),
                               ("/usr/lib/i386-linux-gnu/libproxychains.so.4", "32"),
                               ("/usr/lib/x86_64-linux-gnu/libproxychains.so.4", "64"),
@@ -131,6 +132,7 @@ class SteamLauncher(unittest.TestCase):
             script = script.replace(path, '"$HOME/' + fixture + '"')
         self.launch.write_text(script)
         self.launch.chmod(0o700)
+        self.fixture("service", 'test "$*" = "is-active --quiet nftables.service"\n')
         self.fixture("space", 'echo "$4" > "$HOME/volume"\necho 6200000\n')
 
     def fixture(self, name, body):
@@ -150,6 +152,7 @@ class SteamLauncher(unittest.TestCase):
 
     @unittest.skipIf(getattr(os, "geteuid", lambda: -1)() == 0, "Run as desktop user")
     def test_install_continues_only_after_both_architectures_are_ready(self):
+        self.env["MESHTOR_STEAM_PROXYCHAINS"] = "1"
         (self.home / ".steam/root").mkdir(parents=True)
         self.fixture("client", 'printf "%s\\n" "$@" "$PROXYCHAINS_CONF_FILE" "$LD_PRELOAD" > "$HOME/args"\n')
         self.fixture("install", 'test "$*" = "--install steam"\ntouch "$HOME/64"\n')
@@ -163,6 +166,40 @@ class SteamLauncher(unittest.TestCase):
                          ["-tcp", "/usr/local/lib/meshtor/steam-proxy.conf", "libproxychains.so.4"])
         (self.home / "install").unlink()
         self.assertEqual(self.invoke().returncode, 0)
+
+    @unittest.skipIf(getattr(os, "geteuid", lambda: -1)() == 0, "Run as desktop user")
+    def test_pin_desktop_proxies_without_injecting_into_games(self):
+        self.env.update(HTTPS_PROXY="http://example.invalid", ALL_PROXY="",
+                        http_proxy="http://example.invalid", NO_PROXY="*")
+        for arch in ("32", "64"):
+            (self.home / arch).touch()
+        self.fixture("client", 'test "$#" = 0\n/usr/bin/env > "$HOME/env"\n')
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        env = dict(line.split("=", 1) for line in (self.home / "env").read_text().splitlines())
+        for key in ("http_proxy", "HTTP_PROXY", "LD_PRELOAD", "PROXYCHAINS_CONF_FILE"):
+            self.assertNotIn(key, env)
+        for key, value in [("ALL_PROXY", "socks5h://127.0.0.1:9150"),
+                           ("HTTPS_PROXY", "http://127.0.0.1:8118"),
+                           ("NO_PROXY", "localhost,127.0.0.1,::1")]:
+            self.assertEqual(env[key], value)
+            self.assertEqual(env[key.lower()], value)
+        self.assertEqual(env["PATH"].split(":")[0], "/usr/local/lib/meshtor/steam-source")
+
+    @unittest.skipIf(getattr(os, "geteuid", lambda: -1)() == 0, "Run as desktop user")
+    def test_firewall_inactive_before_or_after_install_stops_launch(self):
+        self.fixture("service", "exit 3\n")
+        self.fixture("client", 'touch "$HOME/unexpected"\n')
+        self.fixture("install", 'touch "$HOME/32" "$HOME/64"\n')
+        self.assertNotEqual(self.invoke().returncode, 0)
+        self.assertFalse((self.home / "32").exists())
+        self.fixture("service", 'test ! -f "$HOME/32"\n')
+        self.assertNotEqual(self.invoke().returncode, 0)
+        self.assertTrue((self.home / "32").exists())
+        self.assertFalse((self.home / "unexpected").exists())
+        self.env["MESHTOR_STEAM_PROXYCHAINS"] = "1"
+        self.assertNotEqual(self.invoke().returncode, 0)
+        self.assertFalse((self.home / "unexpected").exists())
 
     def test_bad_destination_rejected_without_network(self):
         local = self.home / "Downloads" / BETA.split("/")[-1]
