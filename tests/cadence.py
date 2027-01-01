@@ -11,19 +11,60 @@ from statistics import median
 
 SECOND = 1_000_000
 MARKER = "Frame intervals (us) "
+GPU_MARKER = "Storm screen GPU ns (-1 unavailable) "
 
 
-def read(path):
+def read_trace(path):
     with path.open(encoding="utf-8", newline="") as source:
         if path.suffix == ".csv":
             rows = csv.DictReader(source)
             if "interval_us" not in (rows.fieldnames or ()):
                 raise ValueError("Expected a CSV with interval_us")
-            return [int(row["interval_us"]) for row in rows]
-        runs = [line.partition(MARKER)[2] for line in source if MARKER in line]
-        if len(runs) != 1:
+            frames = []
+            gpu = [] if "screen_gpu_ns" in rows.fieldnames else None
+            for row in rows:
+                frames.append(int(row["interval_us"]))
+                if gpu is not None:
+                    gpu.append(int(row["screen_gpu_ns"] or ""))
+            return frames, gpu
+        runs, timers = [], []
+        for line in source:
+            if MARKER in line:
+                runs.append(line.partition(MARKER)[2])
+            if GPU_MARKER in line:
+                timers.append(line.partition(GPU_MARKER)[2])
+        if len(runs) != 1 or len(timers) > 1:
             raise ValueError("Supply one complete --timings run per file")
-        return [int(value) for value in runs[0].split()]
+        return list(map(int, runs[0].split())), list(map(int, timers[0].split())) if timers else None
+
+
+def read(path):
+    return read_trace(path)[0]
+
+
+def report(path, hz=120):
+    frames, gpu = read_trace(path)
+    result = analyse(frames, hz)
+    if gpu is None:
+        return result
+    # Keep the query in the slot of the draw it measured, including holes.
+    # Elapsed GPU time covers only the screen pass. It cannot be subtracted
+    # from a swap interval to estimate CPU time when the two overlap.
+    if len(gpu) != len(frames) or any(n != -1 and not 0 < n < 0xffffffff for n in gpu):
+        raise ValueError("Expected one screen time or -1 for every measured frame")
+    valid = sorted(n for n in gpu if n > 0)
+    slow = frames.index(max(frames))
+    result["screen_gpu"] = {
+        "samples": len(valid),
+        "unavailable": len(gpu) - len(valid),
+        "median_ns": median(valid) if valid else None,
+        "p95_ns": valid[ceil(.95 * len(valid)) - 1] if valid else None,
+        "max_ns": valid[-1] if valid else None,
+        "over_frame_budget": sum(n * hz > 1_000_000_000 for n in valid),
+        "slowest_frame": slow + 1,
+        "at_slowest_frame_ns": gpu[slow] if gpu[slow] > 0 else None,
+    }
+    return result
 
 
 def analyse(intervals, hz=120):
@@ -77,7 +118,7 @@ if __name__ == "__main__":
     parser.add_argument("--strict", action="store_true",
                         help="Require every rolling second and each measured frame to meet the target")
     args = parser.parse_args()
-    reports = {str(p): analyse(read(p), args.hz) for p in args.log}
+    reports = {str(p): report(p, args.hz) for p in args.log}
     print(json.dumps(reports, indent=2))
     if args.strict and not all(r["strict_pass"] for r in reports.values()):
         raise SystemExit(1)

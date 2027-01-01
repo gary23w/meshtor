@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cadence import analyse, read
+from cadence import analyse, read, report
 
 
 class CadenceTest(unittest.TestCase):
@@ -64,3 +64,34 @@ class CadenceTest(unittest.TestCase):
             csv.write_text("frame,elapsed_us\n1,123\n")
             with self.assertRaises(ValueError):
                 read(csv)
+
+    def test_gpu_times_remain_aligned_with_the_draw(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "storm.log"
+            csv = Path(directory) / "passes.csv"
+            log.write_text("Storm screen GPU ns (-1 unavailable) 9000000 -1 2000000\n"
+                           "Frame intervals (us) 15000 20000 970000\n")
+            csv.write_text("interval_us,screen_gpu_ns\n15000,9000000\n20000,-1\n970000,2000000\n")
+            timing = report(log)
+            self.assertEqual(timing, report(csv))
+            self.assertFalse(timing["strict_pass"])
+            gpu = timing.pop("screen_gpu")
+            self.assertEqual(timing, analyse(read(log)))
+            self.assertEqual(gpu, dict(samples=2, unavailable=1, median_ns=5500000,
+                                       p95_ns=9000000, max_ns=9000000, over_frame_budget=1,
+                                       slowest_frame=3, at_slowest_frame_ns=2000000))
+
+    def test_incomplete_and_unavailable_screen_queries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "storm.log"
+            marker = "Storm screen GPU ns (-1 unavailable) "
+            frames = "Frame intervals (us) 750000 250000\n"
+            for times in ("1", "1 2 3", "0 2", "1 -2", "4294967295 2", "1 2\n" + marker + "1 2"):
+                log.write_text(frames + marker + times)
+                with self.assertRaises(ValueError):
+                    report(log)
+            log.write_text(frames + marker + "-1 -1")
+            gpu = report(log)["screen_gpu"]
+            self.assertEqual(gpu["unavailable"], 2)
+            self.assertIsNone(gpu["at_slowest_frame_ns"])
+            self.assertIsNone(gpu["max_ns"])
