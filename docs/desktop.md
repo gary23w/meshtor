@@ -67,7 +67,7 @@ Press **Super+G**, choose **Open Garrett**, then **Sign in with Agent Garrett**.
 
 **Share public text** inside a Tor Internet by choosing **Publish public text**. Other members can choose **Read from peers**, then **Share verified copy**. Providers can see that someone requested a copy. Recipients can keep the text and link. The owner signature identifies the publisher within this Internet. It cannot prove the linked website wrote the text.
 
-**Check the Web toolbar.** In 0.7.2 a new tab shows **Scripts off**. Images from the site can still load. JavaScript, media and third-party requests start off, and Web blocks file downloads. [Read about site permissions](#privacy-in-web).
+**Check the Web toolbar.** A new tab shows **Scripts off**. Images from the site can still load. JavaScript, media and third-party requests start off, and Web blocks file downloads. [Read about site permissions](#privacy-in-web).
 
 [Getting started](installation.md#first-boot) · [Browser privacy](#privacy-in-web) · [Live tests](edge-preview.md) · [Build the ISO](build.md#build-the-iso)
 
@@ -97,7 +97,7 @@ Open **Home → Settings** and choose **Display**, **Graphics** or **Sound**. Yo
 
 **Display** lists the active screens and the resolutions and refresh rates each one reports. Choose a screen, resolution and rate, then select **Apply display**. The **Preview** line and confirmation dialog show the new size, refresh rate and aspect ratio. Choose **Keep changes** within 15 seconds. If the picture disappears, wait for the previous mode to return. **Revert** restores it immediately. **Preferred mode** selects the screen’s recommendation for you to try. **Forget saved modes** returns to automatic selection at the next sign-in. If necessary, boot with **Safe graphics** to skip mode changes.
 
-A wide VM window can show margins on either side of a 4:3 desktop. Use the [0.7.2 launcher](build.md#trying-a-build) for proportional resizing in an accelerated QEMU window.
+A wide VM window can show margins on either side of a 4:3 desktop. Use the [0.7.3 launcher](build.md#trying-a-build) for proportional resizing in an accelerated QEMU window.
 
 ![Loom previewing 1280 × 960 at 60 Hz in a wide QEMU window](loom-display-fit.png)
 
@@ -205,7 +205,7 @@ Choose **Discover** on the Internets page and scroll to **Global pages**. Use [*
 
 ## Owner access and apps
 
-**MeshTor OS 0.7.2** asks for a temporary password twice on the computer or VM console before opening the live desktop. Use 12 to 128 printable US keyboard characters, with no leading or trailing spaces. Nothing appears while you type. The desktop runs as `user`. Use your temporary password for full `sudo` access. Each invocation asks again. Run `sudo -i` for a root shell and `exit` to leave it. The root login starts locked. Rebooting discards the password.
+**MeshTor OS 0.7.3** asks for a temporary password twice on the computer or VM console before opening the live desktop. Use 12 to 128 printable US keyboard characters, with no leading or trailing spaces. Nothing appears while you type. The desktop runs as `user`. Use your temporary password for full `sudo` access. Each invocation asks again. Run `sudo -i` for a root shell and `exit` to leave it. The root login starts locked. Rebooting discards the password.
 
 **Older media with 0.6.7** has a different boot menu. The default live account has no administrator access. For that version, choose **Owner session** and use the temporary root password with `su -`.
 
@@ -215,7 +215,7 @@ On an installed system, root starts locked and the `user` account can use `sudo`
 
 **To add Firefox ESR in MeshTor OS**, connect to Global or another Internet with web access. Run `apps` in Terminal and choose **5**. The installer refreshes Debian’s catalog and asks you to approve the package installation. Run `firefox-esr` from Terminal afterward. Web remains the default. Live installs disappear at power off. Use an encrypted installation to keep the browser and updates. Installing any browser alone does not grant it network access. It must support MeshTor's local proxy.
 
-In a Tor session with web access enabled, run `apps` in Terminal, choose **Refresh catalog**, search by package name and choose **Install one package**. Or run these commands as the installed owner or live user on 0.7.2.
+In a Tor session with web access enabled, run `apps` in Terminal, choose **Refresh catalog**, search by package name and choose **Install one package**. Or run these commands as the installed owner or live user on 0.7.3.
 
 ```bash
 sudo apt update

@@ -10,7 +10,7 @@ MeshTor OS is brought to you by the [Fuck Data Brokers community](https://agent.
 
 Global finds peers automatically and [uses connection quality](docs/privacy.md#how-global-chooses-a-connection) to choose relays and page providers. You can browse as soon as **TOR READY** appears, even with zero peers. No MeshTor account, subscription or router setup required. [See the seven-client test on the public mesh](#live-test-on-the-public-mesh).
 
-**[Download MeshTor OS 0.7.2 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.7.2/meshtor-os-0.7.2-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.7.2) · [Demos and designs](docs/demos.md)
+**[Download MeshTor OS 0.7.3 for x86-64 (ISO)](https://github.com/gary23w/meshtor/releases/download/v0.7.3/meshtor-os-0.7.3-amd64.iso)** · [Verify the download](docs/installation.md#verify-the-download) · [Release notes](https://github.com/gary23w/meshtor/releases/tag/v0.7.3) · [Demos and designs](docs/demos.md)
 
 **Your Linux desktop.** Press **Ctrl+L** in Web to enter an HTTPS address or a full onion address. You can [install Debian apps](docs/desktop.md#owner-access-and-apps), [start a private room](docs/networks.md#create-a-private-room-for-friends-or-family) or [publish a page](docs/global-pages.md) without renting a server.
 
@@ -18,11 +18,13 @@ Global finds peers automatically and [uses connection quality](docs/privacy.md#h
 
 [![Loom’s Start panel with Garrett, quick launch and network status in a live MeshTor OS VM](docs/loom-start.png)](docs/desktop.md)
 
-**New in 0.7.2** · [Web](docs/desktop.md#privacy-in-web) starts with scripts off and blocks website downloads. Use **F10** to review the current site. Private [file transfers](docs/tfc.md#transfer-a-file) can recover missing blocks. Mail links to Proton Mail’s onion site, and the [gaming launcher](docs/game-vm.md) can check your selected GPU.
+**New in 0.7.3** · [Global](docs/privacy.md#automatic-peer-discovery) can try a return connection when the first peer takes too long to connect. [Files](docs/tfc.md#transfer-a-file) can request several parts of a transfer at once. The live console fits the VM window, and [Games](docs/loom.md#play-the-original-doom-levels) can open original levels from your own Steam installation.
 
-**Upgrade all peers and relays together.** This release uses link v6. On a fresh boot, **Standard** sends encrypted, padded peer traffic on demand. To add outgoing cover traffic, open **Settings → Config → TFC mode**. Enable it on both peers for cover in both directions. Both modes use the same mesh. [Check the bandwidth cost](docs/tfc.md#bandwidth-and-privacy).
+**Browsing in [Web](docs/desktop.md#privacy-in-web)** starts with page scripts off. Press **F10** to review permissions for the current site. Website downloads stay blocked even when you allow scripts.
 
-Press **Super+G** to connect Agent Garrett with a private key. The sign-in window works without page scripts. If Tor drops, hosted requests stay offline. [See the walkthrough](docs/desktop.md#open-agent-garrett) · [Release notes](docs/release-0.7.2.md)
+**Peer compatibility.** Versions 0.7.2 and 0.7.3 use link v6. Upgrade older peers and relays together. On a fresh boot, **Standard** sends encrypted, padded peer traffic on demand. To add outgoing cover traffic, open **Settings → Config → TFC mode**. Enable it on both peers for cover in both directions. Both modes use the same mesh. [Check the bandwidth cost](docs/tfc.md#bandwidth-and-privacy).
+
+Press **Super+G** to connect Agent Garrett with a private key. The sign-in window works without page scripts. If Tor drops, hosted requests stay offline. [See the walkthrough](docs/desktop.md#open-agent-garrett) · [Release notes](docs/release-0.7.3.md)
 
 ## Try the demos
 
