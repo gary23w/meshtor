@@ -110,6 +110,7 @@ class Hub:
         self.zone = self.public = self.room = self.current_zone = self.view = None
         self.last_ad = self.last_ask = self.retry = self.received = 0
         self.pending_ad = False
+        self.repeat_hello = {}
         self.generation = secrets.token_hex(12)
         self.challenges = {}
         self.requests = {}
@@ -245,6 +246,16 @@ class Hub:
                     self.receive_listing(payload, wall, now)
         for peer in self.public.relays - previous:
             self.public.post(peer, public_mesh.RECOVERY)
+            self.repeat_hello[peer] = now + 2
+        # FIND updates at the two ends are asynchronous. Our first greeting
+        # can arrive before their peer snapshot, even if we received theirs.
+        # Repeat once after both sides have had time to see the link.
+        for peer, due in list(self.repeat_hello.items()):
+            if peer not in self.public.relays:
+                del self.repeat_hello[peer]
+            elif now >= due:
+                self.public.post(peer, public_mesh.RECOVERY)
+                del self.repeat_hello[peer]
         if enabled:
             self.board.tick(self.public, now)
         hosting = self.owner and self.record["listed"] and self.room and self.room.ready

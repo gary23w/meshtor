@@ -334,8 +334,16 @@ class Mesh(unittest.TestCase):
         server.sendall(f"IN\tb\t1\t{RECOVERY}\nIN\tc\t1\t{RECOVERY}\n".encode())
         hub.directory_tick(101)
         self.assertEqual(hub.public.recovery, {"b"})
-        server.sendall(b"PEERS\tc:1\n")
+        # The other end could still have missed the first greeting.
         hub.directory_tick(102)
+        self.assertEqual(server.recv(1024), f"1\tb\t{RECOVERY}\n".encode())
+        hub.directory_tick(103)
+        server.setblocking(False)
+        with self.assertRaises(BlockingIOError):
+            server.recv(1024)
+        server.setblocking(True)
+        server.sendall(b"PEERS\tc:1\n")
+        hub.directory_tick(104)
         self.assertFalse(hub.public.recovery)
 
     def test_withdrawing_or_replacing_listing_cancels_repairs(self):
