@@ -145,12 +145,20 @@ def trial(exe, offline, work, resources, *, tfc=False):
     if tfc and not offline:
         # Both peers are back on Global. The public board needs only FIND.
         until(lambda: all(h.public and h.public.ready and h.public.capable for h in hubs), 120)
-        body = "Lab page over TFC peers"
+        # Fresh synthetic text spans two page blocks and several masked records.
+        body = "Lab page over TFC peers " + secrets.token_hex(12 * 1024)
         change(a, "global-publish", title="Field notes", body=body, public=True)
         key = a.state()["board"]["current"]["id"]
         until(lambda: any(item["id"] == key for item in b.state()["board"]["items"]), 90)
         change(b, "global-fetch", id=key)
-        until(lambda: b.state()["board"]["current"]["complete"], 60)
+        try:
+            until(lambda: b.state()["board"]["current"]["complete"], 60)
+        except AssertionError:
+            # Counters only. Do not log peer identities, credentials or content.
+            report(f"Global transfer stalled. Uploaded {a.board.uploaded} bytes, "
+                   f"received {len(b.board.blocks)} blocks, {len(b.board.offers)} offers, "
+                   f"{len(b.board.pending)} pending, {sum(b.board.attempts.values())} requests")
+            raise
         assert change(b, "global-read", id=key, offset=0)["text"] == body
         assert not any(h.browser_gate()["web"] for h in hubs)
         assert dns(port + 4, "example.com") == (5, 0)

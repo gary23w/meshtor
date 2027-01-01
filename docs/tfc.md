@@ -23,7 +23,7 @@ The shared transport carries introductions, routing, keepalives, public relay tr
 
 The TFC profile uses a distinct Noise prologue. A mismatch fails during authentication. It never retries using ordinary v3 framing. After key confirmation, each direction sends a padded 1,992-byte encrypted record with a target spacing of 80 milliseconds, even when idle. Large frames span multiple records. Padding, cover and length are inside authenticated encryption. The [Noise rekey operation](https://noiseprotocol.org/noise.html#rekey) advances that direction after each successful record. A busy or slow link can stall. Missed slots do not trigger a catch-up burst.
 
-Budget up to **2.99 MB per minute per connected link** counting both directions, plus Tor and network overhead. Each process allows eight paced links. Multiple CLI processes and paths consume separate budgets. Peak payload is roughly 24 KiB/s per direction per link. Connection times, discovery, number of links, pauses, congestion and session duration can still be observed. Tor may buffer, combine or delay writes. Rekeying alone cannot recover from a compromised endpoint.
+Budget up to **2.99 MB per minute per connected link** counting both directions, plus Tor and network overhead. Each process allows eight paced links. Global neighbors and private rooms share the desktop service's eight slots. A full service refuses new links. For a dedicated room, use TFC Private. Additional CLI processes have their own budgets. Peak payload is roughly 24 KiB/s per direction per link. Connection times, discovery, number of links, pauses, congestion and session duration can still be observed. Tor may buffer, combine or delay writes. Rekeying alone cannot recover from a compromised endpoint.
 
 ### Web, Mail, DNS and other applications
 
@@ -70,4 +70,6 @@ Offline boot disables NetworkManager and MeshTor network services, and drops non
 
 Run `python3 -m unittest tests.test_tfc tests.test_mail tests.test_internets`. After building, run `python3 tests/tfc_pair.py out/bin/live out/bin/meshtor`. Supply `--legacy /path/to/previous/live` to check ordinary interoperability in both host roles. The pair test uses isolated loopback services and synthetic data. It does not contact Tor or send mail.
 
-Run `python3 tests/live_internets.py --tfc-offline out/bin/live` for a two-peer check of private pages and local DNS. The `--tfc-tor` variant uses Tor, temporary identities and a separate discovery label to test both Global and private traffic. It can take several minutes. Neither test joins the production Global pool.
+On Linux with user and network namespaces enabled, run `bash tests/tfc_isolation.sh` as a normal user. It loads the offline rules only inside a disposable network namespace and checks both IP families against a dummy interface and loopback.
+
+Run `python3 tests/live_internets.py --tfc-offline out/bin/live` for a two-peer check of private pages and local DNS. The `--tfc-tor` variant uses Tor, temporary identities and a separate discovery label to test signed listings, a private Internet and a multi-block Global page. It can take several minutes. Neither test joins the production Global pool.
