@@ -142,6 +142,10 @@ def fit_profiles(profiles, p, scale, shield):
               "time1_font": f"DejaVu Sans Mono Bold {round(10 * scale / 100)}",
               "time2_font": f"{p.face} {round(8 * scale / 100)}",
               "button_font": f"DejaVu Sans Bold {round(16 * scale / 100)}"}
+    # Bundled launcher glyphs are bright for the dark desktop. Tint2 can
+    # darken their existing masks without rewriting any desktop entries.
+    if studio.light(p.panel) > .5:
+        values["launcher_icon_asb"] = "100 -100 -100"
     if shield:
         values.update(task_text="0", task_tooltip="0", task_thumbnail="0", task_icon="1")
     lines = []

@@ -80,6 +80,10 @@ class PersonalDesktop(unittest.TestCase):
         self.assertIn(b"task_text = 0", bar)
         self.assertIn(b"task_tooltip = 0", bar)
         self.assertIn(b"panel_size = 100% 76", bar)
+        for name in ("Mist", "Salt"):
+            light = appearance.loom(appearance.Personal(paper=name))
+            _, light_bar = desktop_print.fit_profiles(raw, light, 100, False)
+            self.assertIn(b"launcher_icon_asb = 100 -100 -100", light_bar)
         appearance.save_shield(False)
         self.assertEqual(vm_clipboard.exchange(root, b"GET\n", appearance.shield()), vm_clipboard.encode("fixture"))
         self.assertEqual(vm_clipboard.exchange(root, vm_clipboard.encode("sent"), False), b"OK\n")
