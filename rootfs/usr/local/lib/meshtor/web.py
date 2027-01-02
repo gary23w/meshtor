@@ -935,7 +935,7 @@ class Browser:
             #pages, #pages header, #pages tabs {{ background:{bg}; color:{palette.text}; border:0; }}
             #pages tab {{ background:{bg}; color:{palette.muted}; padding:3px 10px; border:0; box-shadow:none; }}
             #pages tab:hover {{ background:{palette.raised if custom else line};color:{palette.text}; }}
-            #pages tab:checked {{ background:{panel}; color:{palette.text}; box-shadow: inset 0 2px {fg}; }}
+            #pages tab:checked {{ background:{panel}; color:{palette.text}; }}
             #pages header > button {{ padding:4px 9px; }}
             #pages header button {{ padding:2px; min-width:20px; min-height:20px; background:transparent; border:0; box-shadow:none; color:{palette.text}; }}
             #pages header button:hover {{ background:{panel}; color:{fg}; }}
@@ -954,7 +954,7 @@ class Browser:
             #toolbar button:checked {{ background: {fg}; color: {bg}; }}
             #toolbar button:disabled {{ color: #949494; }}
             #toolbar entry {{ padding:2px 11px; border-radius:2px; background:{panel};color:{palette.text};border:1px solid {line}; }}
-            #toolbar entry progress {{ background:transparent;border:0;box-shadow:inset 0 -2px {fg}; }}
+            #toolbar entry progress {{ background:{palette.raised};border:0;box-shadow:none; }}
             #toolbar entry selection {{ background:{fg}; color:{bg}; }}
             #toolbar entry:focus {{ border-color: {fg}; }}
             #shade {{ background: {bg}; }}

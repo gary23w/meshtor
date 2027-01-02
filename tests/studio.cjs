@@ -48,6 +48,13 @@ async function test() {
     await page.locator("#albumList button").first().click();
     assert.equal(await page.inputValue("#destinationLook"),"web");
     await page.locator("#printSets button").nth(1).click();
+    for (const selector of [".pressHead nav", "#printSets"]) {
+      const selected = page.locator(selector + " button[aria-pressed=true]");
+      assert.deepEqual(await selected.evaluate(button => {
+        const s = getComputedStyle(button);
+        return [s.borderTopWidth, s.borderBottomWidth, s.fontWeight];
+      }), ["0px", "0px", "700"]);
+    }
     assert.equal(await artwork(),600);
     await click("saveLook");
     assert.deepEqual((await book()).earned,["web"]);

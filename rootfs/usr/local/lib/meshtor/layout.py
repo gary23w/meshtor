@@ -48,14 +48,13 @@ def windows(config):
 
 
 def panel_inks(p):
-    # Shipped tint2 background IDs, in order. Selected windows get an
-    # underline that stays visible even if the window is covered.
+    # tint2 IDs in order: panel, normal, active, urgent, tooltip.
+    # Only the panel and tooltip have borders, including on hover and press.
     result = []
-    for bg, edge, sides in ((p.panel, p.edge, "T"), (p.panel, p.panel, "B"),
-                            (p.raised, p.accent, "B"), (p.raised, p.caution, "B"),
-                            (p.panel, p.edge, "TBLR")):
-        block = dict(rounded="0", border_sides=sides, border_width="2" if sides == "B" else "1")
-        for state, fill, line in (("", bg, edge), ("_hover", p.raised, p.secondary),
+    for bg, sides in ((p.panel, "T"), (p.panel, None), (p.raised, None),
+                      (p.raised, None), (p.panel, "TBLR")):
+        block = dict(rounded="0", border_sides=sides or "TBLR", border_width="1" if sides else "0")
+        for state, fill, line in (("", bg, p.edge), ("_hover", p.raised, p.secondary),
                                   ("_pressed", p.bg, p.accent)):
             block["background_color" + state] = fill + " 100"
             block["border_color" + state] = line + " 100"
@@ -75,6 +74,7 @@ def panel(config, theme):
         "taskbar_name_font": "DejaVu Sans Bold 9", "task_font": theme.face + " 10",
         "task_centered": "0", "task_padding": "8 3 6", "task_thumbnail": "0", "clock_padding": "9 0",
         "task_font_color": theme.muted + " 100", "task_active_font_color": theme.text + " 100",
+        "task_urgent_font_color": theme.caution + " 100",
         "clock_font_color": theme.text + " 100", "tooltip_font_color": theme.text + " 100",
         "time1_font": "DejaVu Sans Mono Bold 10", "time2_font": theme.face + " 8",
         "time2_format": "%a %d %b", "clock_rclick_command": "/usr/local/bin/mesh-home --toggle",

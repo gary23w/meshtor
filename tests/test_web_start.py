@@ -43,6 +43,16 @@ class WebStart(unittest.TestCase):
         b.account_route = False
         b.network("a" * 24, False, True)
 
+    def test_tabs_and_progress_use_fills_without_accent_lines(self):
+        self.b.window = MagicMock()
+        for name, palette in self.module.appearance.THEMES.items():
+            with self.subTest(theme=name):
+                self.module.Browser.style(self.b, name, None, self.module.appearance.Personal())
+                css = self.b.chrome.css.load_from_data.call_args.args[0].decode()
+                self.assertNotRegex(css, r"box-shadow:\s*inset")
+                self.assertIn(f"#pages tab:checked {{ background:{palette.panel}", css)
+                self.assertIn(f"#toolbar entry progress {{ background:{palette.raised}", css)
+
     def test_browser_only_starts_the_portal_while_still_requested(self):
         b = self.b
         b.install_portal = MagicMock()

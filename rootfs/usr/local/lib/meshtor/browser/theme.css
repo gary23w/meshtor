@@ -108,8 +108,8 @@ body[data-page="device"] .actions,body[data-long] .actions{margin-top:16px}
 .search input{width:100%;min-width:0;border:0;padding:5px 0;color:var(--ink);background:transparent;outline:none}
 kbd{padding:1px 6px;border:1px solid var(--line);color:var(--secondary)}
 .categories{gap:clamp(12px,2.6vw,28px);flex-wrap:wrap;border-bottom:1px solid var(--line);margin-top:7px}
-#categories button{appearance:none;background:none;border:0;border-radius:0;border-bottom:2px solid transparent;padding:0;min-height:36px;color:var(--mut)}
-#categories button[aria-pressed=true]{border-bottom-color:var(--accent)}
+#categories button{appearance:none;background:none;border:0;border-radius:0;padding:0;min-height:36px;color:var(--mut)}
+#categories button[aria-pressed=true]{color:var(--accent);font-weight:700}
 #gate:not(:empty){margin:14px 0;color:var(--secondary)}
 #sites{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:26px}
 .site{background:transparent;border:0;border-bottom:1px solid var(--line);padding:14px 5px;gap:15px;text-align:left}
@@ -126,7 +126,7 @@ body[data-theme="Standard"] :is(.site svg,#home,#settings,.categories button[ari
 .row .description{flex:1;min-width:0}
 footer{padding:10px 0 32px;color:var(--mut);font-size:13px}
 #notice{padding:10px 5%;color:var(--danger);background:var(--panel)}
-dialog{width:min(520px,94vw);max-height:90vh;overflow:auto;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-top:2px solid var(--accent);padding:clamp(14px,4vw,22px);overflow-wrap:anywhere}
+dialog{width:min(520px,94vw);max-height:90vh;overflow:auto;color:var(--ink);background:var(--panel);border:1px solid var(--line);padding:clamp(14px,4vw,22px);overflow-wrap:anywhere}
 dialog .heading{flex-wrap:nowrap}
 dialog #close{flex-shrink:0}
 dialog input[type=file]{min-width:0;max-width:100%;text-overflow:ellipsis}

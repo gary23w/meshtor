@@ -64,16 +64,18 @@ async function test() {
     await page.click("#categories button:text-is('News')");
     assert.equal(await page.locator(".site").count(),6);
     await page.hover("#categories button:text-is('Search')");
-    const underlined = await page.locator("#categories button").evaluateAll(buttons =>
-      buttons.filter(button => getComputedStyle(button).borderBottomColor !== "rgba(0, 0, 0, 0)")
-        .map(button => button.textContent));
-    assert.deepEqual(underlined,["News"]);
     const active = page.locator("#categories button[aria-pressed=true]");
-    assert.deepEqual(await active.evaluate(button => {
+    assert.equal(await active.textContent(),"News");
+    assert(await page.locator("#categories button").evaluateAll(buttons => buttons.every(button => {
       const s = getComputedStyle(button);
-      return [s.borderRadius,s.borderTopWidth,s.borderInlineWidth,s.borderBottomWidth,s.backgroundColor];
-    }),["0px","0px","0px","2px","rgba(0, 0, 0, 0)"]);
+      return s.borderTopWidth === "0px" && s.borderBottomWidth === "0px" && s.boxShadow === "none";
+    })));
+    assert.equal(await active.evaluate(button => getComputedStyle(button).fontWeight),"700");
     await page.click("#settings");
+    assert(await page.locator("#popup").evaluate(dialog => {
+      const s = getComputedStyle(dialog);
+      return s.borderTop === s.borderBottom;
+    }));
     const picker = page.locator("#desktopTheme");
     assert.deepEqual(await picker.locator("option").allTextContents(),["Loom","Agent Garrett","0rcus"]);
     assert.equal(await picker.inputValue(),"Standard");

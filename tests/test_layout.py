@@ -31,7 +31,12 @@ class Layout(unittest.TestCase):
                 folder = root / "usr/share/themes" / theme.system_name
                 self.assertIn(f"window.active.title.bg.color: {theme.raised}",
                               (folder / "openbox-3/themerc").read_text())
-                self.assertIn(f"color:{theme.accent}", (folder / "gtk-3.0/gtk-dark.css").read_text())
+                css = (folder / "gtk-3.0/gtk-dark.css").read_text()
+                self.assertIn(f"color:{theme.accent}", css)
+                for side in ("top", "bottom", "left", "right"):
+                    for state in ("hover", "checked"):
+                        selector = f"notebook > header.{side} > tabs > tab:{state}"
+                        self.assertIn("box-shadow:none", css.split(selector, 1)[1].split("}", 1)[0])
                 for name, (_, icon) in layout.PIN_ICONS.items():
                     launcher = root / "usr/local/share/meshtor" / f"{theme.variant}-{name}.desktop"
                     self.assertIn(f"Icon={theme.app_icon(icon)}", launcher.read_text())
@@ -58,6 +63,20 @@ class Layout(unittest.TestCase):
         self.assertEqual(root.findtext("keyboard/keybind[@key='W-Right']/action/x"), "50%")
         self.assertEqual(root.findtext("keyboard/keybind[@key='W-A-s']/action/command"), "speech")
         self.assertRaises(ValueError, layout.windows, "<openbox_config/>")
+
+    def test_rebuild_removes_old_task_underlines(self):
+        old = "rounded = 0\nborder_width = 2\nborder_sides = B\nbackground_color = #000000 100\n"
+        sample = old * 5 + "launcher_item_app = example.desktop\n"
+        for theme in layout.THEMES.values():
+            with self.subTest(theme=theme.label):
+                panel = layout.panel(sample, theme)
+                widths = [line for line in panel.splitlines() if line.startswith("border_width = ")]
+                self.assertEqual(widths, [f"border_width = {n}" for n in (1, 0, 0, 0, 1)])
+                fills = [line for line in panel.splitlines() if line.startswith("background_color = ")]
+                self.assertEqual(fills[1], f"background_color = {theme.panel} 100")
+                self.assertEqual(fills[2], f"background_color = {theme.raised} 100")
+                self.assertIn(f"task_urgent_font_color = {theme.caution} 100", panel)
+                self.assertEqual(layout.panel(panel, theme), panel)
 
     def test_pin_only_shipped_apps(self):
         sample = "launcher_item_app = x.desktop\nlauncher_item_app = y.desktop\npanel_size = 100% 30\ntask_centered = 1\n"

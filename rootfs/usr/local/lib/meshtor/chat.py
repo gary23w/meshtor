@@ -373,7 +373,7 @@ class Chat:
         for name, color in [("You", MINT), ("Peer", BLUE), ("MeshTor", GOLD)]:
             self.text.tag_configure(name, foreground=color, font=(FONT, 10, "bold"))
         self.text.tag_configure("time", foreground=DIM, font=(MONO, 9))
-        self.text.tag_configure("link", foreground=MINT, font=(FONT, 9), underline=True)
+        self.text.tag_configure("link", foreground=MINT, font=(FONT, 9, "bold"))
         for kind in ("peer", "reply", "visit", "profile"):
             self.text.tag_bind(kind, "<Enter>", lambda _: self.text.configure(cursor="hand2"))
             self.text.tag_bind(kind, "<Leave>", lambda _: self.text.configure(cursor="xterm"))

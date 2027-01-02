@@ -71,6 +71,12 @@ _LIMIT = max(map(len, _SAVED)) + 1
 
 def gtk_css(p):
     """Shared GTK chrome. Leave site content and native control sizing alone."""
+    # Match Adwaita's orientation selectors so its inset stripes don't win
+    # in apps that use the installed theme without an application provider.
+    def tabs(*states):
+        return ", ".join(f"notebook > header.{side} > tabs > tab:{state}"
+                         for side in ("top", "bottom", "left", "right") for state in states)
+
     return f"""
         window, viewport, dialog {{background:{p.bg};color:{p.text};font-family:'{p.face}';font-size:{p.pixels}px;}}
         entry, button, menu, popover, tooltip, check, radio {{
@@ -84,6 +90,9 @@ def gtk_css(p):
         }}
         button:focus, checkbutton:focus {{outline:2px solid {p.accent};outline-offset:-3px;}}
         button:disabled, menuitem:disabled {{color:{p.muted};}}
+        notebook > header {{background:{p.panel};}}
+        {tabs("hover")} {{background:{p.edge};color:{p.text};box-shadow:none;}}
+        {tabs("checked", "checked:hover")} {{background:{p.raised};color:{p.text};box-shadow:none;}}
         scrollbar trough {{background:{p.bg};}}
         scrollbar slider {{background:{p.edge};border:0;border-radius:5px;}}
         scrollbar slider:hover {{background:{p.muted};}}
