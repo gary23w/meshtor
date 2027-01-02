@@ -1018,6 +1018,7 @@ async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &
     let mut changes = n.changes.subscribe();
     let fallback = volunteer_fallback(OsRng.next_u32());
     let mut alone_since = tokio::time::Instant::now();
+    let mut fresh = None;
     let mut rounds = 0u8;
     sleep(Duration::from_millis(50 + OsRng.next_u32() as u64 % 450)).await;
     loop {
@@ -1037,11 +1038,19 @@ async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &
         // loss too. The lookup schedule never depends on browser activity.
         let mut joined = changes.clone();
         let budget = lookup_budget(alternate, n.count(), rounds);
+        // A cached meeting point can repeatedly return our own onion, or
+        // the same unreachable volunteer. Spend one scheduled retry on a
+        // separate Tor isolation group, only during the initial search.
+        // Hold onto that group for subsequent attempts on this slot.
+        if rounds == 2 && n.count() == 0 && fresh.is_none() {
+            fresh = Some(client.isolated_client());
+        }
+        let reader = fresh.as_ref().unwrap_or(client);
         let lookup = async {
             tokio::select! {
                 biased;
                 _ = joined.wait_for(|count| *count >= target) => None,
-                result = timeout(budget, hint(client, &name)) => Some(result)
+                result = timeout(budget, hint(reader, &name)) => Some(result)
             }
         };
         let publish = |switch: bool| {
@@ -1112,7 +1121,7 @@ async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &
     }
 }
 
-async fn discover(n: Arc<Network>, label: &str) {
+async fn discover(n: Arc<Network>, label: &str, returning: Contacts) {
     let seeds: [[u8; 32]; 2] = std::array::from_fn(|i| {
         *blake3::hash(format!("MeshTor public discovery v1 {label} {i}").as_bytes()).as_bytes()
     });
@@ -1124,6 +1133,7 @@ async fn discover(n: Arc<Network>, label: &str) {
         first_contact: None,
     });
     tokio::join!(
+        return_to_neighbors(n.clone(), returning),
         discover_slot(n.clone(), seeds[first], false, &role),
         discover_slot(n, seeds[1 - first], true, &role)
     );
@@ -1230,24 +1240,118 @@ impl Uplink {
     }
 }
 
-async fn uplink_returned() {
+// Global membership is already public to participants. Carry a *single*
+// snapshot through an automatic service restart, inside the existing
+// service-only per-boot directory. Never write on an idle link change.
+// Read and unlink before bootstrapping Tor, even if startup later fails.
+const RETURN_LIMIT: usize = 2;
+const RETURN_TTL: Duration = Duration::from_secs(30);
+type Contacts = Vec<(Addr, String)>;
+type Active = std::sync::OnceLock<Arc<Network>>;
+
+fn remember(path: &std::path::Path, owner: Addr, contacts: &[(Addr, String)]) -> std::io::Result<()> {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    if contacts.is_empty() || contacts.len() > RETURN_LIMIT {
+        return Ok(());
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(path)?;
+    let mut bytes = owner.to_vec();
+    bytes.extend(packet::encode_directory(contacts));
+    file.write_all(&bytes)
+}
+
+fn take_contacts(path: &std::path::Path, owner: Addr) -> Option<Contacts> {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    std::fs::remove_file(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.permissions().mode() & 0o077 != 0
+        || meta.modified().ok()?.elapsed().ok()? > RETURN_TTL
+    {
+        return None;
+    }
+    let mut buf = Vec::new();
+    file.take(256).read_to_end(&mut buf).ok()?;
+    let data = buf.strip_prefix(owner.as_slice())?;
+    let contacts = packet::decode_directory(data);
+    if contacts.len() > RETURN_LIMIT || packet::encode_directory(&contacts) != data
+        || contacts.iter().any(|(id, name)| *id == owner || !onion(name))
+    {
+        return None;
+    }
+    Some(contacts)
+}
+
+fn snapshots(n: &Network) -> Contacts {
+    if n.private {
+        return Vec::new();
+    }
+    let peers = n.peers.lock().unwrap();
+    let mut live: Vec<_> = peers.iter()
+        .filter(|(_, p)| p.modern && onion(&p.onion) && p.onion != n.onion)
+        .collect();
+    live.sort_by_key(|(_, p)| p.quality.weak);
+    live.into_iter().take(RETURN_LIMIT).map(|(id, p)| (*id, p.onion.clone())).collect()
+}
+
+async fn uplink_returned(active: &Active, lab: bool) -> Contacts {
     let mut uplink = Uplink::default();
+    let mut last = Vec::new();
+    let mut seen = tokio::time::Instant::now();
     loop {
-        if let Ok(table) = std::fs::read_to_string("/proc/net/route") {
+        // The opt-in lab supplies only its own simulated route table. Never
+        // touch the host adapter or use the OS service directory from a lab.
+        let source = if lab { "lab-route" } else { "/proc/net/route" };
+        if let Ok(table) = std::fs::read_to_string(source) {
             let route = default_route(&table).filter(|route| {
                 let nic = route.split('/').next().unwrap_or_default();
-                std::fs::read_to_string(format!("/sys/class/net/{nic}/carrier"))
+                lab || std::fs::read_to_string(format!("/sys/class/net/{nic}/carrier"))
                     .map_or(true, |s| s.trim() != "0")
             });
             if uplink.restored(route) {
-                return;
+                return last;
+            }
+            // Freeze the last live snapshot during the outage. A socket can
+            // disappear a tick before the OS announces loss of carrier.
+            if !uplink.down && uplink.candidate.is_none() {
+                if let Some(node) = active.get() {
+                    let current = snapshots(node);
+                    if !current.is_empty() || seen.elapsed() >= Duration::from_secs(3) {
+                        last = current;
+                        seen = tokio::time::Instant::now();
+                    }
+                }
             }
         }
         sleep(Duration::from_secs(1)).await;
     }
 }
 
-async fn serve() -> Result<()> {
+async fn return_to_neighbors(n: Arc<Network>, contacts: Contacts) {
+    if n.private || contacts.is_empty() {
+        return;
+    }
+    // Queue up to two known addresses. These are hints, never permission
+    // to skip the handshake. The existing dialer checks both the onion and
+    // expected Noise identity and enforces the normal shared limits.
+    n.reverse_hints(contacts.clone());
+    // Both sides can have lost the uplink together. Allow time for onion
+    // publication, then give a still isolated service just one more pass.
+    sleep(SLOT_WAIT).await;
+    if n.count() == 0 {
+        n.reverse_hints(contacts);
+    }
+}
+
+async fn serve(active: &Active, runtime: Option<&std::path::Path>) -> Result<()> {
     let lab = std::env::var("MT_LAB").ok();
     let boot = std::fs::read_to_string("/proc/cmdline")?;
     let has = |flag| boot.split_ascii_whitespace().any(|v| v == flag);
@@ -1274,6 +1378,17 @@ async fn serve() -> Result<()> {
     // Decide before creating an onion service or requesting a public hint.
     let private_only = has("meshtor.private")
         || std::env::var_os("MT_PRIVATE_ONLY").is_some();
+    let scope =
+        *blake3::hash(format!("MeshTor Live public network v1 {label}").as_bytes()).as_bytes();
+    let key = rotate::rotating_psk(&scope, "")?;
+    let (id, returning) = match runtime.filter(|_| !private_only) {
+        Some(dir) => {
+            let id = session_identity(&dir.join("global-session"))?.in_network(&key);
+            let returning = take_contacts(&dir.join("global-return"), id.addr()).unwrap_or_default();
+            (id, returning)
+        }
+        None => (Identity::generate().in_network(&key), Vec::new()),
+    };
     let c = if private_only {
         tor_transport::bootstrap(Duration::from_secs(180)).await?
     } else {
@@ -1296,15 +1411,6 @@ async fn serve() -> Result<()> {
     } else {
         String::new()
     };
-    let scope =
-        *blake3::hash(format!("MeshTor Live public network v1 {label}").as_bytes()).as_bytes();
-    let key = rotate::rotating_psk(&scope, "")?;
-    let id = if !private_only && lab.is_none() && std::env::var_os("MT_LIVE_SESSION").is_some() {
-        session_identity(std::path::Path::new("/run/meshtor/private/global-session"))?
-    } else {
-        Identity::generate()
-    }
-    .in_network(&key);
     let (tx, rx) = mpsc::channel(20);
     let n = Arc::new(Network {
         c: Some(c.clone()),
@@ -1323,9 +1429,10 @@ async fn serve() -> Result<()> {
     let Some((_keep, requests)) = global else {
         return control(n, &path).await;
     };
+    let _ = active.set(n.clone());
     tokio::select! {
         r=social::connections(n.clone(),rx,requests,None)=>r?,
-        _=discover(n.clone(),label)=>(),
+        _=discover(n.clone(),label,returning)=>(),
         r=control(n.clone(),&path)=>r?
     }
     anyhow::bail!("service ended")
@@ -1349,6 +1456,58 @@ mod discovery_tests {
         let table = "eth1 00000000 A 0003 0 0 200\neth0 00000000 B 0003 0 0 20\n";
         assert_eq!(default_route(table).as_deref(), Some("eth0/B"));
         assert_eq!(default_route("eth0 00000000 A 0000 0 0 100"), None);
+    }
+
+    #[test]
+    fn return_contacts_are_one_shot_private_and_bound_to_this_session() {
+        use std::fs::{self, File, Permissions};
+        let dir = std::env::temp_dir().join(format!("mt-return-{}", OsRng.next_u64()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("global-return");
+        let list = vec![([1; 16], format!("{}.onion", "a".repeat(56)))];
+        let me = [2; 16];
+        let write = || remember(&path, me, &list).unwrap();
+        write();
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(remember(&path, me, &list).is_err());
+        assert_eq!(take_contacts(&path, me).unwrap(), list);
+        assert!(take_contacts(&path, me).is_none());
+        write();
+        assert!(take_contacts(&path, [3; 16]).is_none());
+        write();
+        File::open(&path).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+        assert!(take_contacts(&path, me).is_none());
+        write();
+        fs::set_permissions(&path, Permissions::from_mode(0o644)).unwrap();
+        assert!(take_contacts(&path, me).is_none());
+        write();
+        File::options().write(true).open(&path).unwrap().set_len(40).unwrap();
+        assert!(take_contacts(&path, me).is_none());
+        for invalid in [(me, list[0].1.clone()), ([1; 16], "127.0.0.1".into())] {
+            remember(&path, me, &[invalid]).unwrap();
+            assert!(take_contacts(&path, me).is_none());
+        }
+        remember(&path, me, &[]).unwrap();
+        remember(&path, me, &vec![list[0].clone(); RETURN_LIMIT + 1]).unwrap();
+        assert!(!path.exists());
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn only_active_global_peers_can_be_return_contacts() {
+        let mut n = local::network(Identity::generate());
+        let node = Arc::get_mut(&mut n).unwrap();
+        for i in 1..=5 {
+            let name = format!("{}.onion", ((b'a' + i) as char).to_string().repeat(56));
+            let mut peer = Peer::new(name, mpsc::channel(24).0, i != 5);
+            peer.quality.weak = i <= 2;
+            node.peers.lock().unwrap().insert([i; 16], peer);
+        }
+        assert!(snapshots(node).is_empty());
+        node.private = false;
+        let contacts = snapshots(node);
+        assert_eq!(contacts.len(), RETURN_LIMIT);
+        assert!(contacts.iter().all(|(id, _)| (3..=4).contains(&id[0])));
     }
 
     #[test]
@@ -1640,18 +1799,26 @@ mod discovery_tests {
 }
 #[tokio::main(worker_threads = 3)]
 async fn main() -> Result<()> {
+    let active = Active::new();
+    let lab = std::env::var_os("MT_LAB").is_some();
     if std::env::var_os("MT_LIVE_SESSION").is_none()
-        || std::env::var_os("MT_LAB").is_some()
+        || std::env::var_os("MT_OFFLINE").is_some() && lab
         || std::fs::read_to_string("/proc/cmdline")
             .unwrap_or_default()
             .split_ascii_whitespace()
             .any(|flag| flag == "meshtor.offline")
     {
-        return serve().await;
+        return serve(&active, None).await;
     }
+    let dir = std::path::Path::new(if lab { "." } else { "/run/meshtor/private" });
     tokio::select! {
-        result = serve() => result,
-        _ = uplink_returned() => Ok(()), // Restart=always, no external probe.
+        result = serve(&active, Some(dir)) => result,
+        contacts = uplink_returned(&active, lab) => {
+            if let Some(n) = active.get() {
+                let _ = remember(&dir.join("global-return"), n.id.addr(), &contacts);
+            }
+            Ok(()) // Restart=always, no external probe.
+        }
     }
 }
 #[cfg(test)]
