@@ -44,6 +44,36 @@ A separate three-guest test image used the 0.7.2 base with the same service bina
 
 The guests delivered eight direct messages. All three received three public test posts and their replies once each. The first post and original listing crossed an intermediary. After both adapters went down, private peers reconnected in about 48 seconds. One guest waited about 239 seconds for its first returning public neighbor. A further interruption occurred during that wait. All three eventually had two public neighbors. These trials do not establish a deadline for reconnecting or delivery of messages sent before a new peer joins.
 
+### Peer discovery and Files checks for 0.7.4
+
+These trials used temporary clients on one computer. Tor paths vary between runs. The earlier 239.3-second observation measured one Global neighbor recognizing another across two separate interruptions. Private Chat had already reconnected after 48.1 seconds.
+
+#### Finding and reconnecting peers
+
+- A three-client trial of the 0.7.3 service took 62.92 seconds from the last Tor startup to all three pairs connected. The first optimized build with the new discovery code took 57.45 seconds. The third client found a neighbor after 24.79 seconds. [Earlier results](#release-073-checks) include a faster 0.7.3 run, so a consistent cold-start gain remains unproven.
+- Run `python3 tests/global_join.py --live-tor out/bin/live --restart` to try the native test. It uses an isolated Global label, changes only a simulated route file and restarts real services after a three-second delay. In the first optimized trial the two restarted clients found a usable neighbor after 14.65 and 18.34 seconds. All links and cover indicators returned by 21.55 seconds. The following single restart took 13.13 seconds to a usable neighbor and 17.47 seconds to all links. The test also checks identity, browser permission and the selected timing mode.
+- On the final candidate, the first pair connected 12.76 seconds after the second startup. The third client found a neighbor in 11.88 seconds. All pairs were up 17.66 seconds after the last startup. After a simulated outage on two clients, they reached a neighbor in 14.74 and 19.72 seconds, with all links and cover indicators back by 28.15 seconds. After a second outage on just one client these times were 20.98 and 31.26 seconds.
+- In an early three-guest test a first private join stalled for 214 seconds. The new service can refresh its Tor isolation group once on an existing retry for the invited host. Another run exposed a race on a second, short outage. One end briefly showed the room as online while the other still held the old connection, and a message sent then never arrived. A local regression reproduced that failure. The service now withholds the private introduction for up to 12 seconds while the old link owns that identity. If it stays busy, the new attempt ends and ordinary redials continue. Both address orderings passed the first-message test.
+- In a separate live Tor test the host was deliberately unavailable for 18 seconds after a single private join request. The link authenticated 7.87 seconds after the host opened the room. Both directions delivered chat and kept their timing choices.
+
+#### Adapter outages on live Tor
+
+Three diskless guests booted from the verified 0.7.3 ISO. A separate test medium supplied the candidate service and Files module in RAM. Each guest checked 28 runtime files. They used ordinary Global discovery, separate virtual adapters and one shared uplink. The host used Standard. Both other guests chose outgoing TFC. Only the host and one guest shared a private room.
+
+- All three Global pairs connected 15.30 seconds after the last desktop was ready. The private room connected 8.82 seconds after joining.
+- During a random 4 MiB transfer the two room participants lost their adapters for 36.35 and 36.88 seconds. The third guest stayed online. The affected guests saw a Global neighbor 12.65 and 17.81 seconds after their respective adapters returned. All three pairs were back 20.23 seconds after the later return, and both ends saw the same private room by 49.29 seconds.
+- The first two private messages arrived in 0.22 and 0.27 seconds, one in each direction. The receiver retained its 73,728-byte prefix. Progress resumed by 50.23 seconds and the download verified at 61.43 seconds after the last adapter returned. The receiver needed only one save request. The size and SHA-256 matched and no partial file remained.
+- A low-memory guard stopped the guests during the next outage, before the adapter returned. We excluded that incomplete trial from the measurements.
+
+#### Idle traffic and file transfers
+
+- An established encrypted loopback link on 0.7.3 and the candidate produced the same idle counts. Standard sent three 498-byte records per direction in 48 seconds (2,988 bytes total). Steady TFC sent 100 per direction in eight seconds (99,600 bytes total). These counts exclude setup, discovery, Tor maintenance and network headers. One-sided TFC, mutual consent for faster cover, cancellation, Mail and offline handoff passed.
+- With the 0.7.3 service and Files code at one end and the new versions at the other, both directions passed chat, a random 1 MiB Standard transfer, 96 KiB with steady cover, switching back and a retry after a discarded block.
+- Each timing compares four saves of the same random 4 MiB file on one private connection. Timing runs from request through verified save, including chat in both directions. The first and fourth runs omit the optional offer field to use the four-window limit. The middle runs allow the reader to adapt. All four transfers use Standard and the same release binary.
+- `python3 tests/peer_modes.py --offline out/bin/live --delayed-lead` delays the handling of each file request by 600 ms on an encrypted loopback link. The four-window runs took 7.707 and 7.711 seconds. The adaptive runs reached eight windows and took 4.635 and 4.638 seconds. That is about 531 and 883 KiB/s respectively. A separate simulation in `python3 tests/shelf_latency.py` checked 15 delay and bandwidth combinations. Both schedules used 43 requests each.
+- `python3 tests/peer_modes.py --live-tor out/bin/live --compare-lead` uses a private Tor connection without artificial delay. The final four saves took 9.853, 9.862, 10.067 and 9.831 seconds (415.7, 415.3, 406.9 and 416.7 KiB/s). The slower chat direction took 0.26 to 0.56 seconds. The adaptive reader kept four windows on this circuit. An earlier trial with the same file scheduler took 14.237, 13.655, 13.463 and 13.775 seconds, also at four windows. These trials do not establish a consistent speedup on Tor.
+- A discarded experiment that always expanded to eight windows increased mean completion time from 19.30 to 37.05 seconds on another link. The final reader checks the initial round trip and the rate of arriving blocks before expanding and falls back if delivery slows. A faster schedule only helps when there is spare path capacity.
+
 ### Peer speed checks for 0.7.3
 
 Use a Linux build with the matching desktop files. These opt-in tests create fresh temporary profiles. The live tests use Tor and a random test label or private invitation. They do not join the official Global discovery group.
