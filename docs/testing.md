@@ -16,7 +16,35 @@ For a direct kernel boot with VirtIO graphics, include `video=Virtual-1:1280x800
 
 ## What we tested
 
-### Peer speed checks for the next build
+### Release 0.7.3 checks
+
+The combined build uses the Debian filesystem, kernel, initrd, boot loaders and installer from the verified 0.7.2 release. We rebuilt the three Rust programs and Storm, regenerated all three taskbar profiles and checked the [Agent Garrett 1.1.80 package](build.md#checking-garrett-before-release) against its signature. We verified all 164 tracked runtime files and checked the compiled programs and their permissions in the image. [Verify your ISO](installation.md#verify-the-download).
+
+- **VirGL** passed on two diskless guests booted from the release ISO, one BIOS and one UEFI, with different graphics adapters. Each used two virtual CPUs and 896 MiB of memory. Each completed ten desktop and tty2 round trips, a switch to tty3, a resize, logout and login. All 68 sampled VM window captures showed the expected display. The shell contents survived apart from the blinking cursor. The desktop ran at 1280 × 800 and 119.97 Hz, and tty2 had 160 columns and 50 rows.
+- **Boot and browsing** checks also covered two diskless 2D guests, one BIOS and one UEFI. Both showed `MeshTor OS 0.7.3` with the MeshTor and nftables services active. Web opened with scripts off and showed the file download restriction under **F10**. On BIOS, `seq 100` left the last line and shell prompt visible in tty2. A separate guest opened the Tor Project’s connection check and Debian’s HTTPS site in Web with scripts off. The command-line setting started in Standard, enabled TFC and returned to Standard with zero reporting links.
+- **Desktop and Web** passed 526 Python tests, five offline interface suites and the native desktop and workshop checks. In a disposable WebKit session, HTML attachments, binary files and PDFs were blocked. WebKit canceled a direct download before receiving data or choosing a destination. Enabling scripts left file saving blocked for the tested blob and data links. New tabs and cross-host redirects dropped permissions. We also exercised media, form input and page history with local fixtures.
+- **Networking** passed 428 Rust tests. The offline roles test blocked external IPv4 and IPv6 on its private test interface while allowing loopback. Paired tests exercised the Standard default, one-sided and two-sided TFC, consent for faster cover, Mail and offline handoff. With the 0.7.2 service and Files code at one end and 0.7.3 at the other, both directions passed chat, mode switches, a 1 MiB file and a retry after discarding a block on loopback.
+- **Global over Tor** used three temporary clients with a separate test label. The first pair connected 12.20 seconds after the second Tor startup. The third client found a neighbor 31.05 seconds after its own startup. All three had two peers and two relay connections after 34.98 seconds, or 68.91 seconds from launch including startup and a deliberate pause. Earlier trials below show how much that timing can vary.
+- **Web and mesh traffic** ran together on a separate live Tor test. An intentionally delayed HTTPS request completed. The next Tor check took 1.77 seconds. A signed page of 231,400 bytes delivered its first verified text in 0.44 seconds and finished in 2.30 seconds. Revoking web access closed the session.
+- **Files** transferred the same random 1 MiB file in 2.236, 0.668, 0.667 and 2.236 seconds on one loopback connection, using the earlier schedule for runs one and four and the new schedule for runs two and three. On live Tor the same order took 4.178, 4.485, 3.739 and 4.326 seconds. The private session took 187 seconds to start. A 4 MiB transfer on that connection took 11.882 seconds, and a chat message took at most 0.538 seconds in the two directions tested. Steady TFC delivered 96 KiB in 17.389 seconds. After returning to Standard, a 1 MiB file with a deliberately dropped block verified in 6.317 seconds.
+- **A separate 4 MiB comparison** used a new Tor connection that was ready in 17 seconds. The same random file took 19.696, 18.895, 18.835 and 21.021 seconds from request to verified save. The new schedule reduced mean transfer time by 7.3% on this connection. Both peers exchanged chat messages afterwards. To select the earlier schedule, the test omitted the optional offer field. All four runs used the combined 0.7.3 service.
+- **Private room recovery** passed on two diskless guests booted from the release ISO with a separate in-memory observer. Each guest verified 28 installed files. The Standard host sent 4 MiB to a TFC peer, whose adapter stayed disconnected for 200.25 seconds. The private link returned 10.94 seconds after reconnection, and the file verified at 29.94 seconds. In reverse, the host lost its adapter for 26.27 seconds during a 144 KiB transfer. Its link returned in 47.38 seconds and the file verified in 65.00 seconds. Both downloads kept the same 49,152-byte prefix and needed only one save request. The test initially expected a pause indication before the adapter returned. The shorter trial reported it 1.7 seconds after reconnection, when the service restarted. A separate check of the recorded events verified the route loss, unchanged partial data, restored room identity and mode, matching final SHA-256 and absence of leftover partial files.
+- **Steam** tests used synthetic files and a stand-in for the game engine. The packaged Games buttons launched the expected command at three display sizes and refused to start without the firewall service. These checks did not sign in to Steam or run a purchased game. The display refresh rate alone says nothing about game frame rates.
+
+#### Additional tests of the network changes
+
+A separate three-guest test image used the 0.7.2 base with the same service binary, Chat and Files code as 0.7.3. Each guest booted on live Tor. The host used Standard, and the other guests enabled TFC. In each trial the receiver selected **Save copy** once. The same download retained the first 49,152 bytes, including their digest, and all four final hashes matched. No partial files remained.
+
+| Network interruption | File size | Time offline | Time from reconnection to verified save |
+| --- | ---: | ---: | ---: |
+| Room host receiving | 144 KiB | 26.1 s | 47.3 s |
+| Joining peer receiving | 4 MiB | 200.3 s | 44.9 s |
+| Both peers | 17 MiB | 30.3 s together | 156.7 s |
+| Sender only | 120 KiB | 52.2 s | 25.1 s |
+
+The guests delivered eight direct messages. All three received three public test posts and their replies once each. The first post and original listing crossed an intermediary. After both adapters went down, private peers reconnected in about 48 seconds. One guest waited about 239 seconds for its first returning public neighbor. A further interruption occurred during that wait. All three eventually had two public neighbors. These trials do not establish a deadline for reconnecting or delivery of messages sent before a new peer joins.
+
+### Peer speed checks for 0.7.3
 
 Use a Linux build with the matching desktop files. These opt-in tests create fresh temporary profiles. The live tests use Tor and a random test label or private invitation. They do not join the official Global discovery group.
 
