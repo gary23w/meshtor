@@ -25,6 +25,31 @@ from portal import LocalServer
 ME, ALICE, BOB = ("fd" + x * 30 for x in "012")
 
 
+TEST_CODE = "ABCDE-FGHIJ-KLMNO-PQRST-UVWXY-Z234"
+
+
+class WindowSessionTests(unittest.TestCase):
+    def test_window_and_role_are_bound_to_first_successful_room(self):
+        for cmd in ("NEW", "HOST " + TEST_CODE.replace("-", ""), "JOIN " + TEST_CODE.replace("-", "")):
+            room = chat.PrivateSession(cmd)
+            prefix = room.command().splitlines()[1]
+            self.assertRegex(prefix, r"^KEEP [0-9a-f]{64}$")
+            self.assertNotEqual(prefix, chat.PrivateSession(cmd).command().splitlines()[1])
+            self.assertTrue(room.accept(ME, TEST_CODE))
+            role = "JOIN" if cmd.startswith("JOIN ") else "HOST"
+            self.assertEqual(room.command(), "ROOM\n" + prefix + "\n" + role + " " + TEST_CODE)
+            self.assertFalse(room.accept(ALICE, TEST_CODE))
+            self.assertFalse(room.accept(ME, TEST_CODE.replace("A", "Z")))
+            room.close()
+            self.assertFalse(room.address or room.invite or room.initial or any(room.secret))
+
+    def test_wrong_invitation_cannot_replace_the_intended_room(self):
+        room = chat.PrivateSession("JOIN " + TEST_CODE)
+        self.assertFalse(room.accept(ME, TEST_CODE.replace("A", "Z")))
+        self.assertFalse(room.accept(ME, ""))
+        self.assertFalse(room.address)
+
+
 class Topics(unittest.TestCase):
     def test_peers_agree_on_parents_and_only_render_the_claimed_name(self):
         a, b = Discussions(), Discussions()
@@ -285,7 +310,7 @@ class Interface(unittest.TestCase):
     def client(self, private=None):
         with patch.object(chat, "Link", FakeLink):
             app = chat.Chat(self.root, private)
-        app.handle(["READY", ME, ""])
+        app.handle(["READY", ME, TEST_CODE if private else ""])
         app.handle(["PEERS", ALICE + ":1 " + BOB + ":1"])
         self.root.update()
         return app
@@ -461,10 +486,56 @@ class Interface(unittest.TestCase):
             c.handle(["TX", "1", "0", "0"])
             self.assertNotIn(token, c.compose.get() + c.text.get("1.0", "end"))
 
+    def test_private_recovery_retries_through_service_startup_and_keeps_its_identity(self):
+        c = self.client("NEW")
+        prefix = c.link.command.splitlines()[1]
+        with patch.object(chat, "Link", FakeLink):
+            for _ in range(2):
+                c.handle(["END"])
+                self.assertFalse(c.me or c.peers)
+                self.assertTrue(c.retry_job)
+                self.root.after_cancel(c.retry_job)
+                c.retry()
+                self.assertEqual(c.link.command, "ROOM\n" + prefix + "\nHOST " + TEST_CODE)
+            c.handle(["READY", ME, TEST_CODE])
+            c.handle(["PEERS", ALICE + ":1"])
+            self.assertIn(ALICE, c.peers)
+            self.assertEqual(c.invite, TEST_CODE)
+            c.handle(["END"])
+            self.root.after_cancel(c.retry_job)
+            c.retry()
+            c.handle(["READY", BOB, TEST_CODE])
+            c.handle(["PEERS", ALICE + ":1"])
+            self.assertTrue(c.failed)
+            self.assertFalse(c.peers or c.me)
+            c.handle(["END"])
+            self.assertIsNone(c.retry_job)
+
+    def test_invalid_room_never_retries_or_joins_public(self):
+        with patch.object(chat, "Link", FakeLink):
+            c = chat.Chat(self.root, "JOIN " + TEST_CODE)
+            c.handle(["INVALID"])
+            c.handle(["END"])
+            self.assertIsNone(c.retry_job)
+            self.assertFalse(c.me or c.peers)
+
+    def test_only_a_previously_connected_joiner_requests_recovery(self):
+        with patch.object(chat, "Link", FakeLink):
+            c = self.client("JOIN " + TEST_CODE)
+            self.assertTrue(c.link.command.endswith("\nJOIN " + TEST_CODE))
+            c.handle(["PEERS", ""])
+            c.handle(["END"])
+            self.root.after_cancel(c.retry_job)
+            c.retry()
+            self.assertTrue(c.link.command.endswith("\nREJOIN " + TEST_CODE))
+            c.handle(["READY", ME, TEST_CODE])
+            self.assertEqual(c.me, ME)
+            self.assertFalse(c.session.host)
+
     def test_private_room_remains_separate(self):
         c = self.client("NEW")
         self.assertFalse(hasattr(c, "internets"))
-        self.assertEqual(c.link.command, "ROOM\nNEW")
+        self.assertRegex(c.link.command, r"^ROOM\nKEEP [0-9a-f]{64}\nNEW$")
         c.compose.insert(0, "friends")
         c.send_text()
         self.assertEqual(c.link.outgoing.get_nowait(), b'1\t*\t{"t": "text", "body": "friends"}\n')

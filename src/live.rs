@@ -634,14 +634,13 @@ impl Network {
             || peers.values().any(|peer| peer.onion == name)
     }
 
-    async fn dial(self: Arc<Self>, expected: Option<Addr>, o: String) -> Result<()> {
+    async fn dial(self: Arc<Self>, expected: Option<Addr>, o: String, client: Client) -> Result<()> {
         ensure!(onion(&o) && o != self.onion && self.count() < MAX);
         if let Some(a) = expected {
             ensure!(!self.peers.lock().unwrap().contains_key(&a));
         }
         let permit = self.permits.clone().try_acquire_owned()?;
         let mut changes = self.changes.subscribe();
-        let client = self.c.as_ref().ok_or_else(|| anyhow::anyhow!("offline"))?;
         let connect = timeout(WAIT, client.connect((o.as_str(), MESH_PORT)));
         tokio::pin!(connect);
         // A connection arriving from the other direction can finish while
@@ -1325,7 +1324,7 @@ async fn serve() -> Result<()> {
         return control(n, &path).await;
     };
     tokio::select! {
-        r=social::connections(n.clone(),rx,requests)=>r?,
+        r=social::connections(n.clone(),rx,requests,None)=>r?,
         _=discover(n.clone(),label)=>(),
         r=control(n.clone(),&path)=>r?
     }
