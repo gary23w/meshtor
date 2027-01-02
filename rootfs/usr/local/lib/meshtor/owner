@@ -21,6 +21,9 @@ def setup():
     warnings.simplefilter("error", getpass.GetPassWarning)
     # Remove firmware and boot text before drawing the password prompt.
     print("\033[3J\033[2J\033[H\n  MeshTor OS    Live administrator\n")
+    if "video=Virtual-1:1280x800M@120" in flags:
+        import vt_display
+        vt_display.refresh()
     print("Set a private password for user. Use it with sudo for full administrator access.")
     print("It expires at shutdown. Typing is hidden. Use the US keyboard layout.\n")
     while True:

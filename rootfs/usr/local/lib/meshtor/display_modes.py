@@ -132,6 +132,31 @@ def virtual_only(screens):
             and "nomodeset" not in Path("/proc/cmdline").read_text().split())
 
 
+def live_console():
+    flags = Path("/proc/cmdline").read_text().split()
+    return ("boot=live" in flags and "video=Virtual-1:1280x800M@120" in flags
+            and "nomodeset" not in flags)
+
+
+def console_mode(screen):
+    # Use the kernel's actual CVT mode. The synthetic 1280x800_120 has a
+    # different pixel clock and forces a disable/enable on every VT change.
+    return next((m for m in screen.modes if m[0] == "1280x800"
+                 and abs(float(m[1]) - 120) < .1), None)
+
+
+def refresh_desktop():
+    # The initial handoff to X can also leave QEMU showing its blank
+    # placeholder. Reallocate the root pixmap before starting the WM. The
+    # output stays at the same resolution and refresh throughout.
+    for size in ("1288x800", "1280x800"):
+        try:
+            xrandr("--fb", size)
+        except ERRORS:
+            # Always attempt the original size even after a timeout.
+            pass
+
+
 def logout():
     """Give VirtIO a standard scanout before X hands the display back to fbcon."""
     previous = None
@@ -140,10 +165,11 @@ def logout():
             screens = displays(xrandr("--current", timeout=.4))
             if virtual_only(screens):
                 screen = screens["Virtual-1"]
-                # A high-refresh GL surface can leave the text console blank.
-                # Only use advertised timings. Never save a logout-only mode.
-                mode = next((m for size in ("800x600", "1024x768") for m in screen.modes
-                             if m[0] == size and 59 <= float(m[1]) <= 61), None)
+                mode = console_mode(screen) if live_console() else None
+                if not mode:
+                    # Older boots only have the standard low-refresh timings.
+                    mode = next((m for size in ("800x600", "1024x768") for m in screen.modes
+                                 if m[0] == size and 59 <= float(m[1]) <= 61), None)
                 if screen.current and mode and screen.current != mode:
                     previous = screens
                     xrandr(*arguments(screen, mode), timeout=.6)
@@ -212,7 +238,7 @@ def register(width, height, hz):
 
 
 def configure(virtio):
-    """Called only on normal boots. A valid user choice wins over auto-selection."""
+    """Return true for the shared live mode. A valid saved choice wins."""
     import rendering
     choices = saved()
     if choices:
@@ -232,13 +258,26 @@ def configure(virtio):
                 try:
                     apply(before, choices)
                     if matches(before, choices):
-                        return
+                        return False
                 except ERRORS:
                     pass
                 restore(before)
         except ERRORS:
             pass
+    if virtio and live_console():
+        try:
+            screens = query()
+            if set(screens) == {"Virtual-1"}:
+                screen = screens["Virtual-1"]
+                mode = console_mode(screen)
+                if mode:
+                    if screen.current != mode:
+                        apply(screens, {screen.name: mode})
+                    return True
+        except ERRORS:
+            pass
     rendering.configure_display(virtio)
+    return False
 
 
 def confirmation():

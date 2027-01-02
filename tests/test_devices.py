@@ -84,6 +84,43 @@ class Background(Preferences):
 
 
 class Display(Preferences):
+    @patch("display_modes.xrandr")
+    def test_desktop_refresh_restores_size_after_timeout(self, randr):
+        randr.side_effect = [subprocess.TimeoutExpired("xrandr", 3), ""]
+        display.refresh_desktop()
+        self.assertEqual([call.args for call in randr.call_args_list],
+                         [("--fb", "1288x800"), ("--fb", "1280x800")])
+
+    @patch.object(Path, "read_text", return_value="boot=live video=Virtual-1:1280x800M@120")
+    @patch("display_modes.xrandr")
+    @patch("rendering.configure_display")
+    def test_use_the_live_console_timing_in_both_directions(self, auto, randr, cmdline):
+        text = ("Virtual-1 connected primary 1064x800+0+0\n"
+                "   1064x800  60.00*+\n   1280x800  60.00 119.97\n"
+                "   1280x800_120 120.00\n   800x600 60.32\n")
+        randr.return_value = text
+        self.assertTrue(display.configure(True))
+        randr.assert_called_with("--output", PORT, "--mode", "1280x800",
+                                 "--rate", "119.97", "--pos", "0x0")
+        auto.assert_not_called()
+        active = text.replace("60.00*+", "60.00 +").replace("119.97", "119.97*")
+        randr.return_value = active
+        randr.reset_mock()
+        with patch.object(Path, "exists", return_value=True), patch.object(subprocess, "run") as run:
+            display.logout()
+            randr.assert_called_once_with("--current", timeout=.4)
+            run.assert_called_once_with(["loginctl", "terminate-session", "self"], check=True)
+        for query in (text + SECOND, text.replace("119.97", "119.00"), text.replace(PORT, "eDP-1")):
+            randr.return_value = query
+            auto.reset_mock()
+            display.configure(True)
+            auto.assert_called_once_with(True)
+        for flags in ("quiet", "boot=live video=Virtual-1:1280x800M@120 nomodeset"):
+            cmdline.return_value = flags
+            randr.reset_mock()
+            display.configure(True)
+            randr.assert_not_called()
+
     def test_logout_resets_only_single_virtio_without_saving(self):
         text = BEFORE.split("DP-1")[0] + "   800x600 60.32\n"
         with patch.object(Path, "exists", return_value=True), \

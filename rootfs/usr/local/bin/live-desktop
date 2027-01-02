@@ -19,11 +19,14 @@ virtio = Path("/sys/module/virtio_gpu").exists()
 boot = Path("/proc/cmdline").read_text().split()
 offline = "meshtor.offline" in boot
 ask_private = "meshtor.private" in boot and not offline
+shared_mode = False
 if "nomodeset" not in Path("/proc/cmdline").read_text().split():
-    display_modes.configure(virtio)
+    shared_mode = display_modes.configure(virtio)
 # Check the session once, before spawning the panel, WM or launcher. Keep
 # adapter names out of the environment and off the browser startup path.
 has_gl, renderer = rendering.session_gl()
+if shared_mode and "virgl" in (renderer or "").lower():
+    display_modes.refresh_desktop()
 os.environ["MESHTOR_ACCELERATED"] = "1" if has_gl else "0"
 # Batch GTK 3's 2D drawing in the guest. Otherwise even small redraws in
 # Terminal can queue XRender operations behind GL work on the VirGL bridge.

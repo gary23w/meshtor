@@ -111,6 +111,84 @@ class LiveOwner(unittest.TestCase):
 
 
 class LiveConsole(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux DRM ABI")
+    def test_refresh_only_on_the_active_live_virtio_console(self):
+        import vt_display as vt
+
+        flags = "boot=live video=Virtual-1:1280x800M@120"
+        for uid, boot, tty, driver, expected in (
+                (0, flags, "tty1", "virtio_gpudrmfb", True),
+                (1000, flags, "tty1", "virtio_gpudrmfb", False),
+                (0, "quiet", "tty1", "virtio_gpudrmfb", False),
+                (0, flags + " nomodeset", "tty1", "virtio_gpudrmfb", False),
+                (0, flags, "tty2", "virtio_gpudrmfb", False),
+                (0, flags, "tty1", "i915drmfb", False)):
+            with self.subTest(boot=boot, tty=tty, driver=driver), \
+                    patch.object(vt.os, "geteuid", return_value=uid), \
+                    patch.object(Path, "read_text", side_effect=[boot, tty, driver]), \
+                    patch.object(Path, "exists", return_value=False), \
+                    patch.object(Path, "glob", return_value=[Path("card0"), Path("card0-Virtual-1")]), \
+                    patch.object(Path, "open") as device, patch.object(vt, "rebind") as rebind:
+                vt.refresh()
+                self.assertEqual(device.called, expected)
+                self.assertEqual(rebind.called, expected)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux DRM ABI")
+    def test_virgl_refresh_reuses_memory_and_restores_fbcon(self):
+        import ctypes as c
+        import vt_display as vt
+
+        sequence = []
+
+        def ioctl(fd, request, data):
+            self.assertEqual(fd, 19)
+            if request == 0xc0106443:
+                self.assertEqual(data[0], 1)
+                c.c_uint64.from_address(data[1]).value = 1
+            elif request == 0xc04064a0:
+                c.c_uint32.from_address(data.crtcs).value = 48
+                c.c_uint32.from_address(data.connectors).value = 49
+            elif request == 0xc06864a1:
+                self.assertEqual(data.id, 48)
+                data.valid, data.fb, data.mode[0] = 1, 55, 17
+            elif request == 0xc01c64ad:
+                self.assertEqual(data.id, 55)
+                data.width, data.height, data.bpp, data.depth = 1280, 800, 32, 24
+                data.handle, data.pitch = 1, 5120
+            elif request == 0xc01c64ae:
+                self.assertEqual((data.id, data.handle, data.pitch), (0, 1, 5120))
+                data.id = 67
+            elif request == 0xc06864a2:
+                self.assertEqual((data.id, data.count, data.mode[0]), (48, 1, 17))
+                self.assertEqual(c.c_uint32.from_address(data.connectors).value, 49)
+                sequence.append(data.fb)
+            else:
+                self.fail(hex(request))
+
+        with patch.object(vt.fcntl, "ioctl", side_effect=ioctl):
+            vt.rebind(19)
+        self.assertEqual(sequence, [67, 55])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux DRM ABI")
+    def test_skip_2d_and_multiple_outputs(self):
+        import ctypes as c
+        import vt_display as vt
+
+        with patch.object(vt, "drm") as drm:
+            vt.rebind(19)
+            self.assertEqual(drm.call_count, 1)
+
+        def multiple(fd, command, data):
+            if command == 0x43:
+                c.c_uint64.from_address(data[1]).value = 1
+            elif command == 0xa0:
+                data.num_connectors = 2
+            else:
+                self.fail(hex(command))
+
+        with patch.object(vt, "drm", side_effect=multiple):
+            vt.rebind(19)
+
     def test_virtual_console_mode_on_live_graphics_entries(self):
         entries = [line.split() for line in (ROOT / "grub.cfg").read_text().splitlines()
                    if line.lstrip().startswith("linux /live/vmlinuz ")]
@@ -121,7 +199,7 @@ class LiveConsole(unittest.TestCase):
                 if "nomodeset" in flags or "meshtor.install" in flags:
                     self.assertEqual(options, [])
                 else:
-                    self.assertEqual(options, ["video=Virtual-1:800x600@60"])
+                    self.assertEqual(options, ["video=Virtual-1:1280x800M@120"])
 
     def test_first_login_clears_and_logout_requires_sign_in(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -133,6 +211,7 @@ class LiveConsole(unittest.TestCase):
                                  ("/proc/cmdline", cmdline), ("/dev/tty1", console)):
                 login = login.replace(path, str(target))
             login = login.replace("/sbin/agetty", "/bin/echo")
+            login = login.replace("/usr/bin/python3 -IB /usr/local/lib/meshtor/vt_display.py", "/bin/false")
 
             def run():
                 return subprocess.check_output(["/bin/sh", "-c", login, "live-login", "tty1"], text=True)
