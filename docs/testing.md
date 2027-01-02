@@ -6,12 +6,13 @@ See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer test
 
 ## Live console check
 
-For a direct kernel boot with VirtIO graphics, include `video=Virtual-1:800x600@60` in the live kernel arguments, as in [GRUB](../grub.cfg). This keeps the Linux console at 100 columns by 37 rows with the default font. The desktop selects its own resolution.
+For a direct kernel boot with VirtIO graphics, include `video=Virtual-1:1280x800M@120` in the live kernel arguments, as in [GRUB](../grub.cfg). The `M` asks Linux to generate a CVT timing. The desktop uses that same timing so the driver can switch between the console and X without briefly disabling the display. A saved display choice still takes precedence.
 
 1. Boot the live image and check that the temporary password prompt starts on a clear screen. Enter the password twice and let the desktop open.
 2. In the guest, press **Ctrl+Alt+F2**. Sign in as `user` with the temporary password. Run `seq 100`, then `clear`. Check the right and bottom edges for leftover boot options or Xorg text, especially after resizing a VM window.
 3. Run `echo tty2`. Return to the desktop with **Alt+F1**, then switch back to tty2. The shell and its output should still be there. Run `sudo journalctl -b -t meshtor-desktop` to inspect desktop startup messages. The live journal disappears at shutdown.
-4. Exit the shell and return to the desktop. Log out. Check that a clean sign-in prompt appears and that the temporary password opens the desktop again.
+4. On VirGL, repeat the switch at least ten times and visit tty3 with **Alt+F3**. Check the VM window itself after each switch. In tty2, `stty size` should show 50 rows by 160 columns with the default font. On the desktop, check `glxinfo -B` for VirGL and `xrandr --current` for 1280×800 at about 120 Hz.
+5. Exit the shell and return to the desktop. Log out. Check that a clean sign-in prompt appears and that the temporary password opens the desktop again.
 
 ## What we tested
 
