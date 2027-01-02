@@ -18,7 +18,8 @@ mkdir -p "$site/emulator" "$site/image" "$site/storage"
 install -m 644 "$repo"/web/* "$site/"
 install -m 644 "$repo/docs/meshtor.png" "$site/meshtor.png"
 install -m 644 "$emulator"/* "$site/emulator/"
+cmdline=$(python3 -I -B "$here/boot_flags.py" "$image/grub.cfg" page)
 python3 -I -B "$here/split_image.py" --iso "$image/meshtor-web.iso" --kernel "$image/vmlinuz" \
-    --initrd "$image/initrd.img" --version "$version" --out "$site/image"
+    --initrd "$image/initrd.img" --version "$version" --cmdline "$cmdline" --out "$site/image"
 bash "$here/make_storage.sh" "$site/storage"
 du -sh "$site"

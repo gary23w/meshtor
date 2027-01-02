@@ -5,7 +5,8 @@ The page reads the image through web/image.js, which fetches parts on demand
 and checks each against the SHA-256 recorded here.
 
     python3 -I -B tools/web/split_image.py --iso meshtor-web.iso \
-        --kernel vmlinuz --initrd initrd.img --version 0.7.4 --out _site/image
+        --kernel vmlinuz --initrd initrd.img --version 0.7.4 \
+        --cmdline "$(python3 -I -B tools/web/boot_flags.py grub.cfg page)" --out _site/image
 """
 import argparse
 import hashlib
@@ -30,6 +31,7 @@ def main():
     ap.add_argument("--kernel", required=True, type=Path)
     ap.add_argument("--initrd", required=True, type=Path)
     ap.add_argument("--version", required=True)
+    ap.add_argument("--cmdline", required=True, help="kernel command line the page boots with")
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--chunk", type=int, default=CHUNK)
     args = ap.parse_args()
@@ -61,6 +63,7 @@ def main():
     manifest = {
         "format": 1,
         "version": args.version,
+        "cmdline": args.cmdline,
         "size": size,
         "chunk_size": args.chunk,
         "image_sha256": digest(args.iso),

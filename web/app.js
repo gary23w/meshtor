@@ -14,17 +14,6 @@ const IMAGE_CACHE_PREFIX = "meshtor-image-";
 const TAB_LOCK = "meshtor-web";
 const CLIPBOARD_PORT = 1;
 
-// The offline entry of the release boot menu (grub.cfg), with three changes:
-// - live-boot persistence is on, so the Storage disk is mounted;
-// - the kernel's ACPI PCI hot-plug driver is off. With it on, the emulated
-//   disk controller disappears from the PCI bus during boot and the system
-//   never finds its image;
-// - the emulated display's preferred mode is 1280x800, the size the boot
-//   entry asks for. Its driver prefers 1024x768 unless told.
-const CMDLINE = "boot=live components persistence noswap systemd.gpt_auto=0 noautologin nohibernate noeject " +
-    "live-media-path=/live meshtor.offline quiet console=tty0 video=Virtual-1:1280x800M@120 " +
-    "acpiphp.disable=1 bochs.defx=1280 bochs.defy=800";
-
 const $ = id => document.getElementById(id);
 const debug = new URLSearchParams(location.search).has("debug");
 
@@ -50,6 +39,7 @@ function mib(bytes) {
 function set_status(text, warn = false) {
     const el = $("status");
     el.textContent = text;
+    el.title = text; // the bar cuts a long line short in a narrow window
     el.classList.toggle("warn", warn);
 }
 
@@ -245,6 +235,9 @@ async function start() {
 
 function boot(kernel, initrd) {
     const screen = $("screen");
+    // The offline entry of the release's own boot menu, with the changes the
+    // emulator needs. The site build writes it: tools/web/boot_flags.py.
+    const cmdline = state.manifest.cmdline;
     const emulator = state.emulator = new V86({
         wasm_path: "emulator/v86.wasm",
         bios: { url: "emulator/seabios.bin" },
@@ -254,7 +247,7 @@ function boot(kernel, initrd) {
         screen: { container: screen, use_graphical_text: true },
         bzimage: { buffer: kernel },
         initrd: { buffer: initrd },
-        cmdline: debug ? CMDLINE.replace("quiet ", "") + " console=ttyS0,115200n8" : CMDLINE,
+        cmdline: debug ? cmdline.replace("quiet ", "") + " console=ttyS0,115200n8" : cmdline,
         cdrom: state.image,
         hda: state.storage,
         acpi: true,
@@ -316,6 +309,7 @@ function on_image_status(status) {
     if(status.waiting && !state.paused_for_network) {
         state.paused_for_network = true;
         emulator.stop();
+        watch_for_new_build();
     }
     else if(!status.waiting && state.paused_for_network) {
         state.paused_for_network = false;
@@ -324,8 +318,40 @@ function on_image_status(status) {
     update_status();
 }
 
+/**
+ * A new build of the site replaces the image this tab reads, and the pieces
+ * it has not fetched yet are gone. While the system waits for a piece, check
+ * for that and say so, because waiting will not bring them back.
+ */
+async function watch_for_new_build() {
+    if(state.watching_build) {
+        return;
+    }
+    state.watching_build = true;
+    while(state.paused_for_network && !state.replaced) {
+        try {
+            const now = await fetch_json("image/manifest.json");
+            if(now.image_sha256 !== state.manifest.image_sha256) {
+                state.replaced = true;
+                update_status();
+            }
+        }
+        catch(e) {
+            // No connection, or the site is between builds: keep waiting.
+        }
+        if(!state.replaced) {
+            await new Promise(resolve => setTimeout(resolve, 15000));
+        }
+    }
+    state.watching_build = false;
+}
+
 function update_status() {
     if(!state.running) {
+        return;
+    }
+    if(state.replaced) {
+        set_status("Site updated: reload the page. Saved Storage files are kept.", true);
         return;
     }
     if(state.paused_for_network) {

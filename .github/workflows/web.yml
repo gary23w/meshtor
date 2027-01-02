@@ -1,12 +1,27 @@
 name: Browser build
 
 # Builds the site that runs MeshTor OS in a browser tab and publishes it with
-# GitHub Pages. Everything is built here from public inputs: the release ISO
-# named below and the emulator source pinned in tools/web/build_emulator.sh.
+# GitHub Pages. Everything is built here from public inputs: the latest
+# release ISO and the emulator source pinned in tools/web/build_emulator.sh.
+#
+# Runs when a release is published, when the files of the browser build
+# change, and on request.
 
 on:
+  release:
+    types: [published]
   push:
-    branches: [wasm-boot]
+    branches: [main, wasm-boot]
+    paths:
+      - .github/workflows/web.yml
+      - docs/meshtor.png
+      - tools/web/**
+      - web/**
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to build, such as v0.7.4. Leave empty for the latest release.
+        type: string
 
 permissions:
   contents: read
@@ -16,13 +31,26 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MESHTOR_VERSION: 0.7.4
-  # From SHA256SUMS of the release, also printed in docs/installation.md.
-  MESHTOR_ISO_SHA256: 5fd01aed20bb130b8b1c509b3e98257c7a9bad9bfe0944c3d9ff9f96e3784553
   RUST_VERSION: 1.97.1
 
 jobs:
+  # The github-pages environment takes deployments from branches, and a run
+  # that a release starts belongs to the release's tag. So a release only
+  # starts a build on the default branch.
+  on-release:
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Start a build on the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: gh workflow run web.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
+
   build:
+    if: github.event_name != 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -40,24 +68,46 @@ jobs:
           rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown
           echo "RUSTUP_TOOLCHAIN=$RUST_VERSION" >> "$GITHUB_ENV"
 
+      - name: Download and verify the release ISO
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          bash tools/web/fetch_release.sh "$RUNNER_TEMP/release" "$TAG"
+          echo "version=$(cat "$RUNNER_TEMP/release/version")" >> "$GITHUB_OUTPUT"
+
       - name: Build the emulator
         run: bash tools/web/build_emulator.sh "$RUNNER_TEMP/emulator" "$RUNNER_TEMP/v86_64"
 
-      - name: Download and verify the release ISO
-        run: |
-          curl --fail --location --retry 3 --output "$RUNNER_TEMP/release.iso" \
-            "https://github.com/gary23w/meshtor/releases/download/v$MESHTOR_VERSION/meshtor-os-$MESHTOR_VERSION-amd64.iso"
-          echo "$MESHTOR_ISO_SHA256  $RUNNER_TEMP/release.iso" | sha256sum --check -
-
       - name: Build the system image
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
-          sudo bash tools/web/build_image.sh "$RUNNER_TEMP/release.iso" "$RUNNER_TEMP/image"
-          rm -- "$RUNNER_TEMP/release.iso"
+          sudo bash tools/web/build_image.sh "$RUNNER_TEMP/release/meshtor-os-$VERSION-amd64.iso" "$RUNNER_TEMP/image"
+          rm -rf -- "$RUNNER_TEMP/release"
 
       - name: Assemble the site
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: bash tools/web/build_site.sh "$VERSION" "$RUNNER_TEMP/emulator" "$RUNNER_TEMP/image" "$RUNNER_TEMP/site"
+
+      # A release that does not start in the emulator must not replace the
+      # site that works.
+      - name: Boot the system in the emulator
         run: |
-          bash tools/web/build_site.sh "$MESHTOR_VERSION" "$RUNNER_TEMP/emulator" "$RUNNER_TEMP/image" "$RUNNER_TEMP/site"
+          node tools/web/boot_test.mjs "$RUNNER_TEMP/emulator" "$RUNNER_TEMP/image" "$RUNNER_TEMP/site/storage" \
+            "$(python3 -I -B tools/web/boot_flags.py "$RUNNER_TEMP/image/grub.cfg" test)"
           sudo rm -rf -- "$RUNNER_TEMP/image"
+
+      - name: Check the site fits GitHub Pages
+        run: |
+          size=$(du -sb "$RUNNER_TEMP/site" | cut -f1)
+          echo "The site is $size bytes."
+          if [ "$size" -gt 1000000000 ]; then
+            echo "That is over the 1 GB a GitHub Pages site may have." >&2
+            exit 1
+          fi
 
       - uses: actions/upload-pages-artifact@v5
         with:

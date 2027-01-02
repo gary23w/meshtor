@@ -6,8 +6,9 @@
 # The release root filesystem is repacked without /usr/lib/firmware, which an
 # emulated computer does not use, and with stronger compression, so that the
 # site fits GitHub Pages. Nothing else changes: the script compares every
-# remaining entry with the release before it finishes. The kernel and initrd
-# are copied from the ISO unchanged.
+# remaining entry with the release before it finishes. The kernel, the initrd
+# and the boot menu (grub.cfg, which boot_flags.py reads) are copied from the
+# ISO unchanged.
 #
 # Runs as root so that owners, devices and file capabilities survive the trip.
 set -euo pipefail
@@ -23,8 +24,9 @@ mkdir -p "$out" "$work/tree/live"
 
 isoinfo -R -i "$iso" -x /live/vmlinuz > "$out/vmlinuz"
 isoinfo -R -i "$iso" -x /live/initrd.img > "$out/initrd.img"
+isoinfo -R -i "$iso" -x /boot/grub/grub.cfg > "$out/grub.cfg"
 isoinfo -R -i "$iso" -x /live/filesystem.squashfs > "$work/release.squashfs"
-test -s "$out/vmlinuz" && test -s "$out/initrd.img" && test -s "$work/release.squashfs"
+test -s "$out/vmlinuz" && test -s "$out/initrd.img" && test -s "$out/grub.cfg" && test -s "$work/release.squashfs"
 
 unsquashfs -no-progress -d "$work/root" "$work/release.squashfs" > /dev/null
 # Keep -e last: this mksquashfs reads every later argument as an exclude.
