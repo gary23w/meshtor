@@ -1149,17 +1149,26 @@ async fn discover(n: Arc<Network>, label: &str, returning: Contacts) {
         discover_slot(n, seeds[1 - first], true, &role)
     );
 }
-fn global_config() -> Result<arti_client::TorClientConfig> {
+// meshtor.bridge=address:port,fingerprint on the kernel command line, once per bridge.
+fn boot_bridges(boot: &str) -> Vec<String> {
+    boot.split_ascii_whitespace()
+        .filter_map(|v| v.strip_prefix("meshtor.bridge="))
+        .map(|v| v.replace(',', " "))
+        .collect()
+}
+
+fn global_config(bridges: &[String]) -> Result<arti_client::TorClientConfig> {
     let mut cfg = arti_client::TorClientConfig::builder();
+    tor_transport::use_bridges(&mut cfg, bridges)?;
     cfg.preemptive_circuits()
         .disable_at_threshold(GLOBAL_PREEMPTIVE_LIMIT)
         .set_initial_predicted_ports(vec![443]);
     Ok(cfg.build()?)
 }
 
-async fn global_transport() -> Result<Client> {
+async fn global_transport(bridges: &[String]) -> Result<Client> {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let config = global_config()?;
+    let config = global_config(bridges)?;
     Ok(timeout(
         Duration::from_secs(180),
         TorClient::create_bootstrapped(config),
@@ -1400,10 +1409,13 @@ async fn serve(active: &Active, runtime: Option<&std::path::Path>) -> Result<()>
         }
         None => (Identity::generate().in_network(&key), Vec::new()),
     };
+    let bridges = boot_bridges(&boot);
     let c = if private_only {
-        tor_transport::bootstrap(Duration::from_secs(180)).await?
+        let mut config = arti_client::TorClientConfig::builder();
+        tor_transport::use_bridges(&mut config, &bridges)?;
+        tor_transport::bootstrap_with(config.build()?, Duration::from_secs(180)).await?
     } else {
-        global_transport().await?
+        global_transport(&bridges).await?
     };
     let global = if private_only {
         None
@@ -1571,8 +1583,18 @@ mod discovery_tests {
     }
 
     #[test]
+    fn bridges_come_from_the_boot_line() {
+        let line = "quiet meshtor.bridge=192.0.2.7:443,4352E58420E68F5E40BF7C74FADDCCD9D1349413 console=tty0";
+        let bridges = boot_bridges(line);
+        assert_eq!(bridges, ["192.0.2.7:443 4352E58420E68F5E40BF7C74FADDCCD9D1349413"]);
+        global_config(&bridges).unwrap();
+        assert!(boot_bridges("quiet console=tty0").is_empty());
+        assert!(global_config(&["not a bridge".to_owned()]).is_err());
+    }
+
+    #[test]
     fn spare_routes_and_lookup_policy_are_bounded() {
-        global_config().unwrap();
+        global_config(&[]).unwrap();
         assert_eq!(GLOBAL_PREEMPTIVE_LIMIT, 20);
         assert_eq!(slot_target(false), TARGET);
         assert_eq!(slot_target(true), 2);

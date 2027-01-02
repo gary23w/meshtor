@@ -185,9 +185,37 @@ fn pctl(v: &[f64], p: f64) -> f64 {
 pub async fn bootstrap(
     deadline: Duration,
 ) -> Result<std::sync::Arc<TorClient<tor_rtcompat::PreferredRuntime>>> {
+    bootstrap_with(TorClientConfig::default(), deadline).await
+}
+
+/// Send Tor's first hop through bridges. Each line is `address:port fingerprint`.
+/// An empty list leaves the configuration as it is.
+pub fn use_bridges(
+    config: &mut arti_client::config::TorClientConfigBuilder,
+    lines: &[String],
+) -> Result<()> {
+    for line in lines {
+        let bridge: arti_client::config::BridgeConfigBuilder = line
+            .parse()
+            .map_err(|e| anyhow::anyhow!("bridge line not understood: {e}"))?;
+        config.bridges().bridges().push(bridge);
+    }
+    if !lines.is_empty() {
+        config
+            .bridges()
+            .enabled(arti_client::config::BoolOrAuto::Explicit(true));
+    }
+    Ok(())
+}
+
+/// Bootstrap Tor with the given configuration under a hard deadline.
+pub async fn bootstrap_with(
+    config: TorClientConfig,
+    deadline: Duration,
+) -> Result<std::sync::Arc<TorClient<tor_rtcompat::PreferredRuntime>>> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let t0 = Instant::now();
-    let boot = tokio::spawn(TorClient::create_bootstrapped(TorClientConfig::default()));
+    let boot = tokio::spawn(TorClient::create_bootstrapped(config));
     let client = tokio::time::timeout(deadline, boot)
         .await
         .map_err(|_| anyhow::anyhow!("Tor did not become ready within {}s", deadline.as_secs()))?
