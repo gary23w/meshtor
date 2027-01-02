@@ -48,11 +48,13 @@ class PrivateSession:
         self.host = command == "NEW" or command.startswith("HOST ")
         self.initial = command
         self.address = self.invite = ""
+        self.joined = False
 
     def command(self):
         cmd = self.initial
         if self.invite:
-            cmd = ("HOST " if self.host else "JOIN ") + self.invite
+            role = "HOST" if self.host else ("REJOIN" if self.joined else "JOIN")
+            cmd = role + " " + self.invite
         return "ROOM\nKEEP " + self.secret.hex() + "\n" + cmd
 
     def accept(self, address, invite):
@@ -69,6 +71,7 @@ class PrivateSession:
     def close(self):
         self.secret[:] = bytes(len(self.secret))
         self.initial = self.address = self.invite = ""
+        self.joined = False
 
 
 class Link:
@@ -1064,6 +1067,8 @@ class Chat:
             self.peers = {s.split(":")[0]: s.endswith(":1") for s in fields[1].split()}
             self.schedule_flush()
             if self.private:
+                if self.peers:
+                    self.session.joined = True
                 self.shelf.sync(set(self.peers) - before, self.peers)
             self.draw()
         elif op == "TX":

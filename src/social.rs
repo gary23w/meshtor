@@ -218,22 +218,71 @@ fn decode(token: &str) -> Result<[u8; 16]> {
     Ok(raw)
 }
 
+// An onion host can restart with fresh introduction points while a joiner
+// still has a valid but unusable circuit or descriptor. Give an established
+// Chat room a bounded number of fresh Tor sessions on ordinary redials.
+// Initial discovery, arbitrary hints and page visits never arm this path.
+#[derive(Default)]
+pub(super) struct HostRecovery<'a> {
+    target: &'a str,
+    lost: Option<tokio::time::Instant>,
+    refreshed: Option<tokio::time::Instant>,
+    attempts: usize,
+}
+
+impl<'a> HostRecovery<'a> {
+    fn new(target: &'a str, rejoining: bool) -> Self {
+        let mut recovery = Self { target, ..Self::default() };
+        if rejoining {
+            // The open window had an authenticated peer before its own
+            // service restarted. Both ends may be coming back together.
+            recovery.disconnected(tokio::time::Instant::now());
+        }
+        recovery
+    }
+
+    fn disconnected(&mut self, now: tokio::time::Instant) {
+        self.lost = Some(now);
+        self.attempts = 0;
+    }
+
+    fn renew(&mut self, now: tokio::time::Instant) -> bool {
+        let Some(lost) = self.lost else { return false };
+        let Some(&delay) = [15, 120, 300].get(self.attempts) else { return false };
+        if now < lost + Duration::from_secs(delay)
+            || self.refreshed.is_some_and(|last| now < last + Duration::from_secs(90))
+        {
+            return false;
+        }
+        self.attempts += 1;
+        self.refreshed = Some(now);
+        true
+    }
+}
+
 // Dropping this future aborts all handshakes and links. In particular no
 // background peer can remain in a private room after its window closes.
 pub(super) async fn connections(
     n: Arc<Network>,
     mut hints: mpsc::Receiver<(Option<Addr>, String)>,
     requests: impl futures::Stream<Item = tor_hsservice::RendRequest> + Send,
+    mut room_host: Option<HostRecovery<'_>>,
 ) -> Result<()> {
     let mut streams = Box::pin(tor_hsservice::handle_rend_requests(requests));
-    let mut jobs = JoinSet::new();
+    let mut jobs = JoinSet::<Option<(String, bool)>>::new();
+    let mut rejoining = None;
     let mut dialing = std::collections::HashSet::new();
     let mut recent = HashMap::new();
     let mut next_dial = tokio::time::Instant::now();
     loop {
         tokio::select! {
             Some(result)=jobs.join_next(),if !jobs.is_empty()=>{
-                if let Ok(Some(name))=result{dialing.remove(&name);}
+                if let Ok(Some((name, lost_host)))=result {
+                    dialing.remove(&name);
+                    if let Some(recovery) = room_host.as_mut().filter(|_| lost_host) {
+                        recovery.disconnected(tokio::time::Instant::now());
+                    }
+                }
             }
             Some((expected,o))=async {
                 tokio::time::sleep_until(next_dial).await;
@@ -249,7 +298,24 @@ pub(super) async fn connections(
                 next_dial=now+Duration::from_millis(750);
                 recent.insert(o.clone(),now+Duration::from_secs(6));
                 let node=n.clone();
-                jobs.spawn(async move{let _=node.dial(expected,o.clone()).await;Some(o)});
+                let client = node.c.as_ref().ok_or_else(|| anyhow::anyhow!("offline"))?;
+                let host = room_host.as_mut().filter(|h|
+                    node.private && expected.is_none() && h.target == o);
+                let is_host = host.is_some();
+                let client = if let Some(recovery) = host {
+                    if recovery.renew(now) {
+                        rejoining = Some(client.isolated_client());
+                    }
+                    rejoining.as_ref().unwrap_or(client).clone()
+                } else {
+                    client.clone()
+                };
+                jobs.spawn(async move {
+                    // A successful private dial returns only after its authenticated
+                    // link ends. Failed attempts never replenish the retry budget.
+                    let joined = node.dial(expected, o.clone(), client).await.is_ok();
+                    Some((o, is_host && joined))
+                });
             }
             next=streams.next()=>{
                 let Some(req)=next else{anyhow::bail!("onion service stopped")};
@@ -509,13 +575,15 @@ async fn room_command(sock: &mut UnixStream) -> Result<(Zeroizing<Vec<u8>>, Opti
     HEXLOWER.decode_mut(hex, &mut *secret)
         .map_err(|_| anyhow::anyhow!("invalid private session"))?;
     let cmd = command(sock).await?;
-    ensure!(cmd.as_slice() == b"NEW" || cmd.starts_with(b"HOST ") || cmd.starts_with(b"JOIN "));
+    ensure!(cmd.as_slice() == b"NEW" || cmd.starts_with(b"HOST ")
+        || cmd.starts_with(b"JOIN ") || cmd.starts_with(b"REJOIN "));
     Ok((cmd, Some(secret)))
 }
 
 pub(super) async fn room(c: Client, mut sock: UnixStream) -> Result<()> {
     let (command, window) = room_command(&mut sock).await?;
     let input = std::str::from_utf8(&command)?;
+    let rejoin = input.strip_prefix("REJOIN ").filter(|_| window.is_some());
     let page = input
         .strip_prefix("PUBLISH ")
         .or_else(|| input.strip_prefix("VISIT "));
@@ -532,6 +600,7 @@ pub(super) async fn room(c: Client, mut sock: UnixStream) -> Result<()> {
         let token = input
             .strip_prefix("JOIN ")
             .or_else(|| input.strip_prefix("HOST "))
+            .or(rejoin)
             .unwrap_or_default();
         let Ok(raw) = decode(token) else {
             sock.write_all(b"INVALID\n").await?;
@@ -580,6 +649,8 @@ pub(super) async fn room(c: Client, mut sock: UnixStream) -> Result<()> {
         Some(secret) => window_identity(secret, &key, host),
         None => Identity::generate(),
     };
+    let room_host = (window.is_some() && !host)
+        .then(|| HostRecovery::new(&target, rejoin.is_some()));
     drop(window);
     let (tx, rx) = mpsc::channel(20);
     let n = Arc::new(Network {
@@ -617,13 +688,51 @@ pub(super) async fn room(c: Client, mut sock: UnixStream) -> Result<()> {
     let _keep = service;
     tokio::select! {
         r=desktop(n.clone(),sock,if page.is_some(){""}else{&invitation},false)=>r,
-        r=connections(n.clone(),rx,requests)=>r,
+        r=connections(n.clone(),rx,requests,room_host)=>r,
         _=connect=>Ok(()),
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_established_rooms_get_bounded_fresh_sessions() {
+        let mut recovery = HostRecovery::default();
+        let start = tokio::time::Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        assert!(!recovery.renew(at(800)));
+        recovery.disconnected(start);
+        assert!(!recovery.renew(at(14)));
+        assert!(recovery.renew(at(15)));
+        assert!(!recovery.renew(at(119)));
+        assert!(recovery.renew(at(120)));
+        assert!(!recovery.renew(at(299)));
+        assert!(recovery.renew(at(300)));
+        assert!(!recovery.renew(at(800)));
+    }
+
+    #[test]
+    fn rejoining_window_recovers_after_both_services_restart() {
+        let mut fresh = HostRecovery::new("host", false);
+        let mut previous = HostRecovery::new("host", true);
+        let now = tokio::time::Instant::now();
+        assert!(!previous.renew(now));
+        assert!(previous.renew(now + Duration::from_secs(20)));
+        assert!(!fresh.renew(now + Duration::from_secs(600)));
+    }
+
+    #[test]
+    fn repeated_disconnects_cannot_reset_the_cooldown() {
+        let mut recovery = HostRecovery::default();
+        let at = tokio::time::Instant::now();
+        recovery.disconnected(at);
+        assert!(recovery.renew(at + Duration::from_secs(16)));
+        recovery.disconnected(at + Duration::from_secs(17));
+        assert!(!recovery.renew(at + Duration::from_secs(40)));
+        assert!(recovery.renew(at + Duration::from_secs(108)));
+        assert!(!recovery.renew(at + Duration::from_secs(150)));
+    }
+
     #[test]
     fn rejoining_keeps_only_the_same_window_in_the_same_role_and_room() {
         let identity = |window, room, host| {
@@ -649,7 +758,7 @@ mod tests {
         }
         assert_eq!(parse("NEW\n").await, Some((false, b"NEW".to_vec())));
         let prefix = format!("KEEP {}\n", "ad".repeat(32));
-        for cmd in ["NEW", "JOIN abc", "HOST abc"] {
+        for cmd in ["NEW", "JOIN abc", "REJOIN abc", "HOST abc"] {
             assert_eq!(parse(&format!("{prefix}{cmd}\n")).await, Some((true, cmd.as_bytes().to_vec())));
         }
         for cmd in ["VISIT abc", "PUBLISH abc", "LOCAL abc", "KEEP xyz", "DESK"] {

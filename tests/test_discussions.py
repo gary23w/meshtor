@@ -519,6 +519,19 @@ class Interface(unittest.TestCase):
             self.assertIsNone(c.retry_job)
             self.assertFalse(c.me or c.peers)
 
+    def test_only_a_previously_connected_joiner_requests_recovery(self):
+        with patch.object(chat, "Link", FakeLink):
+            c = self.client("JOIN " + TEST_CODE)
+            self.assertTrue(c.link.command.endswith("\nJOIN " + TEST_CODE))
+            c.handle(["PEERS", ""])
+            c.handle(["END"])
+            self.root.after_cancel(c.retry_job)
+            c.retry()
+            self.assertTrue(c.link.command.endswith("\nREJOIN " + TEST_CODE))
+            c.handle(["READY", ME, TEST_CODE])
+            self.assertEqual(c.me, ME)
+            self.assertFalse(c.session.host)
+
     def test_private_room_remains_separate(self):
         c = self.client("NEW")
         self.assertFalse(hasattr(c, "internets"))
