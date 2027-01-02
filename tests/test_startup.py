@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import runpy
 import socket
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -34,7 +35,7 @@ class LiveOwner(unittest.TestCase):
         self.policy = Mock()
         self.login = bytearray(b"example only")
         self.password = Mock(return_value=self.login)
-        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        self.output = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
         self.enterContext(patch.dict(self.setup.__globals__, os=self.env, run=self.run_command,
                           password=self.password, Path={"/proc/cmdline": self.cmdline,
                           "/etc/meshtor-installed": self.installed,
@@ -67,6 +68,16 @@ class LiveOwner(unittest.TestCase):
                 self.setup()
         self.password.assert_not_called()
         self.run_command.assert_not_called()
+        self.assertEqual(self.output.getvalue(), "")
+
+    def test_clear_boot_messages_before_password_entry(self):
+        def prompt(*args):
+            self.assertTrue(self.output.getvalue().startswith("\033[3J\033[2J\033[H"))
+            self.assertIn("Live administrator", self.output.getvalue())
+            return self.login
+
+        self.password.side_effect = prompt
+        self.setup()
 
     def test_password_and_policy_must_succeed_before_granting_sudo(self):
         self.password.side_effect = [install.Cancelled(), self.login]
@@ -97,6 +108,73 @@ class LiveOwner(unittest.TestCase):
             self.assertNotIn(call("usermod", "-aG", "sudo", "user"), self.run_command.call_args_list)
             self.assertFalse(any(self.login))
             self.assertFalse(any(self.run_command.call_args_list[0].kwargs["secret"]))
+
+
+class LiveConsole(unittest.TestCase):
+    def test_virtual_console_mode_on_live_graphics_entries(self):
+        entries = [line.split() for line in (ROOT / "grub.cfg").read_text().splitlines()
+                   if line.lstrip().startswith("linux /live/vmlinuz ")]
+        self.assertTrue(entries)
+        for flags in entries:
+            with self.subTest(flags=flags):
+                options = [flag for flag in flags if flag.startswith("video=")]
+                if "nomodeset" in flags or "meshtor.install" in flags:
+                    self.assertEqual(options, [])
+                else:
+                    self.assertEqual(options, ["video=Virtual-1:800x600@60"])
+
+    def test_first_login_clears_and_logout_requires_sign_in(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            cmdline, console = root / "cmdline", root / "tty1"
+            login = (LIB / "live-login").read_text()
+            for path, target in (("/etc/meshtor-installed", root / "installed"),
+                                 ("/run/meshtor-first-login", root / "first"),
+                                 ("/proc/cmdline", cmdline), ("/dev/tty1", console)):
+                login = login.replace(path, str(target))
+            login = login.replace("/sbin/agetty", "/bin/echo")
+
+            def run():
+                return subprocess.check_output(["/bin/sh", "-c", login, "live-login", "tty1"], text=True)
+
+            cmdline.write_text("boot=live meshtor.login")
+            self.assertEqual(run(), "tty1 linux\n")
+            self.assertIn(b"\033[2J", console.read_bytes())
+            cmdline.write_text("boot=live meshtor.private")
+            self.assertEqual(run(), "--autologin user tty1 linux\n")
+            console.write_bytes(b"old screen")
+            self.assertEqual(run(), "tty1 linux\n")
+            self.assertIn(b"\033[2J", console.read_bytes())
+
+    def test_only_live_desktop_clears_and_redirects_the_console(self):
+        profile = (ROOT / "rootfs/etc/profile.d/meshtor.sh").read_text()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            marker = root / "installed"
+            profile = profile.replace("/etc/meshtor-installed", str(marker))
+            for name, command in {
+                "tty": 'echo "$TEST_TTY"',
+                "id": 'if [ "$1" = -u ]; then echo 1000; else echo meshdesk; fi',
+                "systemd-cat": 'echo "journal $*" >&2',
+                "startx": 'echo "desktop $*" >&2',
+            }.items():
+                tool = root / name
+                tool.write_text("#!/bin/sh\n" + command + "\n")
+                tool.chmod(0o755)
+
+            def run(tty, display=""):
+                result = subprocess.run(["/bin/sh", "-c", profile], check=True, capture_output=True,
+                                        text=True, env={"TEST_TTY": tty, "DISPLAY": display,
+                                                        "PATH": f"{folder}:/usr/bin:/bin"})
+                return result.stdout, result.stderr
+
+            desktop = "/usr/local/bin/live-desktop -- :0 vt1 -nolisten tcp\n"
+            self.assertEqual(run("/dev/tty2"), ("", ""))
+            self.assertEqual(run("/dev/tty1", ":0"), ("", ""))
+            journal = "journal -t meshtor-desktop --level-prefix=no -- startx " + desktop
+            self.assertEqual(run("/dev/tty1"), ("\033[3J\033[2J\033[H", journal))
+            marker.touch()
+            self.assertEqual(run("/dev/tty1"), ("", "desktop " + desktop))
 
 
 class StartPanel(unittest.TestCase):
