@@ -23,6 +23,9 @@ INTERVAL = .22
 # arrives. Never use transfer progress to change the underlying link mode.
 FLOW_INTERVAL = .060
 MAX_AHEAD = 4
+# Older flow readers and the publisher burst bucket stay at four windows.
+# A longer path can carry more in transit without delivering a larger burst.
+PIPELINE = 8
 RETRY = 15
 ALL = "*"
 
@@ -135,6 +138,7 @@ class Shelf:
             offer = dict(t="offer", id=fid, name=path.name, size=size, sha=digest.hexdigest())
             if self.schedule:
                 offer["flow"] = 1
+                offer["lead"] = PIPELINE
             self.local[fid] = (audience, data, offer)
             if isinstance(data, FileSource):
                 f = None  # The offer now owns the descriptor.
@@ -196,7 +200,7 @@ class Shelf:
         self.pending = dict(key=key, path=Path(destination), buf=bytearray(), output=output,
                             meta=meta, updated=now, started=now, digest=hashlib.sha256(),
                             received=0, asked=0, paused=False, epoch=0, waiting=False, ahead=1,
-                            proof="", last_get=None)
+                            proof="", last_get=None, lead=MAX_AHEAD, cap=MAX_AHEAD)
         # One additional ordinary request can travel while the first reply
         # is crossing Tor. It spends the original publisher budget. Faster
         # replenishment still requires a receipt from the same file.
@@ -245,6 +249,8 @@ class Shelf:
         p["asked"] = p["received"] // SPAN * SPAN
         p["ahead"] = 1
         p["proof"] = ""
+        p["lead"] = p["cap"] = MAX_AHEAD
+        p.pop("first_reply", None)
         self._more()
 
     def cancel(self, reason):
@@ -268,20 +274,43 @@ class Shelf:
         elif not p["paused"] and now - max(p["updated"], p["retried"]) > RETRY:
             self._resume(p)
 
+    @staticmethod
+    def _tune(p, offset, now):
+        # The first two requests overlap. Compare their first blocks to
+        # estimate how many windows can travel in one request round trip.
+        # A slow stream already keeps the writer busy at the original depth.
+        if offset == 0 and not p["epoch"]:
+            p["first_reply"] = now
+        elif offset == SPAN and "first_reply" in p:
+            rtt = p["first_reply"] - p["started"]
+            span = max(FLOW_INTERVAL, now - p["first_reply"])
+            if span <= .18 and 0 < rtt < 1.5:
+                p["cap"] = min(PIPELINE, max(MAX_AHEAD, 1 + int(rtt / span)))
+        p["lead"] = min(p["cap"], p["lead"] + 1)
+        p["window_start"] = now
+
     def _admit(self, peer, fid, start, proof, now):
         # Ordinary and repeated requests keep the original token bucket.
         # A fresh receipt from this peer's own earlier window only authorizes
-        # consecutive offsets of that offer. Retain at most four receipts.
+        # consecutive offsets of that offer. Bound receipt history separately.
         flow = self.schedule and isinstance(proof, str) and (not proof or valid_id(proof))
         stream = self.streams.get(peer)
         continuing = (flow and proof and stream and stream["id"] == fid
                       and stream["next"] == start and proof in stream["receipts"]
                       and now < stream["expires"])
         if continuing:
+            # A longer path needs a longer receipt history, never more
+            # consecutive requests per receipt. Retire older proofs as
+            # progress advances. Repetition cannot refill the fast bucket.
+            used = stream.get("uses", 0) if stream.get("last") == proof else 0
+            if used >= MAX_AHEAD:
+                return False
             due = max(now - (MAX_AHEAD - 1) * FLOW_INTERVAL, stream["due"])
             if due > now:
                 return False
             stream["due"] = due + FLOW_INTERVAL * .9
+            stream["last"], stream["uses"] = proof, used + 1
+            del stream["receipts"][:stream["receipts"].index(proof)]
         else:
             due = max(now - 2 * INTERVAL, self.rate.get(peer, now - 2 * INTERVAL))
             if due > now:
@@ -295,7 +324,7 @@ class Shelf:
                 stream = self.streams[peer] = dict(id=fid, receipts=[],
                                                  due=now - (MAX_AHEAD - 1) * FLOW_INTERVAL)
         ticket = secrets.token_hex(12)
-        stream["receipts"] = stream["receipts"][-(MAX_AHEAD - 1):] + [ticket]
+        stream["receipts"] = stream["receipts"][-(PIPELINE - 1):] + [ticket]
         stream["next"] = start + SPAN
         stream["expires"] = now + 45
         return ticket
@@ -312,11 +341,12 @@ class Shelf:
                 return
             if key not in self.offers and sum(k[0] == peer for k in self.offers) < 12:
                 self.offers[key] = dict(name=name, size=size, sha=digest,
-                                        flow=type(event.get("flow")) is int and event["flow"] == 1)
+                                        flow=type(event.get("flow")) is int and event["flow"] == 1,
+                                        lead=type(event.get("lead")) is int and event["lead"] == PIPELINE)
                 p = self.pending
                 if p and p["paused"] and p["key"] == key:
                     if all(self.offers[key][k] == p["meta"][k] for k in ("name", "size", "sha")):
-                        p["meta"]["flow"] = self.offers[key]["flow"]
+                        p["meta"].update(self.offers[key])
                         self._resume(p)
                         self.notify("File available again. Resuming download.")
                     else:
@@ -366,7 +396,7 @@ class Shelf:
                 # Restart the affected window once; never accept out-of-order data
                 # or let duplicates keep the stall timer alive.
                 now = time.monotonic()
-                if (p["proof"] and p.get("gap") != p["received"]
+                if (self.schedule and p["meta"]["flow"] and p.get("gap") != p["received"]
                         and now >= p.get("gap_after", 0)):
                     p["gap"] = p["received"]
                     p["gap_after"] = now + 2
@@ -382,12 +412,20 @@ class Shelf:
             if self.schedule:
                 if offset % SPAN == 0 and p["meta"]["flow"] and valid_id(event.get("ticket")):
                     p["proof"] = event["ticket"]
+                    if p["meta"]["lead"]:
+                        self._tune(p, offset, now)
+                # A delayed next reply can mean there was too little in
+                # flight. Slow delivery *within* a reply means the sender
+                # is already busy. Don't queue more behind it.
+                if (p["lead"] > MAX_AHEAD and (offset + CHUNK) % SPAN == 0
+                        and now - p["window_start"] > .25):
+                    p["lead"] = p["cap"] = MAX_AHEAD
                 # A partial window carries no new ticket.
                 # Wait for the next valid receipt before
                 # pipelining, or competing restart requests replace each other.
                 depth = 3
                 if p["meta"]["flow"]:
-                    depth = MAX_AHEAD if p["proof"] else 1
+                    depth = p["lead"] if p["proof"] else 1
                 p["ahead"] = depth if now - p["updated"] < 1.5 else 1
             p["updated"] = now
             p["received"] += len(block)

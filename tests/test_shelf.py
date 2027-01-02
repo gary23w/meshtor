@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rootfs/usr/local/lib/meshtor"))
-from shelf import Shelf, ALL, CHUNK, LIMIT, MEMORY, SPAN, INTERVAL, FLOW_INTERVAL, MAX_AHEAD, RETRY, safe_name
+from shelf import Shelf, ALL, CHUNK, LIMIT, MEMORY, SPAN, INTERVAL, FLOW_INTERVAL, MAX_AHEAD, PIPELINE, RETRY, safe_name
 
 
 class FileTests(unittest.TestCase):
@@ -119,6 +119,102 @@ class FileTests(unittest.TestCase):
             self.assertIn(req["flow"], self.a.streams["bob"]["receipts"])
             self.a.receive("bob", req)
             self.assertEqual(len(self.wire), 12)
+
+    def test_long_path_needs_receipts_and_resets_on_a_new_connection(self):
+        self.src.write_bytes(bytes(SPAN * 18))
+        tasks = []
+        self.a.schedule = self.b.schedule = lambda ms, fn: tasks.append((ms, fn))
+        with patch("shelf.time.monotonic", return_value=10) as clock:
+            fid = self.offer()
+            self.assertTrue(self.b.pending["meta"]["lead"])
+            self.assertEqual(self.b.pending["ahead"], 2)
+            for index in range(8):
+                if not self.replies:
+                    ms, fn = tasks.pop(0)
+                    clock.return_value += ms / 1000
+                    fn()
+                _, req = self.replies.pop(0)
+                self.assertEqual(req["offset"], SPAN * index)
+                self.a.receive("bob", req)
+                if index == 0:
+                    clock.return_value += .9
+                for _, event in self.wire:
+                    self.b.receive("alice", event)
+                self.wire.clear()
+                self.assertEqual(self.b.pending["ahead"], min(PIPELINE, MAX_AHEAD + index))
+            self.b.sync(set(), set())
+            self.a.sync(set(), set())
+            offer = self.a.local[fid][2].copy()
+            del offer["lead"]  # an older peer after restart
+            clock.return_value += 1
+            self.b.receive("alice", offer)
+            self.assertFalse(self.b.pending["meta"]["lead"])
+            self.assertEqual(self.b.pending["ahead"], 1)
+            self.assertEqual(self.b.pending["cap"], MAX_AHEAD)
+            self.assertEqual(self.b.pending["proof"], "")
+            _, req = self.replies.pop(0)
+            self.a.receive("bob", req)
+            for _, event in self.wire:
+                self.b.receive("alice", event)
+            self.assertEqual(self.b.pending["ahead"], MAX_AHEAD)
+
+    def test_slow_or_restarted_transfer_keeps_the_four_window_limit(self):
+        for delay, gap, epoch in ((.9, .4, 0), (.1, .06, 0), (.9, .08, 1), (3, .1, 0)):
+            p = dict(started=0, epoch=epoch, lead=MAX_AHEAD, cap=MAX_AHEAD)
+            for i in range(12):
+                Shelf._tune(p, i * SPAN, delay + i * gap)
+            self.assertEqual(p["lead"], MAX_AHEAD)
+
+    def test_newly_congested_reply_shrinks_the_request_queue(self):
+        self.src.write_bytes(bytes(SPAN * 8))
+        tasks = []
+        self.a.schedule = self.b.schedule = lambda ms, fn: tasks.append((ms, fn))
+        with patch("shelf.time.monotonic", return_value=10) as clock:
+            self.offer()
+            _, req = self.replies.pop()
+            self.a.receive("bob", req)
+            clock.return_value += .9
+            for _, event in self.wire:
+                self.b.receive("alice", event)
+            self.wire.clear()
+            ms, fn = tasks.pop(0)
+            clock.return_value += ms / 1000
+            fn()
+            self.a.receive("bob", self.replies.pop()[1])
+            self.b.receive("alice", self.wire[0][1])
+            self.assertGreater(self.b.pending["lead"], MAX_AHEAD)
+            for _, event in self.wire[1:]:
+                clock.return_value += .15
+                self.b.receive("alice", event)
+            self.assertEqual(self.b.pending["lead"], MAX_AHEAD)
+            self.assertEqual(self.b.pending["cap"], MAX_AHEAD)
+
+    def test_larger_receipt_history_never_extends_a_single_proof(self):
+        self.a.schedule = lambda ms, fn: None
+        fid = "d" * 24
+        proof = self.a._admit("bob", fid, 0, "", 10)
+        for i in range(1, MAX_AHEAD + 1):
+            self.assertTrue(self.a._admit("bob", fid, i * SPAN, proof, 10 + i * .1))
+        self.assertFalse(self.a._admit("bob", fid, (MAX_AHEAD + 1) * SPAN, proof, 11))
+        current = self.a.streams["bob"]["receipts"][-1]
+        self.assertTrue(self.a._admit("bob", fid, (MAX_AHEAD + 1) * SPAN, current, 11))
+        self.assertNotIn(proof, self.a.streams["bob"]["receipts"])
+
+    def test_first_block_gap_does_not_wait_for_the_stall_timer(self):
+        callbacks = []
+        self.a.schedule = self.b.schedule = lambda ms, fn: callbacks.append(fn)
+        with patch("shelf.time.monotonic", return_value=10) as clock:
+            self.offer()
+            _, first = self.replies.pop()
+            self.a.receive("bob", first)
+            clock.return_value += .5
+            for _, event in self.wire[1:]:
+                self.b.receive("alice", event)
+            self.assertEqual(self.b.pending["received"], 0)
+            self.assertEqual(self.replies, [("alice", first)])
+            for callback in callbacks:
+                callback()
+            self.assertEqual(len(self.replies), 1)
 
     def test_receipts_cannot_raise_the_replay_or_cross_peer_budget(self):
         self.a.schedule = lambda delay, fn: None

@@ -25,7 +25,8 @@ def mode(path, request=b"MODE\n"):
             return tuple(map(int, reply.readline(64).split()))
 
 
-def trial(exe, network, home, stack, disconnect=None, compare=False, paired_large=False):
+def trial(exe, network, home, stack, disconnect=None, compare=False,
+          paired_large=False, compare_lead=False):
     base = 23000 + secrets.randbelow(16000)
     lab = secrets.token_hex(16)
     lan = port()
@@ -70,7 +71,8 @@ def trial(exe, network, home, stack, disconnect=None, compare=False, paired_larg
     def deliver(sender):
         def send(peer, event):
             if event["t"] == "offer" and not advertise:
-                event = {k: v for k, v in event.items() if k != "flow"}
+                omit = {"lead"} if compare_lead else {"flow", "lead"}
+                event = {k: v for k, v in event.items() if k not in omit}
             sent, eligible = sender.post(peer, json.dumps(event, separators=(",", ":")))
             assert eligible in (0, 1)
             return (sent, eligible) == (1, 1)
@@ -92,6 +94,8 @@ def trial(exe, network, home, stack, disconnect=None, compare=False, paired_larg
         paused = False
         restored = False
         before = [set(host.peers), set(guest.peers)]
+        chat_in_flight = label == "Standard-sustained" or compare_lead
+        peak = 0
         deadline = time.monotonic() + 165
         while time.monotonic() < deadline:
             for i, (window, other, shelf) in enumerate(((host, guest, publisher), (guest, host, reader))):
@@ -124,7 +128,11 @@ def trial(exe, network, home, stack, disconnect=None, compare=False, paired_larg
             while callbacks and callbacks[0][0] <= time.monotonic():
                 heapq.heappop(callbacks)[1]()
             reader.expire()
-            if (label == "Standard-sustained" and sent_at is None and reader.pending
+            if reader.pending:
+                pending = reader.pending
+                outstanding = pending["asked"] - pending["received"]
+                peak = max(peak, (outstanding + SPAN - 1) // SPAN)
+            if (chat_in_flight and sent_at is None and reader.pending
                     and reader.pending["received"] >= 1024 * 1024):
                 sent_at = time.monotonic()
                 assert host.post("*", marker) == guest.post("*", marker) == (1, 1)
@@ -138,8 +146,11 @@ def trial(exe, network, home, stack, disconnect=None, compare=False, paired_larg
                 elapsed = time.monotonic() - started
                 assert output.is_file() and output.read_bytes() == source.read_bytes(), events[-1:]
                 if compare and source.stat().st_size > SPAN:
-                    assert negotiated == advertise
-                if label == "Standard-sustained":
+                    assert negotiated == (advertise or compare_lead)
+                    if compare_lead:
+                        assert 1 <= peak <= (8 if advertise else 4)
+                        report(f"Maximum outstanding windows {peak}")
+                if chat_in_flight:
                     assert sent_at is not None
                     for i, (window, other) in enumerate(((host, guest), (guest, host))):
                         if i not in delivered:
@@ -172,7 +183,8 @@ def trial(exe, network, home, stack, disconnect=None, compare=False, paired_larg
         # Balance order effects on a single connection. Only suppress the
         # optional offer field. Same file, sender, receiver, and link policy.
         for i, advertise in enumerate((False, True, True, False)):
-            transfer(("Flow" if advertise else "Legacy") + "-" + str(i+1), large)
+            name = ("Extended" if advertise else "Flow") if compare_lead else ("Flow" if advertise else "Legacy")
+            transfer(name + "-" + str(i+1), large)
             assert host.peers.get(guest.me) == guest.peers.get(host.me) == "1"
         if paired_large:
             chat("After paired files")
@@ -203,12 +215,13 @@ def trial(exe, network, home, stack, disconnect=None, compare=False, paired_larg
 
 
 if __name__ == "__main__":
-    paired_large = sys.argv[3:] == ["--compare-4m"]
+    compare_lead = sys.argv[3:] == ["--compare-lead"]
+    paired_large = compare_lead or sys.argv[3:] == ["--compare-4m"]
     compare = paired_large or sys.argv[3:] == ["--compare"]
     if (not (len(sys.argv) == 3 or compare)
             or sys.argv[1] not in ("--offline", "--live-tor") or not __debug__):
-        raise SystemExit("Run tests/peer_modes.py --offline|--live-tor out/bin/live [--compare|--compare-4m]")
+        raise SystemExit("Run tests/peer_modes.py --offline|--live-tor out/bin/live [--compare|--compare-4m|--compare-lead]")
     with tempfile.TemporaryDirectory(dir="/dev/shm") as folder, ExitStack() as stack:
         trial(Path(sys.argv[2]).resolve(strict=True), sys.argv[1] == "--live-tor", Path(folder), stack,
-              compare=compare, paired_large=paired_large)
+              compare=compare, paired_large=paired_large, compare_lead=compare_lead)
     report("PASS. Temporary peers closed.")

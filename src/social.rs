@@ -21,7 +21,9 @@ const CHAT_RESERVE: usize = 8;
 // itself credit by sending offers, downloads, or requests in the other direction.
 const SHELF_BLOCK: usize = 24 * 1024;
 const SHELF_WINDOW: usize = 4;
-const IN_FLIGHT: usize = 4 * SHELF_WINDOW;
+// Keep one-use credits for up to eight explicitly requested 96 KiB
+// windows. The per-link rate cap and the chat reserve do not change.
+const IN_FLIGHT: usize = 8 * SHELF_WINDOW;
 pub(super) const REQUESTED_BURST: usize = 96 * SHELF_WINDOW; // per five seconds
 
 #[derive(Default)]
