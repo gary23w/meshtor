@@ -2,6 +2,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import desk
+import steam_classic
 desk.use_print("tools")
 from desk import *
 
@@ -43,6 +44,17 @@ button(mast, "Steam", lambda: term("/usr/local/bin/mesh-steam")).pack(side="righ
 label(mast, "Games", TEXT, 19, True).pack(side="left")
 if root.winfo_screenwidth() >= 780:
     label(mast, "Offline games and private worlds", DIM).pack(side="left", padx=14)
+originals = [(n, game[0]) for n, game in steam_classic.GAMES.items()
+             if steam_classic.game_file(Path.home(), n)]
+if originals:
+    classic = box(body)
+    classic.pack(fill="x", pady=(10, 0))
+    label(classic, "Original levels · Crispy Doom", DIM).grid(
+        row=0, column=0, columnspan=len(originals), sticky="w", padx=4, pady=(0, 4))
+    for i, (number, name) in enumerate(originals):
+        classic.columnconfigure(i, weight=1, uniform="classic")
+        button(classic, name, lambda n=number: term("/usr/local/bin/mesh-doom", n)).grid(
+            row=1, column=i, sticky="ew", padx=4)
 flight = box(body)
 flight.pack(fill="x", pady=(10, 0))
 for i, (mode, title) in enumerate((("rush", "Meridian Rush"), ("patrol", "Vesper Patrol"))):

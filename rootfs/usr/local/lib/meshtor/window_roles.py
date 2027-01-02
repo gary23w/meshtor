@@ -10,6 +10,7 @@ CONSOLES = {
     "accounts": ("Accounts", "friends"),
     "apps": ("Software", "software"),
     "mesh-steam": ("Steam", "games"),
+    "mesh-doom": ("Crispy Doom", "games"),
     "htop": ("System monitor", "load"),
     "mesh-graphics": ("Graphics report", "screen"),
     "nvim": ("Neovim", "code"),

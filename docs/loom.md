@@ -38,6 +38,14 @@ Signing in links this session to your Steam account. Valve can associate device 
 
 The launcher checks that the firewall service is active and sets the standard MeshTor SOCKS and HTTPS proxies. It leaves the proxy library out of games by default. For the original TCP compatibility mode, exit Steam completely and run `MESHTOR_STEAM_PROXYCHAINS=1 steam` in a terminal. Both modes keep the same firewall. An active service alone does not verify every rule on a customized system. The normal gateway accepts domain names on ports 80 and 443. UDP, direct IP connections and other internet ports stay blocked. Valve lists additional ports for login, downloads, game traffic and Remote Play. Steam updates, sign-in, multiplayer and individual games can fail under this policy. [Valve’s port requirements](https://help.steampowered.com/en/faqs/view/2EA8-4D75-DA21-31EB) · [Debian’s Steam packaging](https://wiki.debian.org/Steam)
 
+### Play the original DOOM levels
+
+If you own [DOOM + DOOM II](https://store.steampowered.com/app/2280/DOOM_II/), finish installing it in Steam’s default library. Close the remaster and reopen **Games**. When the original game files are present, **Original levels · Crispy Doom** offers DOOM and DOOM II. You can also run `mesh-doom 1` or `mesh-doom 2`. The arrow keys move, Ctrl fires and Esc opens the menu.
+
+The first launch offers to download [Crispy Doom](https://packages.debian.org/trixie/crispy-doom) and eight dependencies through MeshTor from Debian’s signed catalog. No administrator access is needed. If the system already has Crispy Doom, the launcher uses it. Otherwise, it keeps a user copy in `~/.steam/meshtor-crispy`. System updates do not update that copy. To refresh it, quit the game, move that folder aside and start again.
+
+The local engine opens the original first level in an 800 × 600 window. It has its own saves and no Steam achievements. MeshTor includes no game data. In a 4 GiB preview the remaster stalled at its opening screen. The original DOOM level ran with the Linux engine and the same Steam download.
+
 ## Design references
 
 Zorin reported a million downloads in just over a month for its 18 release. Downloads do not establish how many people kept using it. Its familiar layouts informed the fixed Start location and named actions. [Zorin’s launch figures](https://blog.zorin.com/2025/11/18/test-the-upgrade-from-zorin-os-17-to-18-and-celebrating-1-million-downloads-of-zorin-os-18/) · [Zorin Appearance](https://zorin.com/os/)
