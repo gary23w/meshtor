@@ -253,6 +253,18 @@ impl Network {
                 return Ok(());
             }
         }
+        let mut changed = self.changes.subscribe();
+        if self.private {
+            // A room can outlive the other service. Withhold the introduction
+            // while its old link still owns this identity. Otherwise the
+            // returning peer can show a connection and send the first line
+            // just before we reject it as a duplicate. Never evict a live
+            // link. Bound the wait and recheck ownership at insertion.
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+            while self.peers.lock().unwrap().contains_key(&peer) {
+                tokio::time::timeout_at(deadline, changed.changed()).await??;
+            }
+        }
         let entries = packet::encode_directory(&[(self.id.addr(), self.onion.clone())]);
         // The lower address selects exactly one of any crossed
         // dials. It withholds its introduction until the remote introduction
@@ -283,7 +295,6 @@ impl Network {
         );
         let (tx, mut rx) = mpsc::channel::<(bool, String)>(24);
         let (control, mut signals) = mpsc::channel(2);
-        let mut changed = self.changes.subscribe();
         {
             let mut peers = self.peers.lock().unwrap();
             ensure!(peers.len() < MAX && !peers.contains_key(&peer));
@@ -1566,6 +1577,48 @@ mod discovery_tests {
         assert_eq!(slot_target(false), TARGET);
         assert_eq!(slot_target(true), 2);
         assert!(slot_target(true) < slot_target(false));
+    }
+
+    #[tokio::test]
+    async fn restarting_private_peer_is_not_shown_until_previous_link_ends() {
+        use tokio_util::compat::TokioAsyncReadCompatExt;
+        for larger_host in [true, false] {
+            let mut host = local::network(Identity::generate());
+            let mut guest = local::network(Identity::generate());
+            if (host.id.addr() > guest.id.addr()) != larger_host {
+                std::mem::swap(&mut host, &mut guest);
+            }
+            let key = guest.id.addr();
+            let (old, mut stuck) = mpsc::channel(24);
+            host.peers.lock().unwrap().insert(key, Peer::new(String::new(), old, true));
+            host.changes.send_replace(1);
+            let mut state = guest.changes.subscribe();
+            let mut inbox = host.inbox.subscribe();
+            let (x, y) = tokio::io::duplex(8192);
+            let (a, b) = tokio::join!(
+                AsyncLink::handshake(x.compat(), &guest.id, true, guest.id.network()),
+                AsyncLink::handshake(y.compat(), &host.id, false, host.id.network())
+            );
+            let mut jobs = tokio::task::JoinSet::new();
+            jobs.spawn(guest.clone().attach(a.unwrap(), None, true));
+            jobs.spawn(host.clone().attach(b.unwrap(), None, false));
+            // The host can still have the old half-open link after the
+            // joiner's service has restarted with the same identity.
+            assert!(timeout(Duration::from_millis(80), state.changed()).await.is_err());
+            assert_eq!((guest.count(), host.count()), (0, 1));
+            assert!(jobs.try_join_next().is_none());
+            assert!(!stuck.is_closed());
+            host.peers.lock().unwrap().remove(&key);
+            host.changes.send_replace(0);
+            timeout(Duration::from_secs(2), async {
+                state.changed().await.unwrap();
+                assert_eq!(guest.count(), 1);
+                let dest = data_encoding::HEXLOWER.encode(&host.id.addr());
+                assert_eq!(social::deliver(&guest, &dest, "first", false), (1, 1));
+                assert_eq!(inbox.recv().await.unwrap(), (key, true, "first".to_string()));
+                assert!(stuck.recv().await.is_none());
+            }).await.unwrap();
+        }
     }
 
     #[tokio::test]
