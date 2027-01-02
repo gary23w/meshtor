@@ -25,7 +25,7 @@ def mode(path, request=b"MODE\n"):
             return tuple(map(int, reply.readline(64).split()))
 
 
-def trial(exe, network, home, stack, disconnect=None):
+def trial(exe, network, home, stack, disconnect=None, compare=False, paired_large=False):
     base = 23000 + secrets.randbelow(16000)
     lab = secrets.token_hex(16)
     lan = port()
@@ -65,8 +65,12 @@ def trial(exe, network, home, stack, disconnect=None):
     def schedule(delay, callback):
         heapq.heappush(callbacks, (time.monotonic() + delay / 1000, callback))
 
+    advertise = True
+
     def deliver(sender):
         def send(peer, event):
+            if event["t"] == "offer" and not advertise:
+                event = {k: v for k, v in event.items() if k != "flow"}
             sent, eligible = sender.post(peer, json.dumps(event, separators=(",", ":")))
             assert eligible in (0, 1)
             return (sent, eligible) == (1, 1)
@@ -79,6 +83,10 @@ def trial(exe, network, home, stack, disconnect=None):
         key = host.me, publisher.publish(source, guest.me)
         output = home / (label + "-received")
         started = None
+        negotiated = False
+        marker = secrets.token_hex(10)
+        sent_at = None
+        delivered = {}
         dropped = False
         broken = False
         paused = False
@@ -99,8 +107,13 @@ def trial(exe, network, home, stack, disconnect=None):
                         report("Original peer automatically reconnected")
                 while not window.msgs.empty():
                     peer, direct, raw = window.msgs.get_nowait()
+                    if sent_at is not None and (peer, direct, raw) == (other.me, "0", marker):
+                        delivered[i] = time.monotonic() - sent_at
+                        continue
                     assert peer == other.me and direct == "1"
                     event = json.loads(raw)
+                    if event["t"] == "get" and event.get("flow"):
+                        negotiated = True
                     if event["t"] == "data" and event["offset"] == drop and not dropped:
                         dropped = True
                         continue
@@ -111,6 +124,10 @@ def trial(exe, network, home, stack, disconnect=None):
             while callbacks and callbacks[0][0] <= time.monotonic():
                 heapq.heappop(callbacks)[1]()
             reader.expire()
+            if (label == "Standard-sustained" and sent_at is None and reader.pending
+                    and reader.pending["received"] >= 1024 * 1024):
+                sent_at = time.monotonic()
+                assert host.post("*", marker) == guest.post("*", marker) == (1, 1)
             if interrupt and not broken and reader.pending and reader.pending["received"] >= SPAN:
                 assert reader.pending["received"] < source.stat().st_size
                 assert network and len(children) == 2 and children[1].poll() is None
@@ -120,6 +137,15 @@ def trial(exe, network, home, stack, disconnect=None):
             if started is not None and reader.pending is None:
                 elapsed = time.monotonic() - started
                 assert output.is_file() and output.read_bytes() == source.read_bytes(), events[-1:]
+                if compare and source.stat().st_size > SPAN:
+                    assert negotiated == advertise
+                if label == "Standard-sustained":
+                    assert sent_at is not None
+                    for i, (window, other) in enumerate(((host, guest), (guest, host))):
+                        if i not in delivered:
+                            assert window.msgs.get(timeout=10) == (other.me, "0", marker)
+                            delivered[i] = time.monotonic() - sent_at
+                    report(f"Chat during download, slower direction {max(delivered.values()):.3f} s")
                 assert drop is None or dropped
                 assert not interrupt or (broken and paused and restored)
                 report(f"{label} verified {output.stat().st_size} bytes in {elapsed:.3f} s "
@@ -137,10 +163,25 @@ def trial(exe, network, home, stack, disconnect=None):
 
     small, large = home / "small", home / "large"
     small.write_bytes(os.urandom(SPAN))
-    large.write_bytes(os.urandom(1024 * 1024))
+    large.write_bytes(os.urandom((4 if paired_large else 1) * 1024 * 1024))
     chat("Standard")
-    transfer("Standard", small)
-    transfer("Standard-large", large)
+    if not paired_large:
+        transfer("Standard", small)
+        transfer("Standard-large", large)
+    if compare:
+        # Balance order effects on a single connection. Only suppress the
+        # optional offer field. Same file, sender, receiver, and link policy.
+        for i, advertise in enumerate((False, True, True, False)):
+            transfer(("Flow" if advertise else "Legacy") + "-" + str(i+1), large)
+            assert host.peers.get(guest.me) == guest.peers.get(host.me) == "1"
+        if paired_large:
+            chat("After paired files")
+            return
+        advertise = True
+        sustained = home / "sustained"
+        sustained.write_bytes(os.urandom(4 * 1024 * 1024))
+        transfer("Standard-sustained", sustained)
+        chat("After sustained transfer")
     if disconnect is not None:
         transfer("Standard-disconnect", large, interrupt=True)
         chat("Reconnected")
@@ -162,8 +203,12 @@ def trial(exe, network, home, stack, disconnect=None):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in ("--offline", "--live-tor") or not __debug__:
-        raise SystemExit("Run tests/peer_modes.py --offline|--live-tor out/bin/live")
+    paired_large = sys.argv[3:] == ["--compare-4m"]
+    compare = paired_large or sys.argv[3:] == ["--compare"]
+    if (not (len(sys.argv) == 3 or compare)
+            or sys.argv[1] not in ("--offline", "--live-tor") or not __debug__):
+        raise SystemExit("Run tests/peer_modes.py --offline|--live-tor out/bin/live [--compare|--compare-4m]")
     with tempfile.TemporaryDirectory(dir="/dev/shm") as folder, ExitStack() as stack:
-        trial(Path(sys.argv[2]).resolve(strict=True), sys.argv[1] == "--live-tor", Path(folder), stack)
+        trial(Path(sys.argv[2]).resolve(strict=True), sys.argv[1] == "--live-tor", Path(folder), stack,
+              compare=compare, paired_large=paired_large)
     report("PASS. Temporary peers closed.")

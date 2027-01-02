@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rootfs/usr/local/lib/meshtor"))
-from shelf import Shelf, ALL, CHUNK, LIMIT, MEMORY, SPAN, INTERVAL, RETRY, safe_name
+from shelf import Shelf, ALL, CHUNK, LIMIT, MEMORY, SPAN, INTERVAL, FLOW_INTERVAL, MAX_AHEAD, RETRY, safe_name
 
 
 class FileTests(unittest.TestCase):
@@ -64,6 +64,118 @@ class FileTests(unittest.TestCase):
         self.b.cancel("Cancelled")
         resume()
         self.assertFalse(self.replies or self.dst.exists())
+
+    def test_flow_credits_bound_the_pipeline_and_do_not_survive_a_pause(self):
+        callbacks = []
+        self.src.write_bytes(bytes(SPAN * 10))
+        self.a.schedule = self.b.schedule = lambda ms, fn: callbacks.append((ms, fn))
+        with patch("shelf.time.monotonic", return_value=10) as clock:
+            fid = self.offer()
+            req = self.replies.pop()[1]
+            self.assertEqual(req, dict(t="get", id=fid, offset=0, flow=""))
+            self.a.receive("bob", req)
+            first = self.wire[0][1]
+            self.b.receive("alice", first)
+            for number in range(1, MAX_AHEAD):
+                ms, fn = callbacks.pop()
+                self.assertLessEqual(ms, FLOW_INTERVAL * 1000 + 1)
+                clock.return_value += ms / 1000
+                fn()
+                following = self.replies.pop()[1]
+                self.assertEqual(following["offset"], SPAN * number)
+                self.assertEqual(following["flow"], first["ticket"])
+                self.a.receive("bob", following)
+            self.assertFalse(callbacks or self.replies)
+            self.assertEqual(len(self.wire), MAX_AHEAD * SPAN // CHUNK)
+            for _, block in self.wire[1:4]:
+                self.b.receive("alice", block)
+            self.b.sync(set(), set())
+            self.a.sync(set(), set())
+            callbacks.pop()[1]()
+            self.assertFalse(self.replies or self.a.streams)
+            clock.return_value += 1
+            self.b.receive("alice", self.a.local[fid][2])
+            self.assertEqual(self.replies.pop()[1], dict(t="get", id=fid, offset=SPAN, flow=""))
+
+    def test_second_request_can_cross_first_reply_with_no_early_fast_credit(self):
+        self.src.write_bytes(bytes(SPAN * 6))
+        callbacks = []
+        self.a.schedule = self.b.schedule = lambda ms, fn: callbacks.append(fn)
+        with patch("shelf.time.monotonic", return_value=10) as clock:
+            fid = self.offer()
+            clock.return_value += FLOW_INTERVAL + .001
+            callbacks.pop()()
+            self.assertFalse(callbacks)
+            self.assertEqual([request["offset"] for _, request in self.replies], [0, SPAN])
+            for _, request in self.replies:
+                self.assertEqual(request["flow"], "")
+                self.a.receive("bob", request)
+            self.assertEqual(len(self.wire), 8)
+            self.replies.clear()
+            clock.return_value += .5
+            self.b.receive("alice", self.wire[0][1])
+            req = self.replies.pop()[1]
+            self.assertEqual(req["offset"], 2 * SPAN)
+            self.assertIn(req["flow"], self.a.streams["bob"]["receipts"])
+            self.a.receive("bob", req)
+            self.assertEqual(len(self.wire), 12)
+
+    def test_receipts_cannot_raise_the_replay_or_cross_peer_budget(self):
+        self.a.schedule = lambda delay, fn: None
+        with patch("shelf.time.monotonic", return_value=10):
+            self.src.write_bytes(bytes(SPAN * 10))
+            fid = self.offer()
+            first = dict(t="get", id=fid, offset=0, flow="")
+            self.a.receive("bob", first)
+            receipt = self.wire[0][1]["ticket"]
+            for peer in ("bob", "carol"):
+                for _ in range(12):
+                    self.a.receive(peer, dict(first, flow=receipt))
+                count = sum(1 for who, e in self.wire if who == peer)
+                self.assertIn(count, (8, 12))  # original bucket permits at most three windows
+            sent = len(self.wire)
+            self.a.receive("carol", dict(first, flow=receipt, offset=SPAN))
+            self.assertEqual(len(self.wire), sent)
+            self.a.unshare(fid)
+            self.assertFalse(self.a.streams)
+
+    def test_new_reader_with_legacy_publisher_and_reverse(self):
+        for publisher in (self.a, self.b):
+            publisher.schedule = lambda delay, fn: self.fail("no scheduling for one block")
+            self.src.write_bytes(b"ordinary")
+            fid = self.offer()
+            get = self.replies.pop()[1]
+            self.assertNotIn("flow", get)
+            self.a.receive("bob", get)
+            payload = self.wire.pop()[1]
+            self.assertNotIn("ticket", payload)
+            self.b.receive("alice", payload)
+            self.assertEqual(self.dst.read_bytes(), b"ordinary")
+            self.dst.unlink()
+            publisher.schedule = None
+
+    def test_a_gap_restarts_the_window_once_without_accepting_later_bytes(self):
+        callbacks = []
+        self.a.schedule = self.b.schedule = lambda ms, fn: callbacks.append(fn)
+        with patch("shelf.time.monotonic", return_value=10) as clock:
+            fid = self.offer()
+            self.a.receive("bob", self.replies.pop()[1])
+            self.b.receive("alice", self.wire[0][1])
+            clock.return_value = 10.3
+            for _ in range(8):
+                self.b.receive("alice", self.wire[2][1])
+            self.assertEqual(self.b.pending["received"], CHUNK)
+            self.assertEqual(self.replies, [("alice", dict(t="get", id=fid, offset=0, flow=""))])
+            callbacks.pop()()
+            self.assertEqual(len(self.replies), 1)
+            self.wire.clear()
+            self.a.receive("bob", self.replies.pop()[1])
+            clock.return_value = 10.55
+            for _, event in self.wire[:3]:
+                self.b.receive("alice", event)
+            self.assertFalse(self.replies or callbacks)
+            self.b.receive("alice", self.wire[3][1])
+            self.assertEqual(self.replies, [("alice", dict(t="get", id=fid, offset=SPAN, flow=""))])
 
     def test_bounded_independent_blocks(self):
         fid = self.offer()

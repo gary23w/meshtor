@@ -88,6 +88,7 @@ struct Peer {
     relay: bool,
     degree: usize,
     quality: quality::Link,
+    requested: Mutex<social::RequestedBlocks>,
 }
 impl Peer {
     fn new(onion: String, tx: mpsc::Sender<(bool, String)>, modern: bool) -> Self {
@@ -99,6 +100,7 @@ impl Peer {
             relay: false,
             degree: TARGET,
             quality: quality::Link::default(),
+            requested: Mutex::default(),
         }
     }
 }
@@ -109,6 +111,7 @@ struct Network {
     onion: String,
     peers: Mutex<Peers>,
     changes: tokio::sync::watch::Sender<usize>,
+    capabilities: tokio::sync::watch::Sender<()>,
     directory: broadcast::Sender<(Addr, bool, String)>,
     inbox: broadcast::Sender<(Addr, bool, String)>,
     private: bool,
@@ -297,11 +300,22 @@ impl Network {
             if acknowledge {
                 initial.push((FrameType::PeerDirectory, entries));
             }
+            let share_directory = !me.private && me.c.is_some();
+            let mut followup = false;
             if !me.private {
                 for capability in [&b"\x002"[..], b"\x00M2", b"\x00G2", quality::HELLO] {
                     let mut body = vec![packet::CHAT];
                     body.extend(capability);
                     initial.push((FrameType::Data, packet::build_ipv6(me.id.addr(), peer, &body)));
+                }
+            }
+            if share_directory {
+                // Use the existing first directory tick in the authenticated
+                // introduction batch. A lone neighbor already knows both ends.
+                let directory = me.list();
+                if directory.len() > 2 {
+                    initial.push((FrameType::PeerDirectory, packet::encode_directory(&directory)));
+                    followup = true;
                 }
             }
             if !initial.is_empty() && !matches!(timeout(WAIT, write.send_many(initial)).await, Ok(Ok(()))) {
@@ -315,7 +329,9 @@ impl Network {
             // Coalesce bursts of new peers. A fresh authenticated directory
             // reaches existing neighbors without delaying chat or the heartbeat.
             let mut update = None;
-            let mut followup = false;
+            if share_directory {
+                tick.reset_after(Duration::from_secs(if followup { 7 } else { 45 }));
+            }
             loop {
                 let (t, data) = tokio::select! {
                     Some(signal) = signals.recv(), if !me.private => {
@@ -398,6 +414,7 @@ impl Network {
             let mut tried_reverse = false;
             let burst = if self.private { 128 } else { 16 };
             let mut budget = burst;
+            let mut requested = social::REQUESTED_BURST;
             let mut negotiated = false;
             let mut controls = 6;
             let mut bulk = social::BULK_BURST;
@@ -422,6 +439,7 @@ impl Network {
                 };
                 if since.elapsed() >= Duration::from_secs(5) {
                     budget = burst;
+                    requested = social::REQUESTED_BURST;
                     controls = 6;
                     bulk = social::BULK_BURST;
                     relays = social::RELAY_BURST;
@@ -433,7 +451,15 @@ impl Network {
                 // A busy file transfer must not spend the public feed's
                 // allowance, or vice versa. The hub applies tighter limits.
                 let relay = bulletin && b[43..].starts_with(social::RELAY_PREFIX);
-                let remaining = if !self.private
+                // Only consume an extra block allowance on this same link, once,
+                // for an exact file and offset requested by the local desktop.
+                let solicited = self.private && requested != 0 && t == FrameType::Data
+                    && b.get(40..45) == Some(&[packet::CHAT, 0, b'D', 0, b'B'])
+                    && self.peers.lock().unwrap().get(&peer).is_some_and(|p|
+                        p.requested.lock().unwrap().consume(&b[45..], std::time::Instant::now()));
+                let remaining = if solicited {
+                    &mut requested
+                } else if !self.private
                     && (t == FrameType::Keepalive
                         || (t == FrameType::Data && b.get(41..) == Some(quality::HELLO)))
                 {
@@ -523,19 +549,28 @@ impl Network {
                         }
                         if !self.private && &b[41..] == b"\x002" {
                             if let Some(p) = self.peers.lock().unwrap().get_mut(&peer) {
-                                p.modern = true;
+                                if !p.modern {
+                                    p.modern = true;
+                                    self.capabilities.send_replace(());
+                                }
                             }
                             continue;
                         }
                         if !self.private && &b[41..] == b"\x00M2" {
                             if let Some(p) = self.peers.lock().unwrap().get_mut(&peer) {
-                                p.relay = true;
+                                if !p.relay {
+                                    p.relay = true;
+                                    self.capabilities.send_replace(());
+                                }
                             }
                             continue;
                         }
                         if !self.private && &b[41..] == b"\x00G2" {
                             if let Some(p) = self.peers.lock().unwrap().get_mut(&peer) {
-                                p.bulletins = true;
+                                if !p.bulletins {
+                                    p.bulletins = true;
+                                    self.capabilities.send_replace(());
+                                }
                             }
                             continue;
                         }
@@ -919,10 +954,29 @@ fn lookup_budget(alternate: bool, peers: usize, rounds: u8) -> Duration {
 // Keep the decision in memory. A working second slot is never displaced.
 struct Volunteer {
     task: Option<tokio::task::JoinHandle<()>>,
-    alternate: bool,
+    slot: Option<bool>,
+    switched: bool,
     first_contact: Option<tokio::time::Instant>,
 }
 impl Volunteer {
+    // Prefer the slot whose lookup actually failed first. The other slot
+    // can still be completing a healthy (but slower) rendezvous.
+    fn select_slot(&mut self, alternate: bool, may_switch: bool) -> bool {
+        if let Some(current) = self.slot {
+            if current != alternate {
+                if self.switched || !may_switch {
+                    return false;
+                }
+                if let Some(task) = self.task.take() {
+                    task.abort();
+                }
+                self.switched = true;
+            }
+        }
+        self.slot = Some(alternate);
+        self.task.as_ref().is_none_or(|task| task.is_finished())
+    }
+
     // A late joiner can hear from the other slot while its first slot is
     // still loading. Give that dial a short chance before publishing a
     // competing descriptor. An untrusted hint cannot renew this grace.
@@ -952,11 +1006,18 @@ fn slot_target(alternate: bool) -> usize {
     }
 }
 
+// A volunteer can otherwise tear down its only descriptor as the other
+// slot times out, just as a new peer is dialing it. Give the first publication
+// a full lookup and dial head start. Still change sides once on collision.
+fn volunteer_fallback(jitter: u32) -> Duration {
+    SLOT_WAIT + Duration::from_secs(10 + u64::from(jitter % 10))
+}
+
 async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &Mutex<Volunteer>) {
     let Some(client) = &n.c else { return };
     let target = slot_target(alternate);
     let mut changes = n.changes.subscribe();
-    let fallback = Duration::from_secs(10 + u64::from(OsRng.next_u32() % 10));
+    let fallback = volunteer_fallback(OsRng.next_u32());
     let mut alone_since = tokio::time::Instant::now();
     let mut rounds = 0u8;
     sleep(Duration::from_millis(50 + OsRng.next_u32() as u64 % 450)).await;
@@ -984,22 +1045,12 @@ async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &
                 result = timeout(budget, hint(client, &name)) => Some(result)
             }
         };
-        tokio::pin!(lookup);
         let publish = |switch: bool| {
             let mut host = role.lock().unwrap();
             if host.waiting_for_link(tokio::time::Instant::now()) {
                 return;
             }
-            if host.alternate != alternate {
-                if !switch || !alternate || n.count() != 0 {
-                    return;
-                }
-                if let Some(task) = host.task.take() {
-                    task.abort();
-                }
-                host.alternate = true;
-            }
-            if host.task.as_ref().is_some_and(|task| !task.is_finished()) {
+            if !host.select_slot(alternate, switch && n.count() == 0) {
                 return;
             }
             let c = client.clone();
@@ -1008,16 +1059,10 @@ async fn discover_slot(n: Arc<Network>, seed: [u8; 32], alternate: bool, role: &
                 let _ = volunteer(&c, seed, epoch, own).await;
             }));
         };
-        // Overlap publication with an unresolved cold lookup. Continue to
-        // consume its result even if another volunteer answers meanwhile.
-        let result = tokio::select! {
-            r=&mut lookup => r,
-            _=sleep(Duration::from_millis(1500 + u64::from(OsRng.next_u32() % 2000))),
-                if !alternate && rounds == 0 && n.count() == 0 => {
-                    if n.count() == 0 {publish(false);}
-                    lookup.await
-                }
-        };
+        // A short speculative timer made simultaneous joiners overwrite
+        // the same still-live slot before its first response arrived.
+        // Both bounded lookups are already running. Wait for a result.
+        let result = lookup.await;
         let Some(result) = result else {
             rounds = 0;
             alone_since = tokio::time::Instant::now();
@@ -1075,7 +1120,8 @@ async fn discover(n: Arc<Network>, label: &str) {
     let first = (OsRng.next_u32() % 2) as usize;
     let role = Mutex::new(Volunteer {
         task: None,
-        alternate: false,
+        slot: None,
+        switched: false,
         first_contact: None,
     });
     tokio::join!(
@@ -1267,6 +1313,7 @@ async fn serve() -> Result<()> {
         onion,
         peers: Mutex::new(HashMap::new()),
         changes: tokio::sync::watch::channel(0).0,
+        capabilities: tokio::sync::watch::channel(()).0,
         hints: tx,
         directory: broadcast::channel(32).0,
         inbox: broadcast::channel(64).0,
@@ -1310,7 +1357,8 @@ mod discovery_tests {
         let now = tokio::time::Instant::now();
         let mut role = Volunteer {
             task: None,
-            alternate: false,
+            slot: None,
+            switched: false,
             first_contact: None,
         };
         assert!(!role.waiting_for_link(now));
@@ -1545,6 +1593,33 @@ mod discovery_tests {
         assert!(!renew_slot(9, 9, 9, false));
         assert!(!renew_slot(9, 8, 8, false));
         assert!(!renew_slot(9, 10, 11, false));
+    }
+
+    #[test]
+    fn first_failed_lookup_wins_and_only_one_switch_is_allowed() {
+        for first in [false, true] {
+            let mut role = Volunteer {
+                task: None,
+                slot: None,
+                switched: false,
+                first_contact: None,
+            };
+            assert!(role.select_slot(first, false));
+            assert!(!role.select_slot(!first, false));
+            assert_eq!(role.slot, Some(first));
+            assert!(role.select_slot(!first, true));
+            assert!(!role.select_slot(first, true));
+            assert_eq!(role.slot, Some(!first));
+        }
+    }
+
+    #[test]
+    fn isolated_volunteer_survives_the_first_sibling_timeout() {
+        for jitter in 0..100 {
+            let delay = volunteer_fallback(jitter);
+            assert!(delay >= SLOT_WAIT + Duration::from_secs(10));
+            assert!(delay < WAIT);
+        }
     }
 
     #[test]
