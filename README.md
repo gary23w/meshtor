@@ -18,7 +18,7 @@ Global finds peers automatically and [uses connection quality](docs/privacy.md#h
 
 [![Loom’s Start panel with Garrett, quick launch and network status in a live MeshTor OS VM](docs/loom-start.png)](docs/desktop.md)
 
-**New in 0.7.3** · [Global](docs/privacy.md#automatic-peer-discovery) can try a return connection when the first peer takes too long to connect. [Files](docs/tfc.md#transfer-a-file) can request several parts of a transfer at once. The live console fits the VM window, and [Games](docs/loom.md#play-the-original-doom-levels) can open original levels from your own Steam installation.
+**New in 0.7.3** · [Global](docs/privacy.md#automatic-peer-discovery) can try a return connection when the first peer takes too long to connect. [Files](docs/tfc.md#transfer-a-file) can request several parts of a transfer at once and resume after an outage if you keep both private Chat windows open. The live console fits the VM window, and [Games](docs/loom.md#play-the-original-doom-levels) can open original levels from your own Steam installation.
 
 **Browsing in [Web](docs/desktop.md#privacy-in-web)** starts with page scripts off. Press **F10** to review permissions for the current site. Website downloads stay blocked even when you allow scripts.
 
