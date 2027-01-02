@@ -6,7 +6,7 @@ On a Tor boot, wait for **TOR READY** before changing the mode. Config shows **P
 
 **For cover in both directions, enable TFC on both machines.** One peer cannot enable cover or a faster rate on another machine. Config shows how many connected links report incoming cover. This is the peer's report, not independent verification of its timing. A change of mode is visible. Cover cannot prevent all traffic analysis or guarantee anonymity. Public posts remain public.
 
-The [0.7.1 image](https://github.com/gary23w/meshtor/releases/tag/v0.7.1) shipped an earlier opt-in design. Use 0.7.2 or 0.7.3 at both ends and on relays. For the new transfer schedule, use 0.7.3 on both machines. A link to a pre-0.7.2 build fails during authentication. There is no attempt to send traffic under the older format. MeshTor draws on [Tinfoil Chat](https://github.com/maqp/tfc) and has its own wire format. This integration has no independent security audit.
+The [0.7.1 image](https://github.com/gary23w/meshtor/releases/tag/v0.7.1) shipped an earlier opt-in design. Versions 0.7.2, 0.7.3 and 0.7.4 share link v6. Use 0.7.4 on both machines for adaptive file requests and the private reconnect changes. A link to a pre-0.7.2 build fails during authentication. There is no attempt to send traffic under the older format. MeshTor draws on [Tinfoil Chat](https://github.com/maqp/tfc) and has its own wire format. This integration has no independent security audit.
 
 ## What uses the protected links
 
