@@ -26,7 +26,7 @@ def mode(path, request=b"MODE\n"):
 
 
 def trial(exe, network, home, stack, disconnect=None, compare=False,
-          paired_large=False, compare_lead=False):
+          paired_large=False, compare_lead=False, delay_requests=False):
     base = 23000 + secrets.randbelow(16000)
     lab = secrets.token_hex(16)
     lan = port()
@@ -49,7 +49,9 @@ def trial(exe, network, home, stack, disconnect=None, compare=False,
     def room(path, op):
         wait_for(path.is_socket, 195, "service startup")
         assert mode(path) == (0, 0, 0, 0, 0)
-        w = Window(path, "ROOM\n" + op)
+        # Use the same opt-in, per-window recovery identity as private Chat.
+        keep = f"KEEP {secrets.token_hex(32)}\n" if network else ""
+        w = Window(path, "ROOM\n" + keep + op)
         stack.callback(w.close)
         return w
 
@@ -60,6 +62,9 @@ def trial(exe, network, home, stack, disconnect=None, compare=False,
     wait_for(lambda: host.peers.get(guest.me) == guest.peers.get(host.me) == "1",
              220 if network else 15, "private connection")
     report("Two private peers ready over " + ("live Tor" if network else "loopback"))
+    if delay_requests:
+        assert compare_lead and not network
+        report("Controlled delay of 600 ms before handling each file request")
     events = []
     callbacks = []
 
@@ -121,7 +126,12 @@ def trial(exe, network, home, stack, disconnect=None, compare=False,
                     if event["t"] == "data" and event["offset"] == drop and not dropped:
                         dropped = True
                         continue
-                    shelf.receive(peer, event)
+                    if delay_requests and event["t"] == "get":
+                        # Delay only the fixture's handling of this authenticated
+                        # request. Chat and the actual transport continue running.
+                        schedule(600, lambda e=event, p=peer: publisher.receive(p, e))
+                    else:
+                        shelf.receive(peer, event)
             if started is None and key in reader.offers:
                 started = time.monotonic()
                 reader.request(key, output)
@@ -149,6 +159,8 @@ def trial(exe, network, home, stack, disconnect=None, compare=False,
                     assert negotiated == (advertise or compare_lead)
                     if compare_lead:
                         assert 1 <= peak <= (8 if advertise else 4)
+                        if delay_requests and advertise:
+                            assert peak > 4
                         report(f"Maximum outstanding windows {peak}")
                 if chat_in_flight:
                     assert sent_at is not None
@@ -215,13 +227,16 @@ def trial(exe, network, home, stack, disconnect=None, compare=False,
 
 
 if __name__ == "__main__":
-    compare_lead = sys.argv[3:] == ["--compare-lead"]
+    delay_requests = sys.argv[3:] == ["--delayed-lead"]
+    compare_lead = delay_requests or sys.argv[3:] == ["--compare-lead"]
     paired_large = compare_lead or sys.argv[3:] == ["--compare-4m"]
     compare = paired_large or sys.argv[3:] == ["--compare"]
     if (not (len(sys.argv) == 3 or compare)
-            or sys.argv[1] not in ("--offline", "--live-tor") or not __debug__):
-        raise SystemExit("Run tests/peer_modes.py --offline|--live-tor out/bin/live [--compare|--compare-4m|--compare-lead]")
+            or sys.argv[1] not in ("--offline", "--live-tor")
+            or (delay_requests and sys.argv[1] != "--offline") or not __debug__):
+        raise SystemExit("Run tests/peer_modes.py --offline|--live-tor out/bin/live [--compare|--compare-4m|--compare-lead|--delayed-lead]")
     with tempfile.TemporaryDirectory(dir="/dev/shm") as folder, ExitStack() as stack:
         trial(Path(sys.argv[2]).resolve(strict=True), sys.argv[1] == "--live-tor", Path(folder), stack,
-              compare=compare, paired_large=paired_large, compare_lead=compare_lead)
+              compare=compare, paired_large=paired_large, compare_lead=compare_lead,
+              delay_requests=delay_requests)
     report("PASS. Temporary peers closed.")

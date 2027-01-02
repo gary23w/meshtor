@@ -223,10 +223,12 @@ fn decode(token: &str) -> Result<[u8; 16]> {
 // An onion host can restart with fresh introduction points while a joiner
 // still has a valid but unusable circuit or descriptor. Give an established
 // Chat room a bounded number of fresh Tor sessions on ordinary redials.
-// Initial discovery, arbitrary hints and page visits never arm this path.
+// Only the exact host requested in this Chat window qualifies. No public
+// discovery hint, neighbor suggestion or page visit can activate it.
 #[derive(Default)]
 pub(super) struct HostRecovery<'a> {
     target: &'a str,
+    first_dial: Option<tokio::time::Instant>,
     lost: Option<tokio::time::Instant>,
     refreshed: Option<tokio::time::Instant>,
     attempts: usize,
@@ -246,6 +248,21 @@ impl<'a> HostRecovery<'a> {
     fn disconnected(&mut self, now: tokio::time::Instant) {
         self.lost = Some(now);
         self.attempts = 0;
+    }
+
+    fn fresh_for_dial(&mut self, now: tokio::time::Instant) -> bool {
+        if self.lost.is_some() {
+            return self.renew(now);
+        }
+        // The first dial can race publication of a new room. Replace the
+        // isolation group once on an existing retry after two cooldowns.
+        // A live or pending connection excludes another dial in the loop.
+        let first = *self.first_dial.get_or_insert(now);
+        if self.attempts == 0 && now >= first + Duration::from_secs(13) {
+            self.attempts = 1;
+            return true;
+        }
+        false
     }
 
     fn renew(&mut self, now: tokio::time::Instant) -> bool {
@@ -305,7 +322,7 @@ pub(super) async fn connections(
                     node.private && expected.is_none() && h.target == o);
                 let is_host = host.is_some();
                 let client = if let Some(recovery) = host {
-                    if recovery.renew(now) {
+                    if recovery.fresh_for_dial(now) {
                         rejoining = Some(client.isolated_client());
                     }
                     rejoining.as_ref().unwrap_or(client).clone()
@@ -711,6 +728,24 @@ mod tests {
         assert!(!recovery.renew(at(299)));
         assert!(recovery.renew(at(300)));
         assert!(!recovery.renew(at(800)));
+    }
+
+    #[test]
+    fn first_join_can_refresh_only_once_and_never_uses_recovery_credit() {
+        let start = tokio::time::Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let mut fresh = HostRecovery::new("host", false);
+        assert!(!fresh.fresh_for_dial(start));
+        assert!(!fresh.fresh_for_dial(at(12)));
+        assert!(fresh.fresh_for_dial(at(13)));
+        assert!(!fresh.fresh_for_dial(at(700)));
+        fresh.disconnected(at(710));
+        assert!(!fresh.fresh_for_dial(at(724)));
+        assert!(fresh.fresh_for_dial(at(725)));
+        assert!(!fresh.fresh_for_dial(at(800)));
+        let mut returning = HostRecovery::new("host", true);
+        assert!(!returning.fresh_for_dial(at(13)));
+        assert!(returning.fresh_for_dial(at(17)));
     }
 
     #[test]
