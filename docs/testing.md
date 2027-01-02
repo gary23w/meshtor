@@ -11,8 +11,43 @@ See [benchmarks](benchmarks.md) for recent graphics, input and peer-to-peer test
 Use a Linux build with the matching desktop files. These opt-in tests create fresh temporary profiles. The live tests use Tor and a random test label or private invitation. They do not join the official Global discovery group.
 
 - `python3 tests/global_join.py --live-tor out/bin/live` starts three clients in sequence. It waits 15 seconds after the first client is ready, matching the original three-peer exercise. Compare the first usable neighbor, the final client’s first neighbor and the time from the last Tor startup until all clients have two relay connections. The wall clock also includes three Tor startups.
-- `python3 tests/peer_modes.py --live-tor out/bin/live --compare` sends the same random 1 MiB file four times on one private connection. The order is earlier schedule, new schedule, new schedule, earlier schedule. The earlier schedule omits the optional offer field. Both paths keep link v6. A separate random 4 MiB file exercises the receive limit. Timings start at the request and end after a verified save. Use `--offline` instead of `--live-tor` for a loopback check.
+- `python3 tests/peer_modes.py --live-tor out/bin/live --compare` sends the same random 1 MiB file four times on one private connection. The order is earlier schedule, new schedule, new schedule, earlier schedule. The earlier schedule omits the optional offer field. Both paths keep link v6. A separate random 4 MiB file exercises the receive limit. Timings start at the request and end after a verified save. Use `--compare-4m` in place of `--compare` for only the four paired runs with a 4 MiB file. Use `--offline` instead of `--live-tor` for a loopback check.
 - `python3 tests/tfc_pair.py out/bin/live out/bin/meshtor` observes encrypted record counts on loopback, including Standard idle, one-sided and two-sided cover, and mutual consent for faster cover. Tor maintenance and operating system traffic are outside that measurement.
+
+#### Peer measurements before integration
+
+These are service tests on one Linux host. The clients used temporary profiles and separate Tor connections. The mixed-mode and file tests use synthetic content. They do not measure independent home networks or the time to render the desktop.
+
+| Global run | Total from first launch | First pair after second startup | Third client’s first peer after its startup | Full mesh after last startup |
+| --- | ---: | ---: | ---: | ---: |
+| Earlier v6 reference | 79 s | Unrecorded | Unrecorded | 41 s |
+| First speed candidate | 106.84 s | 62.30 s | 44.00 s | 53.71 s |
+| Revised election, optimized, first run | 202.43 s | 20.38 s | 164.08 s | 168.73 s |
+| Revised election, instrumented debug build | 56.33 s | 10.76 s | 11.40 s | 16.77 s |
+| Revised election, optimized, repeat | 67.67 s | 10.69 s | 12.45 s | 18.79 s |
+
+In one diagnostic run, all three clients volunteered for the same introduction address before their lookups had finished. The revised policy lets the first failed lookup select a volunteer slot. It keeps the two public hints, existing retry intervals and single role change. Healthy introductions can still be slow. The outlier above rules out a consistent startup guarantee. In the optimized repeat, one client lost its Tor sockets at 69 seconds, rejoined at 92 and recovered a post, its linked reply and a signed listing by 93. All three links returned at 98 seconds. This exercise kept the services running.
+
+#### Verified private transfers
+
+With the revised service and desktop, each row used a single connection and a single random file. Each trial requested a fresh copy and checked the saved bytes. The two Tor rows used different connections. All clients ran on one host. Values below are seconds, in execution order.
+
+| Link and payload | Earlier schedule | New schedule | New schedule | Earlier schedule |
+| --- | ---: | ---: | ---: | ---: |
+| Loopback, 1 MiB | 2.225 | 0.676 | 0.674 | 2.237 |
+| Loopback, 4 MiB | 9.340 | 2.656 | 2.656 | 9.349 |
+| Live Tor, 1 MiB | 3.410 | 3.206 | 3.720 | 3.252 |
+| Live Tor, 4 MiB | 25.999 | 12.109 | 11.780 | 13.887 |
+
+The 4 MiB live transfers reached 338.2 and 347.7 KiB/s with the new schedule, compared with 157.5 and 295.0 KiB/s on the earlier schedule. The smaller live comparison was slightly slower on average. Loopback isolates much of the local scheduling cost. Tor startup, circuit quality and congestion still affect real use. An earlier iteration took 51.457 seconds for 4 MiB on a slow connection. These observations establish no general throughput floor.
+
+In another transfer on the 1 MiB comparison connection, 4 MiB verified in 11.113 seconds (368.6 KiB/s). Chat arrived in both directions during that download within 0.461 seconds. An intentionally missing 24 KiB block recovered during a 1 MiB download that completed in 4.573 seconds. Steady TFC verified a random 96 KiB file in 17.272 seconds. Only an explicit offer at both ends enabled faster cover in the separate timing test.
+
+#### Idle traffic and coverage
+
+On one idle loopback link the reference and revised binaries each sent three 498-byte records in each direction in 48 seconds of Standard mode, 2,988 bytes combined. With steady TFC both sent 100 records each way in eight seconds, 99,600 bytes combined. These samples include no Tor or OS headers. The rates, key updates, consent rules and heartbeat are unchanged. The new download allowance applies only to private blocks requested on that link. Discovery still stops at the existing neighbor targets.
+
+In a separate Standard sample with one stable Global connection per client, external TCP counters increased by 21,976 and 66,406 bytes over 40.06 seconds, with unchanged socket sets. The earlier sample recorded 467,956 and 270,616 bytes over 40.10 seconds. Both include Tor maintenance and exclude headers, retransmissions, bootstrap and unrelated services. Maintenance is uneven and the earlier pair used a debug build. These short samples cannot predict a monthly data allowance or establish a sustained reduction.
 
 ### Release 0.7.2 checks
 

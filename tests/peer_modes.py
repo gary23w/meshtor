@@ -25,7 +25,7 @@ def mode(path, request=b"MODE\n"):
             return tuple(map(int, reply.readline(64).split()))
 
 
-def trial(exe, network, home, stack, disconnect=None, compare=False):
+def trial(exe, network, home, stack, disconnect=None, compare=False, paired_large=False):
     base = 23000 + secrets.randbelow(16000)
     lab = secrets.token_hex(16)
     lan = port()
@@ -163,16 +163,20 @@ def trial(exe, network, home, stack, disconnect=None, compare=False):
 
     small, large = home / "small", home / "large"
     small.write_bytes(os.urandom(SPAN))
-    large.write_bytes(os.urandom(1024 * 1024))
+    large.write_bytes(os.urandom((4 if paired_large else 1) * 1024 * 1024))
     chat("Standard")
-    transfer("Standard", small)
-    transfer("Standard-large", large)
+    if not paired_large:
+        transfer("Standard", small)
+        transfer("Standard-large", large)
     if compare:
         # Balance order effects on a single connection. Only suppress the
         # optional offer field. Same file, sender, receiver, and link policy.
         for i, advertise in enumerate((False, True, True, False)):
             transfer(("Flow" if advertise else "Legacy") + "-" + str(i+1), large)
             assert host.peers.get(guest.me) == guest.peers.get(host.me) == "1"
+        if paired_large:
+            chat("After paired files")
+            return
         advertise = True
         sustained = home / "sustained"
         sustained.write_bytes(os.urandom(4 * 1024 * 1024))
@@ -199,11 +203,12 @@ def trial(exe, network, home, stack, disconnect=None, compare=False):
 
 
 if __name__ == "__main__":
-    compare = sys.argv[3:] == ["--compare"]
+    paired_large = sys.argv[3:] == ["--compare-4m"]
+    compare = paired_large or sys.argv[3:] == ["--compare"]
     if (not (len(sys.argv) == 3 or compare)
             or sys.argv[1] not in ("--offline", "--live-tor") or not __debug__):
-        raise SystemExit("Run tests/peer_modes.py --offline|--live-tor out/bin/live [--compare]")
+        raise SystemExit("Run tests/peer_modes.py --offline|--live-tor out/bin/live [--compare|--compare-4m]")
     with tempfile.TemporaryDirectory(dir="/dev/shm") as folder, ExitStack() as stack:
         trial(Path(sys.argv[2]).resolve(strict=True), sys.argv[1] == "--live-tor", Path(folder), stack,
-              compare=compare)
+              compare=compare, paired_large=paired_large)
     report("PASS. Temporary peers closed.")
