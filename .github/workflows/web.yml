@@ -1,0 +1,77 @@
+name: Browser build
+
+# Builds the site that runs MeshTor OS in a browser tab and publishes it with
+# GitHub Pages. Everything is built here from public inputs: the release ISO
+# named below and the emulator source pinned in tools/web/build_emulator.sh.
+
+on:
+  push:
+    branches: [wasm-boot]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  MESHTOR_VERSION: 0.7.4
+  # From SHA256SUMS of the release, also printed in docs/installation.md.
+  MESHTOR_ISO_SHA256: 5fd01aed20bb130b8b1c509b3e98257c7a9bad9bfe0944c3d9ff9f96e3784553
+  RUST_VERSION: 1.97.1
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang default-jre-headless e2fsprogs fakeroot genisoimage squashfs-tools wget
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown
+          echo "RUSTUP_TOOLCHAIN=$RUST_VERSION" >> "$GITHUB_ENV"
+
+      - name: Build the emulator
+        run: bash tools/web/build_emulator.sh "$RUNNER_TEMP/emulator" "$RUNNER_TEMP/v86_64"
+
+      - name: Download and verify the release ISO
+        run: |
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/release.iso" \
+            "https://github.com/gary23w/meshtor/releases/download/v$MESHTOR_VERSION/meshtor-os-$MESHTOR_VERSION-amd64.iso"
+          echo "$MESHTOR_ISO_SHA256  $RUNNER_TEMP/release.iso" | sha256sum --check -
+
+      - name: Build the system image
+        run: |
+          sudo bash tools/web/build_image.sh "$RUNNER_TEMP/release.iso" "$RUNNER_TEMP/image"
+          rm -- "$RUNNER_TEMP/release.iso"
+
+      - name: Assemble the site
+        run: |
+          bash tools/web/build_site.sh "$MESHTOR_VERSION" "$RUNNER_TEMP/emulator" "$RUNNER_TEMP/image" "$RUNNER_TEMP/site"
+          sudo rm -rf -- "$RUNNER_TEMP/image"
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

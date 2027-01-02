@@ -1,0 +1,147 @@
+diff --git a/src/browser/starter.js b/src/browser/starter.js
+index 181ba23..685c553 100644
+--- a/src/browser/starter.js
++++ b/src/browser/starter.js
+@@ -310,6 +310,7 @@ V86.prototype.continue_init = async function(emulator, options)
+     settings.cpuid_level = options.cpuid_level;
+     settings.virtio_balloon = options.virtio_balloon;
+     settings.virtio_console = !!options.virtio_console;
++    settings.virtio_console_port_names = options.virtio_console && options.virtio_console.port_names;
+ 
+     const relay_url = options.network_relay_url || options.net_device && options.net_device.relay_url;
+     if(relay_url)
+diff --git a/src/cpu.js b/src/cpu.js
+index 9fed82f..0427844 100644
+--- a/src/cpu.js
++++ b/src/cpu.js
+@@ -1599,7 +1599,8 @@ CPU.prototype.init = function(settings, device_bus)
+         }
+         if(settings.virtio_console)
+         {
+-            this.devices.virtio_console = new VirtioConsole(this, device_bus);
++            this.devices.virtio_console = new VirtioConsole(this, device_bus,
++                { port_names: settings.virtio_console_port_names });
+         }
+         if(settings.virtio_balloon)
+         {
+diff --git a/src/virtio_console.js b/src/virtio_console.js
+index 6745511..5ca5e9d 100644
+--- a/src/virtio_console.js
++++ b/src/virtio_console.js
+@@ -25,8 +25,10 @@ const VIRTIO_CONSOLE_F_EMERG_WRITE    = 2;
+  * @constructor
+  *
+  * @param {CPU} cpu
++ * @param {BusConnector} bus
++ * @param {{port_names: (Array<string>|undefined)}=} options
+  */
+-export function VirtioConsole(cpu, bus)
++export function VirtioConsole(cpu, bus, options)
+ {
+     /** @const @type {BusConnector} */
+     this.bus = bus;
+@@ -34,6 +36,19 @@ export function VirtioConsole(cpu, bus)
+     this.cols = 80;
+     this.ports = 4;
+ 
++    // A port with a name here is announced to the guest as a plain character
++    // device (/dev/virtio-ports/<name> on Linux) instead of a console.
++    /** @const @type {!Array<string>} */
++    this.port_names = options && options.port_names || [];
++
++    // Host-to-guest bytes waiting for the guest to offer receive buffers.
++    /** @const @type {!Array<!Array<!Uint8Array>>} */
++    this.pending_input = [];
++    for(let i = 0; i < this.ports; ++i)
++    {
++        this.pending_input.push([]);
++    }
++
+     const queues = [
+         {
+             size_supported: 16,
+@@ -86,7 +101,8 @@ export function VirtioConsole(cpu, bus)
+             [
+                 (queue_id) =>
+                 {
+-
++                    // The guest added receive buffers: deliver what is waiting.
++                    this.FlushInput(queue_id > 3 ? (queue_id - 2 >> 1) : 0);
+                 },
+                 (queue_id) =>
+                 {
+@@ -144,8 +160,15 @@ export function VirtioConsole(cpu, bus)
+                                 break;
+                             case VIRTIO_CONSOLE_PORT_READY:
+                                 this.Ack(queue_id, bufchain);
+-                                this.SendEvent(port, VIRTIO_CONSOLE_CONSOLE_PORT, 1);
+-                                this.SendName(port, "virtio-" + port);
++                                if(this.port_names[port])
++                                {
++                                    this.SendName(port, this.port_names[port]);
++                                }
++                                else
++                                {
++                                    this.SendEvent(port, VIRTIO_CONSOLE_CONSOLE_PORT, 1);
++                                    this.SendName(port, "virtio-" + port);
++                                }
+                                 this.SendEvent(port, VIRTIO_CONSOLE_PORT_OPEN, 1);
+ 
+                                 break;
+@@ -206,13 +229,8 @@ export function VirtioConsole(cpu, bus)
+     for(let port = 0; port < this.ports; ++port) {
+         const queue_id = port === 0 ? 0 : port * 2 + 2;
+         this.bus.register("virtio-console" + port + "-input-bytes", function(data) {
+-            const queue = this.virtio.queues[queue_id];
+-            if(queue.has_request()) {
+-                const bufchain = queue.pop_request();
+-                this.Send(queue_id, bufchain, new Uint8Array(data));
+-            } else {
+-                //TODO: Buffer
+-            }
++            this.pending_input[port].push(new Uint8Array(data));
++            this.FlushInput(port);
+         }, this);
+ 
+         this.bus.register("virtio-console" + port + "-resize", function(size) {
+@@ -274,6 +292,40 @@ VirtioConsole.prototype.set_state = function(state)
+ 
+ VirtioConsole.prototype.reset = function() {
+     this.virtio.reset();
++    for(const pending of this.pending_input)
++    {
++        pending.length = 0;
++    }
++};
++
++/**
++ * Move queued host-to-guest bytes into the guest's receive buffers, as many
++ * as it has offered. The rest waits for the next buffers.
++ * @param {number} port
++ */
++VirtioConsole.prototype.FlushInput = function(port)
++{
++    const queue_id = port === 0 ? 0 : port * 2 + 2;
++    const queue = this.virtio.queues[queue_id];
++    const pending = this.pending_input[port];
++
++    while(pending.length && queue.is_configured() && queue.has_request())
++    {
++        const bufchain = queue.pop_request();
++        const data = pending[0];
++        const length = Math.min(data.length, bufchain.length_writable);
++
++        this.Send(queue_id, bufchain, data.subarray(0, length));
++
++        if(length === data.length)
++        {
++            pending.shift();
++        }
++        else
++        {
++            pending[0] = data.subarray(length);
++        }
++    }
+ };
+ 
+ VirtioConsole.prototype.SendEvent = function(port, event, value)
